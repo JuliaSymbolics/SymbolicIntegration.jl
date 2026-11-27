@@ -189,6 +189,8 @@ end
 
 @variables x a b c d e f g h k m n p t z A B C D I L
 
+include("extract_result.jl")
+
 @testset "SymbolicIntegrationMaxima.jl" begin
     if TEST_GROUP == "all" || TEST_GROUP == "basic"
         @testset "Maxima availability" begin
