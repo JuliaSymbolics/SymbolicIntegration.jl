@@ -701,13 +701,18 @@ function PolyRischDENoCancel2(b::P, c::P, D::Derivation, n::Int = typemax(Int)) 
         if m > 0
             p = (leading_coefficient(c) // (m * λ)) * t^m
         else
-            if degree(b) != degree(c)
-                return no_solution
-            end
-            if degree(b) == 0
+            if iszero(b) || degree(b)==0
+                # b ∈ k (degree(0)=-1 in AbstractAlgebra): the remaining
+                # equation lives in k, to be solved by the caller (ρ=2)
+                if degree(c)>0
+                    return no_solution
+                end
                 return q, constant_coefficient(b), constant_coefficient(c), 2
             end
-            p = (leading_coefficient(c) // leading_coefficient(b)) + Z #make p\in k an element of k(t)
+            if degree(b)!=degree(c)
+                return no_solution 
+            end
+            p = (leading_coefficient(c)//leading_coefficient(b)) + Z #make p\in k an element of k(t)
         end
         q += p
         n = m - 1
@@ -995,10 +1000,13 @@ function PolyRischDE(b::P, c::P, D::Derivation, n::Int = typemax(Int)) where
         return PolyRischDENoCancel1(b, c, D, n)
     elseif (iszero(b) || degree(b) < δ - 1) && (isbasic(D) || δ >= 2)
         q, b, c, ρ = PolyRischDENoCancel2(b, c, D, n)
-        if ρ == 2
+        if ρ<=0
+            return Z, 0
+        elseif ρ==2
+            # q is a partial solution; z=y-q must solve D(z)+b*z=c in k
             q1, ρ = RischDE(b, c, BaseDerivation(D))
-            ρ >= 1 || return Z, ρ
-            q = q1 - q
+            ρ>=1 || return Z, ρ
+            q = q1 + q
         end
         return q, 1
     elseif δ >= 2 && degree(b) == δ - 1
