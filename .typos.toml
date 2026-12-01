@@ -66,4 +66,7 @@ extend-exclude = [
     "test/test_results/",
     ".github/badges/",
     "*.log",
+    # Vendored verbatim from jverzani/RischIntegrate.jl (MIT); see
+    # lib/SymbolicIntegrationRischIntegrate/src/VENDORING.md.
+    "lib/SymbolicIntegrationRischIntegrate/src/vendor/",
 ]

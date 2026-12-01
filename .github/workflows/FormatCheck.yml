@@ -15,3 +15,8 @@ jobs:
   runic:
     uses: "SciML/.github/.github/workflows/runic.yml@v1"
     secrets: "inherit"
+    with:
+      # Vendored verbatim (MIT) from jverzani/RischIntegrate.jl; kept
+      # byte-identical to upstream for diffing and re-syncs. See
+      # lib/SymbolicIntegrationRischIntegrate/src/VENDORING.md.
+      exclude: "lib/SymbolicIntegrationRischIntegrate/src/vendor"
