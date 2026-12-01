@@ -1,10 +1,66 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using AbstractAlgebra
 
 const TEST_GROUP = get(ENV, "TEST_GROUP", "all")
 
+if lowercase(TEST_GROUP) == "qa"
+    using Pkg
+    Pkg.activate(joinpath(@__DIR__, "qa"))
+    Pkg.develop(Pkg.PackageSpec(path = dirname(@__DIR__)))
+    Pkg.instantiate()
+    include("qa/qa.jl")
+    exit()
+end
+
+struct TestIntegrationMethod <: AbstractIntegrationMethod end
+
+function SymbolicIntegration.integrate(
+        f::Symbolics.Num, x::Symbolics.Num, ::TestIntegrationMethod; kwargs...)
+    f * x
+end
+
+struct TestDerivation{R,T} <: Derivation
+    domain::R
+    monomial_derivative::T
+end
+
+SymbolicIntegration.MonomialDerivative(D::TestDerivation) = D.monomial_derivative
+SymbolicIntegration.BaseDerivation(D::TestDerivation) = NullDerivation(base_ring(D.domain))
+SymbolicIntegration.constant_field(D::TestDerivation) = base_ring(D.domain)
+
+function (D::TestDerivation)(p::AbstractAlgebra.PolyRingElem)
+    iscompatible(p, D) || error("p not in domain of D")
+    derivative(p)
+end
+
 @testset "SymbolicIntegration.jl" begin
+
+    @testset "Abstract interface contracts" begin
+        R, x = polynomial_ring(QQ, :x)
+        D = TestDerivation(R, one(R))
+        @variables sx
+
+        @test isequal(integrate(sx, sx, TestIntegrationMethod()), sx^2)
+        @test SymbolicIntegration.domain(D) === R
+        @test SymbolicIntegration.iscompatible(x, D)
+        @test SymbolicIntegration.BaseDerivation(D) isa NullDerivation
+        @test isequal(SymbolicIntegration.MonomialDerivative(D), one(R))
+        @test SymbolicIntegration.isprimitive(D)
+        @test !SymbolicIntegration.isbasic(D)
+        @test !SymbolicIntegration.ishyperexponential(D)
+        @test !SymbolicIntegration.isnonlinear(D)
+        @test SymbolicIntegration.isnormal(x, D)
+        @test !SymbolicIntegration.isspecial(x, D)
+    end
+
+    @testset "Precompile workload" begin
+        @variables x
+        @test isequal(simplify(integrate(x, x) - x^2 / 2; expand=true), 0)
+        @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand=true), 0)
+        @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand=true), 0)
+    end
 
     if TEST_GROUP == "all" || TEST_GROUP == "easy"
         @testset "Easy Tests" begin
@@ -25,12 +81,18 @@ const TEST_GROUP = get(ENV, "TEST_GROUP", "all")
 
             # Include Risch method test suites
             include("methods/risch/test_rational_integration.jl")
-            include("methods/risch/test_complex_fields.jl") 
+            include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
+            include("methods/risch/test_textbook_transcendentals.jl")
+            include("methods/risch/test_trig_integrals.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_rule2.jl")
+            include("methods/rule_based/test_special_functions.jl")
+            include("methods/rule_based/test_substitution_domain.jl")
+            include("methods/rule_based/test_two_arg_simplify_rules.jl")
+            include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
 
         end
     end

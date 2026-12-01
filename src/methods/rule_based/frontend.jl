@@ -19,8 +19,9 @@ if not, (original problem, false)
 """
 function apply_rule(problem)
     result = nothing
+    a = arguments(problem); integrand = a[1]; integration_var = a[2];
     for (i, rule) in enumerate(RULES)
-        result = rule2(rule, problem)
+        result = rule3(rule, integrand, integration_var)
         if result !== nothing
             if result===problem
                 VERBOSE && println("Infinite cycle created by rule $(IDENTIFIERS[i]) applied on ", problem)
@@ -30,12 +31,12 @@ function apply_rule(problem)
             if VERBOSE && !in(IDENTIFIERS[i], SILENCE)
                 s = pretty_print_rule(rule, IDENTIFIERS[i])
                 printstyled("┌-------Applied rule $(IDENTIFIERS[i]) on ";);
-                printstyled(problem; color = :light_red)
+                printstyled(string(problem); color = :light_red)
                 for ss in split(s, '\n')
                     printstyled("\n| ";); printstyled(ss;bold=true)
                 end
                 printstyled("\n└-------with result: ";)
-                printstyled(result, "\n"; color = :light_blue)
+                printstyled(string(result), "\n"; color = :light_blue)
             end
             in(IDENTIFIERS[i], SILENCE) && pop!(SILENCE)
             return (result, true)
@@ -75,12 +76,20 @@ if it finds a symbol or a real (!iscall) stop the recursion
 if it finds a ∫ operation call apply_rule
 if it finds another operation continue the recursion in the arguments. (for cases
     like 1+∫(...) )
+
+`visited` accumulates integrals already rewritten on the *current* linear
+chain so multi-rule cycles (which `apply_rule`'s single-step identity
+check cannot detect) terminate. Sibling subtrees start with a fresh set.
 """
 # TODO add threaded for speed?
-function repeated_prewalk(expr)
+function repeated_prewalk(expr; visited::Set=Set())
     !iscall(expr) && return expr # termination condition
-    
+
     if operation(expr)===∫
+        if expr in visited
+            return expr
+        end
+        push!(visited, expr)
         (new_expr,success) = apply_rule(expr)
         # # r1 and r2 are needed bc of neim problem
         # if !success
@@ -110,7 +119,7 @@ function repeated_prewalk(expr)
         if success
             # cannot directly return new_expr because even if a rule
             # is applied the result could still contain integrals
-            return repeated_prewalk(new_expr)
+            return repeated_prewalk(new_expr; visited=visited)
         else
             # TODO Can this be a bad idea sometimes?
             simplified_expr = simplify(expr, expand=true)
@@ -125,11 +134,11 @@ function repeated_prewalk(expr)
         end
     end
 
-    expr = SymbolicUtils.maketerm(
+    expr = maketerm(
         typeof(expr), 
         operation(expr), 
         map(repeated_prewalk, arguments(expr)), 
-        SymbolicUtils.metadata(expr)
+        metadata(expr)
     )
 
     return expr

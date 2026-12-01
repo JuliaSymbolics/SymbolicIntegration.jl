@@ -106,7 +106,7 @@ finally the rule is placed in a tuple (index, rule), and all the
 tuples are put into a array, ready to be included by load_rules
 """
 
-using Printf
+using Printf: Printf
 
 include("string_manipulation_helpers.jl")
 
@@ -280,6 +280,16 @@ function translate_integrand(integrand)
         ("ArcTanh", "atanh"),
         ("ArcCoth", "acoth"),
 
+        ("BesselJ", "besselj", 2),
+        ("BesselY", "bessely", 2),
+        ("BesselI", "besseli", 2),
+        ("BesselK", "besselk", 2),
+        ("HankelH1", "hankelh1", 2),
+        ("HankelH2", "hankelh2", 2),
+        ("AiryAiPrime", "airyaiprime", 1),
+        ("AiryBiPrime", "airybiprime", 1),
+        ("AiryAi", "airyai", 1),
+        ("AiryBi", "airybi", 1),
         ("PolyLog", "PolyLog.reli", 2),
         ("Gamma", "SymbolicUtils.gamma"),
     ]
@@ -354,6 +364,16 @@ function result_substitutions(result, vardefs)
         ("Erf", "SymbolicUtils.erf"),
         ("SinIntegral", "SymbolicUtils.sinint"),
         ("CosIntegral", "SymbolicUtils.cosint"),
+        ("BesselJ", "SpecialFunctions.besselj", 2),
+        ("BesselY", "SpecialFunctions.bessely", 2),
+        ("BesselI", "SpecialFunctions.besseli", 2),
+        ("BesselK", "SpecialFunctions.besselk", 2),
+        ("HankelH1", "SpecialFunctions.hankelh1", 2),
+        ("HankelH2", "SpecialFunctions.hankelh2", 2),
+        ("AiryAiPrime", "SpecialFunctions.airyaiprime", 1),
+        ("AiryBiPrime", "SpecialFunctions.airybiprime", 1),
+        ("AiryAi", "SpecialFunctions.airyai", 1),
+        ("AiryBi", "SpecialFunctions.airybi", 1),
         # taken from other julia packages
         ("EllipticE", "elliptic_e", (1,2)),
         ("EllipticF", "elliptic_f", 2),
@@ -378,7 +398,7 @@ function result_substitutions(result, vardefs)
         ("Denominator", "ext_den"),
         ("Numerator", "ext_num"),
         ("Denom", "ext_den"),
-        ("Numer", "ext_num"),
+        ("Number", "ext_num"),
         ("Expon", s"exponent_of", 2),
 
         ("Dist", "dist"),
@@ -441,7 +461,7 @@ function translate_slots_in_result(result, vardefs)
     if vardefs===nothing
         # else use a regex that:
         # - matches one or two letters optionally followed by a digit
-        # - that are not beofre a "[" as they would be a function call
+        # - that are not before a "[" as they would be a function call
         # - that are not before words
         # - that are not the "in" letter, because that is needed for sum function translation
         result = replace(result, r"(?<!\w)(?!in\b)([a-zA-Z]{1,2}\d*)(?![\w(])" => s"(~\1)")
@@ -512,7 +532,7 @@ function translate_conditions(conditions, vardefs)
         ("NiceSqrtQ", "nice_sqrt", 1),
         ("Coefficient", "ext_coeff", (2,3)),
         ("Coeff", "ext_coeff", (2,3)),
-        ("LeafCount", "SymbolicUtils.node_count"),
+        ("LeafCount", "expression_node_count"),
         ("Expon", s"exponent_of", 2),
         ("FullSimplify", "simplify", 1),
 

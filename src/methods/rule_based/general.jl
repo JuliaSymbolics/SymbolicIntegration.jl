@@ -1,6 +1,6 @@
 # ===== Special functions from a lot of packages
 
-# function from SpecialFunctions.jl used:
+# functions from SpecialFunctions.jl used:
 # SpecialFunctions.expinti(x)
 # SpecialFunctions.expint(nu, z)
 # SpecialFunctions.gamma(x, y)
@@ -10,8 +10,20 @@
 # SpecialFunctions.loggamma
 # SpecialFunctions.erfi
 # SpecialFunctions.erf
+# SpecialFunctions.besselj(nu, z)
+# SpecialFunctions.bessely(nu, z)
+# SpecialFunctions.besseli(nu, z)
+# SpecialFunctions.besselk(nu, z)
+# SpecialFunctions.hankelh1(nu, z)
+# SpecialFunctions.hankelh2(nu, z)
+# SpecialFunctions.airyai(z)
+# SpecialFunctions.airybi(z)
+# SpecialFunctions.airyaiprime(z)
+# SpecialFunctions.airybiprime(z)
 
-using Elliptic 
+using SpecialFunctions: SpecialFunctions
+
+using Elliptic: Elliptic
 @register_symbolic Elliptic.F(phi, m) # incomplete first kind
 @register_symbolic Elliptic.E(phi, m) # incomplete second kind
 @register_symbolic Elliptic.E(m) false # complete second kind
@@ -24,7 +36,7 @@ elliptic_e(phi, m) = Elliptic.E(phi, m)
 elliptic_pi(nu, phi, m) = Elliptic.Pi(nu, phi, m)
 elliptic_pi(nu, m) = Elliptic.Pi(nu, π/2, m)
 
-using HypergeometricFunctions
+using HypergeometricFunctions: HypergeometricFunctions
 """
 Calculates the 2F1 Hypergeometric function using the HypergeometricFunctions.jl package,
 but also wraps the inputs in Complex numbers. so:
@@ -39,15 +51,16 @@ but also wraps the inputs in Complex numbers. so:
 hypergeometricpFq(a, b, z) = HypergeometricFunctions.pFq(a, b, Complex(z))
 """
 hypergeometricpFq(a, b, z) = HypergeometricFunctions.pFq(a, b, Complex(z))
-@register_symbolic hypergeometricpFq(a::Vector, b::Vector, z)
+@register_symbolic hypergeometricpFq(a::AbstractVector, b::AbstractVector, z)
 
 appell_f1(a, b, c, d, e, z) = println("AppellF1 function is not implemented yet")
 @register_symbolic appell_f1(a, b, c, d, e, z)
 
-using PolyLog
-@register_symbolic PolyLog.reli(n, z)
+using PolyLog: PolyLog
+@register_symbolic PolyLog.reli(n::Real, z)
+PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
-using FresnelIntegrals
+using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
 @register_symbolic FresnelIntegrals.fresnels(z)
 
@@ -230,4 +243,9 @@ all_rules_paths = [
 "7 Inverse hyperbolic functions/7.3 Inverse hyperbolic tangent/7.3.1 (a+b arctanh(c x^n))^p.jl"
 "7 Inverse hyperbolic functions/7.3 Inverse hyperbolic tangent/7.3.2 (d x)^m (a+b arctanh(c x^n))^p.jl"
 "7 Inverse hyperbolic functions/7.3 Inverse hyperbolic tangent/7.3.3 (d+e x)^m (a+b arctanh(c x^n))^p.jl"
+
+"8 Special functions/8.1 Bessel functions.jl"
+"8 Special functions/8.2 Airy functions.jl"
+"8 Special functions/8.3 Error and exponential integral functions.jl"
+"8 Special functions/8.4 Trigonometric integral functions.jl"
 ]

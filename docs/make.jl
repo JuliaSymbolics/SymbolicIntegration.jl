@@ -1,12 +1,12 @@
-using Documenter, SymbolicIntegration, Symbolics
+using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, Symbolics
 
 makedocs(
     sitename="SymbolicIntegration.jl",
-    modules=[SymbolicIntegration],
+    modules=[SymbolicIntegration, SymbolicIntegrationMaxima],
     clean=true,
     doctest=true,
     linkcheck=false,
-    checkdocs=:none,
+    checkdocs=:exports,
     format=Documenter.HTML(
         assets=String[],
         canonical="https://symbolicintegration.juliasymbolics.org/stable/",
@@ -15,15 +15,13 @@ makedocs(
     pages=[
         "Home" => "index.md",
         "Manual" => [
-            "manual/getting_started.md",
             "manual/contributing.md",
         ],
         "Integration Methods" => [
             "methods/overview.md",
-            "methods/risch.md",
             "methods/rulebased.md",
-            "methods/risch_rational_functions.md",
-            "methods/risch_transcendental_functions.md",
+            "methods/risch.md",
+            "methods/maxima.md",
         ],
         "API Reference" => "api.md",
     ],

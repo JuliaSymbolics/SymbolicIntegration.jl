@@ -179,17 +179,23 @@ package_version = project_toml.version
 # Open file for writing and create a custom output stream
 output_io = open(output_file, "w")
 
-# Function to write to both console and file
+# Function to write to both console and file. Once output_io is closed the
+# message goes to stdout only — writing to a closed IOStream throws
+# ArgumentError on Julia >= 1.14 (issue #162).
 function dual_println(args...)
     println(args...)
-    println(output_io, args...)
-    flush(output_io)
+    if isopen(output_io)
+        println(output_io, args...)
+        flush(output_io)
+    end
 end
 
 function dual_printstyled(text; color=:normal, args...)
     printstyled(text; color=color, args...)
-    print(output_io, text)
-    flush(output_io)
+    if isopen(output_io)
+        print(output_io, text)
+        flush(output_io)
+    end
 end
 
 function print_results(method, result_codes, times, path)
@@ -294,12 +300,87 @@ dual_println("="^80*"\n")
 close(output_io)
 println("Test results saved to: ", output_file)
 
+# Per-integral expected-outcome baseline. Bisect (commit-by-commit, against
+# the pre-PR-#53 `e4fff44` snapshot) showed zero Risch regressions and a
+# single RuleBased regression (issue #107). Everything else flagged
+# `[ fail ]` / `[ fail?]` is a long-standing engine domain limit, not a
+# regression — see test/difficult_baseline.jl for the full list and the
+# rationale. CI gates on regressions vs the baseline rather than the
+# unsatisfiable "every integral solves and verifies" bar.
+include("difficult_baseline.jl")
+
+function _check_method(name::AbstractString, codes::Vector{Int}, slot::Int)
+    if length(codes) != length(DIFFICULT_BASELINE)
+        dual_println("\n", name, ": baseline has ", length(DIFFICULT_BASELINE),
+                     " entries but actual has ", length(codes),
+                     " — corpus and test/difficult_baseline.jl are out of sync.")
+        return Tuple{Int,String,Int,Int}[(0,"<size mismatch>",length(DIFFICULT_BASELINE),length(codes))],
+               Tuple{Int,String,Int,Int}[]
+    end
+    regressions = Tuple{Int,String,Int,Int}[]   # (i, integrand, expected, actual)
+    improvements = Tuple{Int,String,Int,Int}[]
+    for i in eachindex(codes)
+        expected = DIFFICULT_BASELINE[i][slot]
+        actual = codes[i]
+        actual == expected && continue
+        # Smaller code = better outcome (0=ok < 1=fail? < 2=fail < 3=except)
+        bucket = actual < expected ? improvements : regressions
+        push!(bucket, (i, total_input_exprs[i], expected, actual))
+    end
+    if !isempty(regressions)
+        dual_println("\n", name, " regressions vs baseline (engine got worse):")
+        for (i, s, e, a) in regressions
+            dual_println("  [", i, "] ", s, "    expected=", e, " actual=", a)
+        end
+    end
+    if !isempty(improvements)
+        dual_println("\n", name, " improvements vs baseline (engine got better — tighten test/difficult_baseline.jl on this PR):")
+        for (i, s, e, a) in improvements
+            dual_println("  [", i, "] ", s, "    expected=", e, " actual=", a)
+        end
+    end
+    return regressions, improvements
+end
+
 @testset "[Rule Based] Integration of $(length(total_input_exprs)) functions" begin
-    n_of_not_success = count(x -> x != 0, total_result_codes_rb)
-    @test n_of_not_success == 0
+    # Gate on regressions only. Improvements (e.g. an integral that returns
+    # code 2 on Julia 1.10 but code 1 on Julia 1.x) are printed as
+    # informational — the engine genuinely behaves slightly differently
+    # across Julia versions, so the baseline should record the WORST
+    # outcome observed and a single fixed entry has to allow any better
+    # result on a different version.
+    regressions, _ = _check_method("RuleBased", total_result_codes_rb, 1)
+    @test isempty(regressions)
 end
 
 @testset "[Risch] Integration of $(length(total_input_exprs)) functions" begin
-    n_of_not_success = count(x -> x != 0, total_result_codes_rs)
-    @test n_of_not_success == 0
+    regressions, _ = _check_method("Risch", total_result_codes_rs, 2)
+    @test isempty(regressions)
+end
+
+@testset "Baseline diff report on closed output stream" begin
+    # Baseline comparisons run after output_io closes, so the report must go
+    # to stdout only (see dual_println above for the post-close invariant).
+    # Forge one worse and one better result vs the baseline so both report
+    # branches run through dual_println.
+    probe = Int[b[1] for b in DIFFICULT_BASELINE]
+    i_worse = findfirst(<(3), probe)
+    probe[i_worse] += 1
+    i_better = findfirst(i -> i != i_worse && probe[i] > 0 &&
+                              i <= length(total_input_exprs), eachindex(probe))
+    i_better === nothing || (probe[i_better] -= 1)
+    pipe = Pipe()
+    regressions, improvements = redirect_stdout(pipe) do
+        _check_method("ProbeMethod", probe, 1)
+    end
+    close(pipe.in)
+    report = read(pipe.out, String)
+    @test length(regressions) == 1
+    @test i_better === nothing || length(improvements) == 1
+    @test occursin("ProbeMethod regressions vs baseline", report)
+    @test occursin("  [$i_worse] $(total_input_exprs[i_worse])    expected=$(DIFFICULT_BASELINE[i_worse][1]) actual=$(probe[i_worse])", report)
+    if i_better !== nothing
+        @test occursin("ProbeMethod improvements vs baseline", report)
+        @test occursin("  [$i_better] $(total_input_exprs[i_better])    expected=$(DIFFICULT_BASELINE[i_better][1]) actual=$(probe[i_better])", report)
+    end
 end

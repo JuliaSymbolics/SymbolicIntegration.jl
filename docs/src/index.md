@@ -4,7 +4,7 @@
 CurrentModule = SymbolicIntegration
 ```
 
-SymbolicIntegration.jl lets you solve indefinite integrals (finds primitives) in Julia [Symbolics.jl](https://docs.sciml.ai/Symbolics/stable/). It does so using two symbolic integration algorithms: Risch algorithm and Rule based algorithm.
+SymbolicIntegration.jl lets you solve indefinite integrals (finds primitives) in Julia [Symbolics.jl](https://docs.sciml.ai/Symbolics/stable/). It does so using two built-in symbolic integration algorithms: Risch algorithm and Rule based algorithm.
 
 ## Installation
 
@@ -33,14 +33,16 @@ integrate(log(x), x)    # Returns -x + x*log(x)
 
 # Method selection and configuration
 integrate(f, x, RischMethod())  # Explicit method choice
-integrate(f, x, RischMethod(use_algebraic_closure=true))  # With options
+integrate(f, x, RischMethod(catch_errors=false))  # With options
 ```
-The +c in all the integration results is omitted. It's worth noting that for this reason if the result is $ln(...)$, it actually means $ln(...)+c=ln(... * c_1)=ln(.../c_2)$ for any constants $c, c_1, c_2$.
+The +c in all the integration results is omitted. It's worth noting that for this reason if the result is $ln(...)$, it actually means $ln(...)+c=ln(... * c_1)=ln(.../c_2)$ for constants $c, c_1, c_2$.
+
+Also note that two different symbolic variables are assumed to be independent.
 
 
 ## Integration Methods
 
-SymbolicIntegration.jl provides two integration algorithms: Risch method and Rule based method.
+SymbolicIntegration.jl provides two built-in integration algorithms: Risch method and Rule based method.
 
 **Default Behavior:** When no method is explicitly specified, `integrate()` will first attempt the **Rule based method**. If it fails, it will then try with the **Risch method**.
 
@@ -57,6 +59,26 @@ hyperbolic functions  | ✅ | sometimes
 Nonelementary integrals | ❌ | most of them
 Special functions | ❌ | ❌
 multiple symbols | ❌ | ✅
+
+### Optional external methods
+
+Optional packages can provide additional integration methods. For example, the
+[`SymbolicIntegrationMaxima.jl`](methods/maxima.md) subpackage adds a
+`MaximaMethod` backend that delegates integration to a local Maxima installation.
+
+```julia
+using SymbolicIntegration, Symbolics, SymbolicIntegrationMaxima
+
+@variables x a n
+integrate(exp(-x^2), x, MaximaMethod())
+integrate(exp(-a * x), x, 0, Inf, MaximaMethod(); assumptions=(a > 0,))
+integrate(x^n * log(a * x), x, MaximaMethod();
+          assumptions=(a > 0, maxima_notequal(n, -1)))
+```
+
+The Maxima backend is optional, requires a local Maxima installation, and is not
+loaded by SymbolicIntegration.jl itself. The [Maxima backend guide](methods/maxima.md)
+covers assumptions, special functions, exact simplification, and numerical evaluation.
 
 ### RuleBased
 This method uses a large number of integration rules that specify how to integrate various mathematical expressions.
