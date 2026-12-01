@@ -11,82 +11,82 @@ using PolyLog
 
 
 testset_paths = [
-"easy.jl"
+    "easy.jl"
 
-# Independent test suites
-"0 Independent test suites/Apostol Problems.jl"
-# "0 Independent test suites/Bondarenko Problems.jl"
-# "0 Independent test suites/Bronstein Problems.jl"
-# "0 Independent test suites/Charlwood Problems.jl"
-# "0 Independent test suites/Hearn Problems.jl"
-# "0 Independent test suites/Hebisch Problems.jl"
-# "0 Independent test suites/Jeffrey Problems.jl"
-# "0 Independent test suites/Moses Problems.jl"
-# "0 Independent test suites/Stewart Problems.jl"
-# "0 Independent test suites/Timofeev Problems.jl"
-# "0 Independent test suites/Welz Problems.jl"
-# "0 Independent test suites/Wester Problems.jl"
-#
-# # 1 Algebraic functions - 1.1 Binomial products - Linear
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.2 (a+b x)^m (c+d x)^n.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.3 (a+b x)^m (c+d x)^n (e+f x)^p.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.4 (a+b x)^m (c+d x)^n (e+f x)^p (g+h x)^q.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.5 P(x) (a+b x)^m (c+d x)^n.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.6 P(x) (a+b x)^m (c+d x)^n (e+f x)^p.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.7 P(x) (a+b x)^m (c+d x)^n (e+f x)^p (g+h x)^q.jl"
-#
-# # 1 Algebraic functions - 1.1 Binomial products - Quadratic
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.2 (c x)^m (a+b x^2)^p.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.3 (a+b x^2)^p (c+d x^2)^q.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.4 (e x)^m (a+b x^2)^p (c+d x^2)^q.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.5 (a+b x^2)^p (c+d x^2)^q (e+f x^2)^r.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.6 (g x)^m (a+b x^2)^p (c+d x^2)^q (e+f x^2)^r.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.8 P(x) (c x)^m (a+b x^2)^p.jl"
-#
-# # 1 Algebraic functions - 1.1 Binomial products - General
-# "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.2 (c x)^m (a+b x^n)^p.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.3 (a+b x^n)^p (c+d x^n)^q.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.4 (e x)^m (a+b x^n)^p (c+d x^n)^q.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.6 (g x)^m (a+b x^n)^p (c+d x^n)^q (e+f x^n)^r.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.8 P(x) (c x)^m (a+b x^n)^p.jl"
-#
-# # 1 Algebraic functions - 1.1 Binomial products - Improper
-# "1 Algebraic functions/1.1 Binomial products/1.1.4 Improper/1.1.4.2 (c x)^m (a x^j+b x^n)^p.jl"
-# "1 Algebraic functions/1.1 Binomial products/1.1.4 Improper/1.1.4.3 (e x)^m (a x^j+b x^k)^p (c+d x^n)^q.jl"
-#
-# # 1 Algebraic functions - 1.2 Trinomial products - Quadratic
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.1 (a+b x+c x^2)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.2 (d+e x)^m (a+b x+c x^2)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.3 (d+e x)^m (f+g x) (a+b x+c x^2)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.4 (d+e x)^m (f+g x)^n (a+b x+c x^2)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.5 (a+b x+c x^2)^p (d+e x+f x^2)^q.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.6 (g+h x)^m (a+b x+c x^2)^p (d+e x+f x^2)^q.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.9 P(x) (d+e x)^m (a+b x+c x^2)^p.jl"
-#
-# # 1 Algebraic functions - 1.2 Trinomial products - Quartic
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.2 (d x)^m (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.3 (d+e x^2)^m (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.4 (f x)^m (d+e x^2)^q (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.5 P(x) (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.6 P(x) (d x)^m (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.7 P(x) (d+e x^2)^q (a+b x^2+c x^4)^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.8 P(x) (d+e x)^q (a+b x^2+c x^4)^p.jl"
-#
-# # 1 Algebraic functions - 1.2 Trinomial products - General
-# "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.2 (d x)^m (a+b x^n+c x^(2 n))^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.3 (d+e x^n)^q (a+b x^n+c x^(2 n))^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.4 (f x)^m (d+e x^n)^q (a+b x^n+c x^(2 n))^p.jl"
-# "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.5 P(x) (d x)^m (a+b x^n+c x^(2 n))^p.jl"
-#
-# # 1 Algebraic functions - 1.2 Trinomial products - Improper
-# "1 Algebraic functions/1.2 Trinomial products/1.2.4 Improper/1.2.4.2 (d x)^m (a x^q+b x^n+c x^(2 n-q))^p.jl"
-#
-# # 1 Algebraic functions - 1.3 Miscellaneous
-# "1 Algebraic functions/1.3 Miscellaneous/1.3.1 Rational functions.jl"
-# "1 Algebraic functions/1.3 Miscellaneous/1.3.2 Algebraic functions.jl"
-#
-# # 4 Trig functions
-# "4 Trig functions/4.1 Sine/4.1.1.1 (a+b sin)^n.jl"
+    # Independent test suites
+    "0 Independent test suites/Apostol Problems.jl"
+    # "0 Independent test suites/Bondarenko Problems.jl"
+    # "0 Independent test suites/Bronstein Problems.jl"
+    # "0 Independent test suites/Charlwood Problems.jl"
+    # "0 Independent test suites/Hearn Problems.jl"
+    # "0 Independent test suites/Hebisch Problems.jl"
+    # "0 Independent test suites/Jeffrey Problems.jl"
+    # "0 Independent test suites/Moses Problems.jl"
+    # "0 Independent test suites/Stewart Problems.jl"
+    # "0 Independent test suites/Timofeev Problems.jl"
+    # "0 Independent test suites/Welz Problems.jl"
+    # "0 Independent test suites/Wester Problems.jl"
+    #
+    # # 1 Algebraic functions - 1.1 Binomial products - Linear
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.2 (a+b x)^m (c+d x)^n.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.3 (a+b x)^m (c+d x)^n (e+f x)^p.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.4 (a+b x)^m (c+d x)^n (e+f x)^p (g+h x)^q.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.5 P(x) (a+b x)^m (c+d x)^n.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.6 P(x) (a+b x)^m (c+d x)^n (e+f x)^p.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.7 P(x) (a+b x)^m (c+d x)^n (e+f x)^p (g+h x)^q.jl"
+    #
+    # # 1 Algebraic functions - 1.1 Binomial products - Quadratic
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.2 (c x)^m (a+b x^2)^p.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.3 (a+b x^2)^p (c+d x^2)^q.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.4 (e x)^m (a+b x^2)^p (c+d x^2)^q.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.5 (a+b x^2)^p (c+d x^2)^q (e+f x^2)^r.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.6 (g x)^m (a+b x^2)^p (c+d x^2)^q (e+f x^2)^r.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.2 Quadratic/1.1.2.8 P(x) (c x)^m (a+b x^2)^p.jl"
+    #
+    # # 1 Algebraic functions - 1.1 Binomial products - General
+    # "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.2 (c x)^m (a+b x^n)^p.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.3 (a+b x^n)^p (c+d x^n)^q.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.4 (e x)^m (a+b x^n)^p (c+d x^n)^q.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.6 (g x)^m (a+b x^n)^p (c+d x^n)^q (e+f x^n)^r.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.3 General/1.1.3.8 P(x) (c x)^m (a+b x^n)^p.jl"
+    #
+    # # 1 Algebraic functions - 1.1 Binomial products - Improper
+    # "1 Algebraic functions/1.1 Binomial products/1.1.4 Improper/1.1.4.2 (c x)^m (a x^j+b x^n)^p.jl"
+    # "1 Algebraic functions/1.1 Binomial products/1.1.4 Improper/1.1.4.3 (e x)^m (a x^j+b x^k)^p (c+d x^n)^q.jl"
+    #
+    # # 1 Algebraic functions - 1.2 Trinomial products - Quadratic
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.1 (a+b x+c x^2)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.2 (d+e x)^m (a+b x+c x^2)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.3 (d+e x)^m (f+g x) (a+b x+c x^2)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.4 (d+e x)^m (f+g x)^n (a+b x+c x^2)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.5 (a+b x+c x^2)^p (d+e x+f x^2)^q.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.6 (g+h x)^m (a+b x+c x^2)^p (d+e x+f x^2)^q.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.1 Quadratic/1.2.1.9 P(x) (d+e x)^m (a+b x+c x^2)^p.jl"
+    #
+    # # 1 Algebraic functions - 1.2 Trinomial products - Quartic
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.2 (d x)^m (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.3 (d+e x^2)^m (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.4 (f x)^m (d+e x^2)^q (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.5 P(x) (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.6 P(x) (d x)^m (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.7 P(x) (d+e x^2)^q (a+b x^2+c x^4)^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.2 Quartic/1.2.2.8 P(x) (d+e x)^q (a+b x^2+c x^4)^p.jl"
+    #
+    # # 1 Algebraic functions - 1.2 Trinomial products - General
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.2 (d x)^m (a+b x^n+c x^(2 n))^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.3 (d+e x^n)^q (a+b x^n+c x^(2 n))^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.4 (f x)^m (d+e x^n)^q (a+b x^n+c x^(2 n))^p.jl"
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.3 General/1.2.3.5 P(x) (d x)^m (a+b x^n+c x^(2 n))^p.jl"
+    #
+    # # 1 Algebraic functions - 1.2 Trinomial products - Improper
+    # "1 Algebraic functions/1.2 Trinomial products/1.2.4 Improper/1.2.4.2 (d x)^m (a x^q+b x^n+c x^(2 n-q))^p.jl"
+    #
+    # # 1 Algebraic functions - 1.3 Miscellaneous
+    # "1 Algebraic functions/1.3 Miscellaneous/1.3.1 Rational functions.jl"
+    # "1 Algebraic functions/1.3 Miscellaneous/1.3.2 Algebraic functions.jl"
+    #
+    # # 4 Trig functions
+    # "4 Trig functions/4.1 Sine/4.1.1.1 (a+b sin)^n.jl"
 ]
 
 """
@@ -98,24 +98,24 @@ Output:
 - 3 if exception
 """
 function tests_single_integral(integral, int_var, result, method)
-    try
+    return try
         elapsed_time = @elapsed computed_result = integrate(integral, int_var, method)
 
         if SymbolicIntegration.contains_int(computed_result)
-            dual_printstyled("[ fail ]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits=4))s)\n"; color = :red)
+            dual_printstyled("[ fail ]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :red)
             return elapsed_time, 2
-        elseif !isequal(simplify(computed_result  - result;expand=true), 0)
-            dual_printstyled("[ fail?]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits=4))s)\n"; color = :light_red)
+        elseif !isequal(simplify(computed_result - result; expand = true), 0)
+            dual_printstyled("[ fail?]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :light_red)
             return elapsed_time, 1
         else
-            dual_printstyled("[  ok  ]∫( $(integral) )d$(int_var) = $(result) ($(round(elapsed_time, digits=4))s)\n"; color = :green)
+            dual_printstyled("[  ok  ]∫( $(integral) )d$(int_var) = $(result) ($(round(elapsed_time, digits = 4))s)\n"; color = :green)
             return elapsed_time, 0
         end
     catch exceptionz
         if isa(exceptionz, InterruptException)
             rethrow(exceptionz)
         else
-            dual_printstyled("[except] exception during ∫( $(integral) )d$(int_var) : $(exceptionz)\n"; color=:magenta)
+            dual_printstyled("[except] exception during ∫( $(integral) )d$(int_var) : $(exceptionz)\n"; color = :magenta)
             return -1, 3
         end
     end
@@ -184,15 +184,15 @@ output_io = open(output_file, "w")
 # ArgumentError on Julia >= 1.14 (issue #162).
 function dual_println(args...)
     println(args...)
-    if isopen(output_io)
+    return if isopen(output_io)
         println(output_io, args...)
         flush(output_io)
     end
 end
 
-function dual_printstyled(text; color=:normal, args...)
-    printstyled(text; color=color, args...)
-    if isopen(output_io)
+function dual_printstyled(text; color = :normal, args...)
+    printstyled(text; color = color, args...)
+    return if isopen(output_io)
         print(output_io, text)
         flush(output_io)
     end
@@ -211,7 +211,7 @@ function print_results(method, result_codes, times, path)
     min_time = minimum(times)
 
 
-    dual_printstyled("\n$method: $succeeded tests succeeded"; color=success_color)
+    dual_printstyled("\n$method: $succeeded tests succeeded"; color = success_color)
     dual_printstyled(", ")
     dual_printstyled("$failed failed"; color = failed_color)
     dual_printstyled(", ")
@@ -220,42 +220,44 @@ function print_results(method, result_codes, times, path)
     dual_printstyled("$errored errored"; color = errored_color)
     dual_printstyled(", out of $total tests of $path\n")
 
-    dual_println("Total=$(round(testfile_time, digits=3))s, Avg=$(round(avg_time, digits=4))s, Min=$(round(min_time, digits=4))s, Max=$(round(max_time, digits=4))s\n")
+    return dual_println("Total=$(round(testfile_time, digits = 3))s, Avg=$(round(avg_time, digits = 4))s, Min=$(round(min_time, digits = 4))s, Max=$(round(max_time, digits = 4))s\n")
 
 end
 
 # Write header to file
-dual_printstyled("""
-========Test results of =================================================
- _____                 _           _ _                        ,______.
-/  ___|               | |         | (_)                  by  / Mattia \\
-\\ `--. _   _ _ __ ___ | |__   ___ | |_  ___                 (Micheletta)
- `--. \\ | | | '_ ` _ \\| '_ \\ / _ \\| | |/ __|                 \\ Merlin /
-/\\__/ / |_| | | | | | | |_) | (_) | | | (__                   '‾‾‾‾‾‾°
-\\____/ \\__, |_| |_| |_|____/ \\___/|_|_|\\___|
-        __/ | _____      _                       _   _               _ _
-       |___/ |_   _|    | |                     | | (_)             (_) |
-               | | _ __ | |_ ___  __ _ _ __ __ _| |_ _  ___  _ __    _| |
-               | || '_ \\| __/ _ \\/ _` | '__/ _` | __| |/ _ \\| '_ \\  | | |
-              _| || | | | ||  __/ (_| | | | (_| | |_| | (_) | | | |_| | |
-              \\___/_| |_|\\__\\___|\\__, |_|  \\__,_|\\__|_|\\___/|_| |_(_) |_|
-                                  __/ |                            _/ |
-                                 |___/                            |__/
-""")
+dual_printstyled(
+    """
+    ========Test results of =================================================
+     _____                 _           _ _                        ,______.
+    /  ___|               | |         | (_)                  by  / Mattia \\
+    \\ `--. _   _ _ __ ___ | |__   ___ | |_  ___                 (Micheletta)
+     `--. \\ | | | '_ ` _ \\| '_ \\ / _ \\| | |/ __|                 \\ Merlin /
+    /\\__/ / |_| | | | | | | |_) | (_) | | | (__                   '‾‾‾‾‾‾°
+    \\____/ \\__, |_| |_| |_|____/ \\___/|_|_|\\___|
+            __/ | _____      _                       _   _               _ _
+           |___/ |_   _|    | |                     | | (_)             (_) |
+                   | | _ __ | |_ ___  __ _ _ __ __ _| |_ _  ___  _ __    _| |
+                   | || '_ \\| __/ _ \\/ _` | '__/ _` | __| |/ _ \\| '_ \\  | | |
+                  _| || | | | ||  __/ (_| | | | (_| | |_| | (_) | | | |_| | |
+                  \\___/_| |_|\\__\\___|\\__, |_|  \\__,_|\\__|_|\\___/|_| |_(_) |_|
+                                      __/ |                            _/ |
+                                     |___/                            |__/
+    """
+)
 dual_println("Date: ", Dates.format(now(), "yyyy-mm-dd HH:MM:SS"))
 dual_println("Package Version: ", package_version)
 dual_println("Julia Version: ", VERSION)
 dual_println("Computer: ", gethostname())
 dual_println("OS: ", Sys.KERNEL, " ", Sys.ARCH)
 dual_println("CPU Threads: ", Threads.nthreads())
-dual_println("Memory: ", round(Sys.total_memory() / 1024^3, digits=2), " GB")
+dual_println("Memory: ", round(Sys.total_memory() / 1024^3, digits = 2), " GB")
 dual_println("About to test SymbolicIntegration.jl with ", length(testset_paths), " test sets")
-dual_println("="^74*"\n\n\n")
+dual_println("="^74 * "\n\n\n")
 
 @variables x a b c d e f g h k m n p t z A B C D I
 
-_ = integrate(atanh(x),x,RuleBasedMethod()) # warming up
-_ = integrate(atanh(x),x,RischMethod()) # warming up
+_ = integrate(atanh(x), x, RuleBasedMethod()) # warming up
+_ = integrate(atanh(x), x, RischMethod()) # warming up
 
 # analytics for all the testsets
 total_input_exprs = String[]
@@ -265,7 +267,7 @@ total_times_rb = Float64[]
 total_times_rs = Float64[]
 
 for path in testset_paths
-    input_exprs, result_codes_rb, result_codes_rs, times_rb, times_rs = test_from_file(joinpath(@__DIR__,"test_files/"*path))
+    input_exprs, result_codes_rb, result_codes_rs, times_rb, times_rs = test_from_file(joinpath(@__DIR__, "test_files/" * path))
 
     append!(total_input_exprs, input_exprs)
     append!(total_result_codes_rb, result_codes_rb)
@@ -274,7 +276,7 @@ for path in testset_paths
     append!(total_times_rs, times_rs)
 end
 
-dual_println("="^22*"SymbolicIntegration.jl Test Results"*"="^23)
+dual_println("="^22 * "SymbolicIntegration.jl Test Results" * "="^23)
 # print cool table: input expr, rb return code, rs return code.
 # where the return codes are: 0 ✅, 1 🆚, 2 ❌, 3 ️⚛️
 dual_println("Success = ✅, Maybe Fail = 🆚, Fail = ❌, Exception = ⚛️\n")
@@ -295,7 +297,7 @@ end
 
 print_results("RuleBasedMethod", total_result_codes_rb, total_times_rb, "all testsets")
 print_results("RischMethod", total_result_codes_rs, total_times_rs, "all testsets")
-dual_println("="^80*"\n")
+dual_println("="^80 * "\n")
 
 close(output_io)
 println("Test results saved to: ", output_file)
@@ -311,14 +313,16 @@ include("difficult_baseline.jl")
 
 function _check_method(name::AbstractString, codes::Vector{Int}, slot::Int)
     if length(codes) != length(DIFFICULT_BASELINE)
-        dual_println("\n", name, ": baseline has ", length(DIFFICULT_BASELINE),
-                     " entries but actual has ", length(codes),
-                     " — corpus and test/difficult_baseline.jl are out of sync.")
-        return Tuple{Int,String,Int,Int}[(0,"<size mismatch>",length(DIFFICULT_BASELINE),length(codes))],
-               Tuple{Int,String,Int,Int}[]
+        dual_println(
+            "\n", name, ": baseline has ", length(DIFFICULT_BASELINE),
+            " entries but actual has ", length(codes),
+            " — corpus and test/difficult_baseline.jl are out of sync."
+        )
+        return Tuple{Int, String, Int, Int}[(0, "<size mismatch>", length(DIFFICULT_BASELINE), length(codes))],
+            Tuple{Int, String, Int, Int}[]
     end
-    regressions = Tuple{Int,String,Int,Int}[]   # (i, integrand, expected, actual)
-    improvements = Tuple{Int,String,Int,Int}[]
+    regressions = Tuple{Int, String, Int, Int}[]   # (i, integrand, expected, actual)
+    improvements = Tuple{Int, String, Int, Int}[]
     for i in eachindex(codes)
         expected = DIFFICULT_BASELINE[i][slot]
         actual = codes[i]
@@ -366,8 +370,10 @@ end
     probe = Int[b[1] for b in DIFFICULT_BASELINE]
     i_worse = findfirst(<(3), probe)
     probe[i_worse] += 1
-    i_better = findfirst(i -> i != i_worse && probe[i] > 0 &&
-                              i <= length(total_input_exprs), eachindex(probe))
+    i_better = findfirst(
+        i -> i != i_worse && probe[i] > 0 &&
+            i <= length(total_input_exprs), eachindex(probe)
+    )
     i_better === nothing || (probe[i_better] -= 1)
     pipe = Pipe()
     regressions, improvements = redirect_stdout(pipe) do
