@@ -3,6 +3,7 @@ import SymbolicIntegration
 using SpecialFunctions
 using Symbolics
 using SymbolicIntegration: eq
+using SymbolicUtils: term
 
 
 @testset "General" begin
@@ -205,4 +206,35 @@ end
     RepeatedSlotCounter[] = 0
     @test SymbolicIntegration.rule3(rule, (2 + 3x)^(3 // 2) * (4 - 6x)^(5 // 2), x) === nothing
     @test RepeatedSlotCounter[] == 0
+end
+
+@testset "Section 1.1.1.3 exponent predicates and slots" begin
+    @syms x
+    SI = SymbolicIntegration
+    den = (2 + x) * (3 + x)
+    # Keep the quotient shape so negative powers can match in the numerator.
+    power(p) = term(^, 5 + 2x, p)
+    quotient(p) = term(/, power(p), den)
+    mixed(n, p) = term(/, term(*, (3 + x)^n, power(p)), 2 + x)
+
+    @testset "Rule 1_1_1_3_$id" for (id, slot, value, accepted, rejected) in (
+            (3, :p, 1, (2 + x) * x^(3 // 2) * (-2 + x),
+                ((2 + x) * x^(3 // 2) * (-2 + x)^(1 // 2), term(*, 2 + x, x^(3 // 2), x^2))),
+            (4, :p, 1, (2 + x) * x^(3 // 2) * (3 + x),
+                ((2 + x) * x^(3 // 2) * (3 + x)^(1 // 2), term(*, 2 + x, x^(3 // 2), x^2))),
+            (12, :p, 1 // 2, quotient(1 // 2), (quotient(3 // 2),)),
+            (13, :p, 3 // 2, quotient(3 // 2), (quotient(1 // 2),)),
+            (14, :p, -3 // 2, quotient(-3 // 2), (quotient(-1 // 2),)),
+            (16, :n, 1, mixed(1, -3 // 2), (mixed(1, -1 // 2), mixed(1 // 2, -3 // 2))),
+            (23, :n, 1, (2 + x) / ((3 + x)^2 * (5 + 2x)),
+                ((5 + 2x) * den, (2 + x)^(-2) * (3 + x)^(-2) * (5 + 2x)^(-2))),
+        )
+        rule = SI.RULES[findfirst(==("1_1_1_3_$id"), SI.IDENTIFIERS)]
+        match(f) = SI.check_expr_r(f, rule.first, SI.MatchDict(:x, x))
+
+        @test eq(match(accepted)[slot], value)
+        for input in rejected
+            @test match(input) === SI.FAIL_DICT
+        end
+    end
 end
