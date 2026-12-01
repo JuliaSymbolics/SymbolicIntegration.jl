@@ -1,0 +1,22 @@
+name: format-check
+
+on:
+  push:
+    branches:
+      - 'master'
+      - 'main'
+    tags: '*'
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  runic:
+    uses: "SciML/.github/.github/workflows/runic.yml@v1"
+    secrets: "inherit"
+    with:
+      # Runic reindents this file's ASCII-art banner string, whose padding
+      # lines end in trailing whitespace; the formatted file then fails
+      # `git diff --check`. Skip Runic on this file only.
+      exclude: "test/rundifficulttests.jl"
