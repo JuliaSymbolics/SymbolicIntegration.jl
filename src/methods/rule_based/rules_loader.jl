@@ -5,23 +5,24 @@
 function load_rules(rules_paths)
     global RULES
     global IDENTIFIERS
-    
+
     tot = length(rules_paths)
-    width = min(displaysize(stdout)[2],80)
-    length_load_bar = width-28
+    width = min(displaysize(stdout)[2], 80)
+    length_load_bar = width - 28
     print("\n\n")
     for (i, file) in enumerate(rules_paths)
         # cool print
-        if length_load_bar>0
-            n_of_equals = round(Int, (i-1) / tot * length_load_bar)
+        if length_load_bar > 0
+            n_of_equals = round(Int, (i - 1) / tot * length_load_bar)
             print("\e[2A")  # Move cursor up 2 lines
             print("\e[2K")  # Clear current line
-            printstyled(" $(i-1)/$tot files"; color = :light_green, bold = true)
-            print(" [" * "="^n_of_equals *">"* " "^(length_load_bar - n_of_equals) * "] ")
+            printstyled(" $(i - 1)/$tot files"; color = :light_green, bold = true)
+            print(" [" * "="^n_of_equals * ">" * " "^(length_load_bar - n_of_equals) * "] ")
             printstyled("$(length(RULES)) rules\n"; color = :light_green, bold = true)
             print("\e[2K")  # Clear current line
-            path = split(file,"/")[end]
-            if length(path)>width-9 path = path[1:width-12] * "..."
+            path = split(file, "/")[end]
+            if length(path) > width - 9
+                path = path[1:(width - 12)] * "..."
             end
             printstyled("Loading: ", path, "\n"; color = :light_black)
         end
@@ -33,15 +34,15 @@ function load_rules(rules_paths)
         append!(IDENTIFIERS, [x[1] for x in local_file_rules])
     end
     print("\e[1A\e[2K\e[1A\e[2K")
-    println("Loaded $(length(RULES)) rules from $(length(rules_paths)) files.")
+    return println("Loaded $(length(RULES)) rules from $(length(rules_paths)) files.")
 end
 
 load_rules() = load_rules([joinpath(@__DIR__, "rules2/" * f) for f in all_rules_paths])
 
 # greater or equal function to sort identifiers
 function identifier_ge(id1, id2)
-    id1 = [parse(Int,x) for x in split(id1,"_")]
-    id2 = [parse(Int,x) for x in split(id2,"_")]
+    id1 = [parse(Int, x) for x in split(id1, "_")]
+    id2 = [parse(Int, x) for x in split(id2, "_")]
 
     for i in 1:min(length(id1), length(id2))
         if id1[i] > id2[i]
@@ -81,34 +82,34 @@ ordinary integration calls.
 function reload_rules(path; verbose = true)
     global RULES
     global IDENTIFIERS
-    
+
     println("Including $path...")
     Base.include_string(@__MODULE__, read(path, String), path)
-    
+
     # Use Base.invokelatest to handle world age issues in Julia 1.12+
     local_file_rules = Base.invokelatest(() -> file_rules)
-    
+
     for r in local_file_rules
-        idx = findfirst(i->identifier_ge(i, r[1]), IDENTIFIERS)
-        
+        idx = findfirst(i -> identifier_ge(i, r[1]), IDENTIFIERS)
+
         # if there is a identifier >= of r[1]
         if idx !== nothing
             # if r[1] is already in the identifiers
-            if IDENTIFIERS[idx]==r[1]
+            if IDENTIFIERS[idx] == r[1]
                 # replace rule
                 RULES[idx] = r[2]
-                verbose && printstyled("replaced rule $(r[1]) at index $idx\n";color = :yellow)
-            # else add it at idx
+                verbose && printstyled("replaced rule $(r[1]) at index $idx\n"; color = :yellow)
+                # else add it at idx
             else
                 insert!(IDENTIFIERS, idx, r[1])
                 insert!(RULES, idx, r[2])
-                verbose && printstyled("Inserted rule $(r[1]) at index $idx\n";color=:green)
+                verbose && printstyled("Inserted rule $(r[1]) at index $idx\n"; color = :green)
             end
-        # else add it at the end
+            # else add it at the end
         else
             push!(IDENTIFIERS, r[1])
             push!(RULES, r[2])
-            verbose && printstyled("Appended rule $(r[1]) at the end of RULES (index $(length(RULES)))\n";color = :magenta)
+            verbose && printstyled("Appended rule $(r[1]) at the end of RULES (index $(length(RULES)))\n"; color = :magenta)
         end
     end
 
@@ -118,19 +119,19 @@ function reload_rules(path; verbose = true)
     # delete rules previously in the system but now deleted
     # for (i, identifier) in enumerate(IDENTIFIERS)
     i = 1
-    while i<=length(IDENTIFIERS)
+    while i <= length(IDENTIFIERS)
         this_id = IDENTIFIERS[i]
         if startswith(this_id, file_identifier) && this_id ∉ file_identifiers
             deleteat!(IDENTIFIERS, i)
             deleteat!(RULES, i)
             i -= 1 # decrement i because we deleted an element
-            verbose && printstyled("Deleted rule $(this_id) that was in RULES but is no more in $path\n";color=:red)
+            verbose && printstyled("Deleted rule $(this_id) that was in RULES but is no more in $path\n"; color = :red)
         end
         i += 1
     end
-            
-    
-    verbose && println("$(length(file_rules)) rules reloaded from $path, $(length(RULES)) total rules.")
+
+
+    return verbose && println("$(length(file_rules)) rules reloaded from $path, $(length(RULES)) total rules.")
 end
 
 """
@@ -147,14 +148,14 @@ Use this after editing a rule file in a development session. It mutates the
 package's internal rule table and is not required for normal use of
 [`integrate`](@ref).
 """
-function reload_rules(;verbose = true)
+function reload_rules(; verbose = true)
     global RULES
     global IDENTIFIERS
-    
+
     empty!(RULES)
     empty!(IDENTIFIERS)
 
-    load_rules()
+    return load_rules()
 end
 
 # TODO PrecompileTools.jl?
