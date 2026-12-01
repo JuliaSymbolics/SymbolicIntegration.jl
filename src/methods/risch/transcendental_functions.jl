@@ -293,7 +293,7 @@ end
 
 Integration of hypertangent polynomials.
 
-Given a field `k` not conataining `√-1` a derivation `D` on `k(t)` such that `t` is a hypertangent monomial over `k`
+Given a field `k` not containing `√-1` a derivation `D` on `k(t)` such that `t` is a hypertangent monomial over `k`
 and `p` in `k[t]`, return `q` in `k[t]` and `c` in `k` such that `p-D(q)-c*D(t²+1)/(t²+1)` is in `k` and
 `p-D(q)` does not have an elementary integral over `k(t)` if `D(c)≠0`.
 
@@ -316,7 +316,7 @@ end
 
 Integration of hypertangent reduced elements.
 
-Given a field `k` not conataining `√-1` a derivation `D` on `k(t)` such that `t` is a hypertangent monomial over `k`
+Given a field `k` not containing `√-1` a derivation `D` on `k(t)` such that `t` is a hypertangent monomial over `k`
 and `p` in `k⟨t⟩`, return either `ρ=1` and `q` in `k⟨t⟩` such that `p-D(q)` is in `k[t]`, or 
 `ρ=0` and  `q` in `k⟨t⟩` such that  `p-D(q)` does not have an elementary integral over `k(t).
 
@@ -362,7 +362,7 @@ and `g1` in `k(t)`  such that `g=g1+∑αᵢ*log(lgᵢ)` is elementary over `k(t
 `ρ=0` and such `αs`, `lgs` and `g1` such that `r=f-D(g)` does not have an elementary integral over
 `k(t)`.
 
-This function corresponds to `IntegreatePrimitive`, `IntegrateHyperexponential` and
+This function corresponds to `IntegratePrimitive`, `IntegrateHyperexponential` and
 `IntegrateTangent` joined together, see [Bronstein's book](https://link.springer.com/book/10.1007/b138171), 
 Section 5.8 p. 160, Section 5.9 p. 163, and Section 5.10 p. 172, respectively.
 """

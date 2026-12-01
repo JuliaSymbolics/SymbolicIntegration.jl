@@ -96,7 +96,7 @@ file_rules = [
         ),
     )
 
-    # TODO find definition of Dist and NormalizePowerOfLinear functinos.... where are they!!!!!??????
+    # TODO find definition of Dist and NormalizePowerOfLinear functions.... where are they!!!!!??????
     # ("2_1_11",
     # @rule ∫(((~!c) + (~!d)*(~x))^(~!m)*((~a) + (~!b)*((~F)^((~!g)*((~!e) + (~!f)*(~x))))^(~!n))^(~p),(~x)) =>
     #     !contains_var((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
