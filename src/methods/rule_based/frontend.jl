@@ -79,7 +79,9 @@ if it finds another operation continue the recursion in the arguments. (for case
 
 `visited` accumulates integrals already rewritten on the *current* linear
 chain so multi-rule cycles (which `apply_rule`'s single-step identity
-check cannot detect) terminate. Sibling subtrees start with a fresh set.
+check cannot detect) terminate. Each sibling subtree gets a copy of the
+ancestor set, so an integral reappearing among its own descendants is
+caught while identical integrals in sibling positions stay independent.
 """
 # TODO add threaded for speed?
 function repeated_prewalk(expr; visited::Set = Set())
@@ -137,7 +139,7 @@ function repeated_prewalk(expr; visited::Set = Set())
     expr = maketerm(
         typeof(expr),
         operation(expr),
-        map(repeated_prewalk, arguments(expr)),
+        map(arg -> repeated_prewalk(arg; visited = copy(visited)), arguments(expr)),
         metadata(expr)
     )
 
