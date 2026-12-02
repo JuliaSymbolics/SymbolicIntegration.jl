@@ -431,7 +431,7 @@ function maxima_call(expr::AbstractString; command::AbstractString = "maxima", t
 end
 
 function extract_result(output::AbstractString, expr::AbstractString)
-    pattern = Regex("^$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
+    pattern = Regex("^(?:\\(%i[0-9]+\\)[ \\t]*)*$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
         maxima_requested_assumption(output) && throw_assumption_error(output, expr)
