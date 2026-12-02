@@ -28,13 +28,23 @@ using SymbolicIntegrationMaxima
     syntax_warning = "Ignoring option with incorrect syntax"
     assumption_warning = "Documentation entry: Acceptable answers are ..."
     question = "Is n equal to - 1?"
+    question_start = SymbolicIntegrationMaxima.QUESTION_START
+    question_end = SymbolicIntegrationMaxima.QUESTION_END
+    assumption_abort = SymbolicIntegrationMaxima.ASSUMPTION_ABORT
+    traced_batch = "+ exec maxima --batch-string=:lisp (progn (format t \"$(question_start)~%\") (merror \"$(assumption_abort)\"))"
+    question_frame = " \t(%i2)\t$(question_start) \t\r\n$(question)\n$(question_end)\n"
     for (output, stderr, kind, detail) in (
             (failed_output, syntax_warning, :evaluation, evaluation),
             (failed_output, assumption_warning, :evaluation, evaluation),
             (failed_output, syntax, :evaluation, evaluation),
             ("", "$(syntax_warning)\n$(assumption_warning)", :protocol, syntax_warning),
+            ("", traced_batch, :protocol, "Could not find the result marker"),
+            ("", "$(assumption_abort) was echoed\n", :protocol, "Could not find the result marker"),
             ("", "(%i2) (%i2) $(syntax)\n", :syntax, syntax),
             ("", "(%i2)\t-- an error.\n", :evaluation, "-- an error."),
+            ("", question_frame, :assumption, question),
+            ("", "$(question_frame)\t$(assumption_abort) \t\r\n", :assumption, question),
+            ("$(question)\n", " \t(%i2)\t$(assumption_abort) \t\r\n", :assumption, question),
             ("(%i2) $(question)\n", "(%i2) Acceptable answers are yes, y, Y, no, n, N.\n", :assumption, question),
             ("$(question)\nRETRIEVE: End of file encountered.\n", "", :assumption, question),
         )

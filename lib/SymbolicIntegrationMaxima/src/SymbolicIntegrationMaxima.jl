@@ -480,7 +480,8 @@ function maxima_questions(output::AbstractString)
 end
 
 function maxima_requested_assumption(output::AbstractString)
-    return maxima_intercepted_assumption(output) ||
+    marker_line = Regex("$(MAXIMA_DIAGNOSTIC_PREFIX)(?:$(QUESTION_START)|$(ASSUMPTION_ABORT))" * raw"[ \t]*\r?$", "m")
+    return occursin(marker_line, output) ||
         occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(?:Acceptable answers are|RETRIEVE: End of file encountered)\b", "m"), output)
 end
 
