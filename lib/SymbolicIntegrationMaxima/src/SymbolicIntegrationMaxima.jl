@@ -535,6 +535,9 @@ function to_maxima(expr)
         return maxima_call_syntax(op, args)
     end
 
+    constant = SymbolicUtils.unwrap_const(expr)
+    constant isa Complex && return to_maxima(constant)
+
     try
         literal = Symbolics.value(Symbolics.wrap(expr))
         literal isa AbstractVector && return to_maxima(literal)
