@@ -18,9 +18,12 @@ end
 # exp correction: Σ_α α·deg_θ W = Tr(α)·deg W
 rootsum_corr(q::TowerRootSum) = (length(q.W) - 1) * (-q.mq.c[end - 1])
 
-function tower_root_sums(T::Tower{C}, i::Int, A::UPoly{K}, D::UPoly{K}, dD::UPoly{K}, rest::UPoly{C}) where {C,K}
-    ngens(C, rest) > MAX_ROOTSUM_GENS && degree(rest) > 2 && throw(RischNotImplemented(
-        "a RootSum over more than $MAX_ROOTSUM_GENS symbolic constants (parameters)"))
+function tower_root_sums(T::Tower{C}, i::Int, A::UPoly{K}, D::UPoly{K}, dD::UPoly{K}, rest::UPoly{C}) where {C, K}
+    ngens(C, rest) > MAX_ROOTSUM_GENS && degree(rest) > 2 && throw(
+        RischNotImplemented(
+            "a RootSum over more than $MAX_ROOTSUM_GENS symbolic constants (parameters)"
+        )
+    )
     P = UPoly{K}
     mK = P(K[lconst(T, c, i - 1) for c in monic(rest).c])
     n = max(length(A.c), length(dD.c))
@@ -41,7 +44,7 @@ function tower_root_sums(T::Tower{C}, i::Int, A::UPoly{K}, D::UPoly{K}, dD::UPol
         mq = UPoly{C}(cs)
         push!(out, TowerRootSum(i, mq, W, tower_rootsum_derivative(T, i, m, mq, W)))
     end
-    out
+    return out
 end
 
 function tower_rootsum_derivative(T::Tower, i::Int, m::UPoly{K}, mq::UPoly, W::Vector) where {K}
@@ -87,7 +90,7 @@ function tower_rootsum_derivative(T::Tower, i::Int, m::UPoly{K}, mq::UPoly, W::V
     for (a, u) in enumerate(dW), (b, v) in enumerate(cof)
         num = num + scale(ztrace(ps, rem(zP * u * v, m)), θ^(a + b - 2))
     end
-    frac(num, N)
+    return frac(num, N)
 end
 
 """
@@ -110,8 +113,10 @@ TermRootSum(poly, coeffs, var) = TermRootSum(poly, coeffs, var, nothing)
 function base_term_rootsum(b::Builder, rs::RootSum{C}) where {C}
     xp = xpoly(C)
     if real_param_field(C) && degree(rs.poly) == 2         # step PQ
-        Uz = [sum((j <= length(rs.W[k].c) ? scale(rs.W[k].c[j], xp^(k - 1)) : zero(UPoly{C})) for k in eachindex(rs.W))
-              for j in 1:2]
+        Uz = [
+            sum((j <= length(rs.W[k].c) ? scale(rs.W[k].c[j], xp^(k - 1)) : zero(UPoly{C})) for k in eachindex(rs.W))
+                for j in 1:2
+        ]
         return param_quad_term(b, rs.poly, Uz[1], Uz[2], (c, e) -> scale(c, e), e -> poly_term(b, e))
     end
     cs = Any[]
@@ -119,7 +124,7 @@ function base_term_rootsum(b::Builder, rs::RootSum{C}) where {C}
         p = sum((j <= length(rs.W[k].c) ? scale(rs.W[k].c[j], xp^(k - 1)) : zero(UPoly{C})) for k in eachindex(rs.W))
         push!(cs, iszero(p) ? nothing : poly_term(b, p))
     end
-    TermRootSum(rs.poly, cs, string(b.x), Any[cterm(b, c) for c in rs.poly.c])
+    return TermRootSum(rs.poly, cs, string(b.x), Any[cterm(b, c) for c in rs.poly.c])
 end
 function TermRootSum(b::Builder, T::Tower, q::TowerRootSum)
     C = ctype(T)
@@ -127,8 +132,10 @@ function TermRootSum(b::Builder, T::Tower, q::TowerRootSum)
         K = T.Ts[q.i]
         P = UPoly{K}
         Uz = [P(K[j <= length(q.W[k].c) ? q.W[k].c[j] : zero(K) for k in eachindex(q.W)]) for j in 1:2]
-        return param_quad_term(b, q.mq, Uz[1], Uz[2], (c, e) -> scale(lconst(T, c, q.i - 1), e),
-                               e -> tower_to_term(b, T, frac(e)))
+        return param_quad_term(
+            b, q.mq, Uz[1], Uz[2], (c, e) -> scale(lconst(T, c, q.i - 1), e),
+            e -> tower_to_term(b, T, frac(e))
+        )
     end
     pt = (C === Q || C === QI) ? nothing : Any[cterm(b, c) for c in q.mq.c]
     K = T.Ts[q.i]
@@ -139,7 +146,7 @@ function TermRootSum(b::Builder, T::Tower, q::TowerRootSum)
         cz = P(K[j <= length(W[k].c) ? W[k].c[j] : zero(K) for k in eachindex(W)])
         push!(cs, iszero(cz) ? nothing : tower_to_term(b, T, frac(cz)))
     end
-    TermRootSum(q.mq, cs, string(b.x), pt)
+    return TermRootSum(q.mq, cs, string(b.x), pt)
 end
 
 # a RootSum over ℚ(i) (trig tower, step RC): each α-coefficient w (an element of level i, or of
@@ -150,8 +157,10 @@ function complex_term_rootsum(b::Builder, T::Tower, kinds, q)
     if q isa BaseRootSum
         i, mq, W = 0, q.rs.poly, q.rs.W
         xp = xpoly(C)
-        ws = [frac(sum((j <= length(W[k].c) ? scale(W[k].c[j], xp^(k - 1)) : zero(UPoly{C})) for k in eachindex(W)))
-              for j in 1:degree(mq)]
+        ws = [
+            frac(sum((j <= length(W[k].c) ? scale(W[k].c[j], xp^(k - 1)) : zero(UPoly{C})) for k in eachindex(W)))
+                for j in 1:degree(mq)
+        ]
     else
         i, mq, W = q.i, q.mq, q.W
         K = T.Ts[i]
@@ -165,7 +174,7 @@ function complex_term_rootsum(b::Builder, T::Tower, kinds, q)
         R, I = (w + sw) * half, (w - sw) * inv2i
         push!(cs, (iszero(R) ? nothing : real_term(b, T, kinds, R, i), iszero(I) ? nothing : real_term(b, T, kinds, I, i)))
     end
-    TermRootSum(mq, cs, string(b.x))
+    return TermRootSum(mq, cs, string(b.x))
 end
 
 # step PQ: a RootSum over m(z) = z² + p z + q irreducible over a real parameter field C = ℚ(a, …), with
@@ -192,15 +201,25 @@ function param_quad_term(b::Builder, mq::UPoly{C}, U, V, sc, tt) where {C}
     if σ === nothing && dv == 1
         st = csqrt_term(b, δ)
         sV = mk(b, :*, st, tt(V))
-        push!(ts, mk(b, :*, st, mk(b, :log, mk(b, :/, mk(b, :+, tt(P0), sV),
-                                                   mk(b, :+, tt(P0), mk(b, :*, b.lift(-1), sV))))))
+        push!(
+            ts, mk(
+                b, :*, st, mk(
+                    b, :log, mk(
+                        b, :/, mk(b, :+, tt(P0), sV),
+                        mk(b, :+, tt(P0), mk(b, :*, b.lift(-1), sV))
+                    )
+                )
+            )
+        )
     else
         st = σ !== nothing ? cterm(b, σ) : csqrt_term(b, -δ)
         sV = σ !== nothing ? tt(sc(σ, V)) : mk(b, :*, st, tt(V))
-        push!(ts, vconst ? mk(b, :*, b.lift(2), st, mk(b, :atan, mk(b, :/, tt(P0), sV))) :
-                           mk(b, :*, b.lift(-2), st, mk(b, :atan, mk(b, :/, sV, tt(P0)))))
+        push!(
+            ts, vconst ? mk(b, :*, b.lift(2), st, mk(b, :atan, mk(b, :/, tt(P0), sV))) :
+                mk(b, :*, b.lift(-2), st, mk(b, :atan, mk(b, :/, sV, tt(P0))))
+        )
     end
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 real_param_field(::Type{C}) where {C} = is_tfield(C) && rational_tfield(C) && cbase(C) === Q
 
@@ -215,6 +234,6 @@ function csqrt_term(b::Builder, c::Frac{<:UPoly})
     nt = sn === nothing ? mk(b, :sqrt, cterm(b, n)) : cterm(b, sn)
     sd === nothing && sn !== nothing && return mk(b, :/, nt, mk(b, :sqrt, cterm(b, d)))
     sd === nothing && return mk(b, :sqrt, cterm(b, c))
-    isone(sd) ? nt : mk(b, :/, nt, cterm(b, sd))
+    return isone(sd) ? nt : mk(b, :/, nt, cterm(b, sd))
 end
 csqrt_term(b::Builder, c) = mk(b, :sqrt, cterm(b, c))

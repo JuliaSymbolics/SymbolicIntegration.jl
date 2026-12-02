@@ -61,10 +61,12 @@ mutable struct CallState
     deadline::UInt64             # `timeout`: time_ns() from which the call throws TimedOut (typemax: none)
     limit::Float64               # the timeout itself, for the TimedOut message
 end
-CallState() = CallState(false, false, false, false, 0, false, false, 0, 0, false, 0, false, false, false, false, false,
-                        false, 0, false, false, false, 0, false, false, false, false, false, 0, 0, 0, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, typemax(UInt64), Inf)
+CallState() = CallState(
+    false, false, false, false, 0, false, false, 0, 0, false, 0, false, false, false, false, false,
+    false, 0, false, false, false, 0, false, false, false, false, false, 0, 0, 0, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, typemax(UInt64), Inf
+)
 
-const CALL_STATE = Base.ScopedValues.ScopedValue{Union{Nothing,CallState}}(nothing)
+const CALL_STATE = Base.ScopedValues.ScopedValue{Union{Nothing, CallState}}(nothing)
 const DIRECT_STATE = CallState()                         # outside any risch_integrate call
 @inline call_state() = (s = CALL_STATE[]; s === nothing ? DIRECT_STATE : s)
 # run g() with a fresh state, unless a call is already in progress
@@ -122,7 +124,7 @@ const AN_ACTIVE = StateField{:an_active}()
     # (time_ns: monotonic and fine-grained; time() on Windows advances in ticks of ~16 ms, and timeout = 0 let a fast
     # call finish inside the tick, PR #223's CI)
     s.deadline != typemax(UInt64) && time_ns() >= s.deadline && throw(TimedOut(s.limit))
-    nothing
+    return nothing
 end
 const PARTS = StateField{:parts}()
 const AH_ACTIVE = StateField{:ah_active}()

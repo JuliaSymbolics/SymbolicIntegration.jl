@@ -6,8 +6,10 @@
 # user's term type.
 # ---------------------------------------------------------------------------
 const SPECIAL_FNS = (expinti, sinint, cosint, sinhint, coshint, erf, erfi, li2, polylog, gamma, clausen2, clausen, repolylog, impolylog, _₂F₁, rehyp2f1, imhyp2f1)
-const SPECIAL_NAMES = (:expinti, :sinint, :cosint, :sinhint, :coshint, :erf, :erfi, :li2, :polylog, :gamma, :Ei, :Si, :Ci,
-                       :_₁F₁, :_₂F₁, :pFq, :clausen2, :clausen, :repolylog, :impolylog, :rehyp2f1, :imhyp2f1)
+const SPECIAL_NAMES = (
+    :expinti, :sinint, :cosint, :sinhint, :coshint, :erf, :erfi, :li2, :polylog, :gamma, :Ei, :Si, :Ci,
+    :_₁F₁, :_₂F₁, :pFq, :clausen2, :clausen, :repolylog, :impolylog, :rehyp2f1, :imhyp2f1,
+)
 
 """
     ExprTerm
@@ -24,12 +26,12 @@ Base.show(io::IO, t::ExprTerm) = print(io, t.ex)
 function expr_value(ex, xk::String, a)
     function ev(e)
         e isa Symbol && return string(e) == xk ? float(real(a)) : e === :ℯ ? float(ℯ) : e in (:π, :pi) ? float(π) :
-                               throw(RischError("cannot evaluate the leaf $e numerically"))
+            throw(RischError("cannot evaluate the leaf $e numerically"))
         e isa Number && return float(e)
         f = op_function(e)
-        f(map(ev, e.args[2:end])...)
+        return f(map(ev, e.args[2:end])...)
     end
-    try
+    return try
         ComplexF64(ev(ex))
     catch err
         err isa RischError && rethrow()
@@ -51,7 +53,7 @@ function term_to_expr(t)
     # method, so (a + b asinh(c x))^(3/2) by step NE could not be checked numerically; sample 2703)
     r !== nothing && return num(Q(r))
     is_e_const(t) && return :ℯ
-    Symbol(string(t))
+    return Symbol(string(t))
 end
 
 has_special(ex) = ex isa Expr && ex.head === :call && (ex.args[1] in SPECIAL_NAMES || any(has_special, ex.args[2:end]))
@@ -60,7 +62,7 @@ has_special(ex) = ex isa Expr && ex.head === :call && (ex.args[1] in SPECIAL_NAM
 function integrate_special_fallback(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
-    leaves = Dict{String,Any}()                         # the user's leaves (x, parameters) by name
+    leaves = Dict{String, Any}()                         # the user's leaves (x, parameters) by name
     collect_leaves!(leaves, f)
     F = risch_integrate(term_to_expr(f), Symbol(xk); build = expr_build, lift = identity, verify = verify)
     E, rss = F isa IntegralWithRootSums ? (F.elementary, Any[F.rootsums...]) : (F, Any[])
@@ -69,7 +71,7 @@ function integrate_special_fallback(f, x; build = nothing, lift = nothing, verif
         ex isa Symbol && return haskey(leaves, string(ex)) ? leaves[string(ex)] : ex === :ℯ ? mk(b0, :exp, b0.lift(1)) : ex
         ex isa Number && return b0.lift(ex)
         ex isa Expr && ex.head === :call || return ex
-        b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
+        return b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
     end
     summands = (E isa Expr && E.head === :call && E.args[1] === :+) ? E.args[2:end] : Any[E]
     elem = Any[]
@@ -77,7 +79,7 @@ function integrate_special_fallback(f, x; build = nothing, lift = nothing, verif
         has_special(s) ? push!(rss, ExprTerm(s, xk)) : push!(elem, back(s))
     end
     Et = isempty(elem) ? b0.lift(0) : length(elem) == 1 ? elem[1] : mk(b0, :+, elem...)
-    IntegralWithRootSums(Et, rss, xk)
+    return IntegralWithRootSums(Et, rss, xk)
 end
 
 function collect_leaves!(d, t)
@@ -86,7 +88,7 @@ function collect_leaves!(d, t)
     elseif leaf_rational(t) === nothing
         d[string(t)] = t
     end
-    d
+    return d
 end
 
 # Step IP: ∫ f dx for a radical whose radicand has the imaginary unit (√(x² - i), SymPy #25314), which the radical
@@ -102,7 +104,7 @@ function integrate_imag_param(f, x; build = nothing, lift = nothing, verify::Boo
     # (i only outside the radicals, (a + i a tan(c + d x))⁴ beside sec^(13/2): the second integration finds nothing
     # the first did not, and took up to 4 minutes)
     any(((_, u),) -> has_imag_unit(u), collect_radicals(f, xk)) || return nothing
-    leaves = Dict{String,Any}()
+    leaves = Dict{String, Any}()
     collect_leaves!(leaves, f)
     haskey(leaves, IMAG_PARAM_NAME) && return nothing
     ii = Symbol(IMAG_PARAM_NAME)
@@ -124,19 +126,21 @@ function integrate_imag_param(f, x; build = nothing, lift = nothing, verify::Boo
         ex isa Symbol && return haskey(leaves, string(ex)) ? leaves[string(ex)] : ex === :ℯ ? mk(b0, :exp, b0.lift(1)) : ex
         ex isa Number && return b0.lift(ex)
         ex isa Expr && ex.head === :call || return ex
-        b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
+        return b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
     end
     G = back(F)
     (verify && !numeric_antiderivative(f, G, xk)) && return nothing
-    G
+    return G
 end
 
 # Step HI: hyperbolic functions of one linear L = c + d x beside the imaginary unit, as trigonometric functions of
 # y = i L: sinh L = -i sin y, cosh L = cos y, tanh L = -i tan y, coth L = i cot y, sech L = sec y, csch L = i csc y.
 # ∫ f dx = G(i L) with G = ∫ f̃(y) dy/(i d). √(a + i a csch(c + d x)) = √(a - a csc y) is elementary where
 # √(a + a csch) is not (sample 2630, Rubi 6.6.3). Outermost call only; the answer is checked numerically (step CI).
-const HYP_TO_TRIG = Dict(:sinh => (:sin, -1), :cosh => (:cos, 0), :tanh => (:tan, -1), :coth => (:cot, 1),
-                         :sech => (:sec, 0), :csch => (:csc, 1))        # (trig, k): h(L) = iᵏ·trig(y), k ∈ {-1, 0, 1}
+const HYP_TO_TRIG = Dict(
+    :sinh => (:sin, -1), :cosh => (:cos, 0), :tanh => (:tan, -1), :coth => (:cot, 1),
+    :sech => (:sec, 0), :csch => (:csc, 1)
+)        # (trig, k): h(L) = iᵏ·trig(y), k ∈ {-1, 0, 1}
 function integrate_imag_hyperbolic(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
@@ -156,7 +160,7 @@ function integrate_imag_hyperbolic(f, x; build = nothing, lift = nothing, verify
             string(Ls[]) == string(args[1]) || (ok[] = false)
             return
         end
-        foreach(scan, args)
+        return foreach(scan, args)
     end
     scan(f)
     (ok[] && Ls[] !== nothing) || return nothing
@@ -175,12 +179,12 @@ function integrate_imag_hyperbolic(f, x; build = nothing, lift = nothing, verify
             y = mk(bd, g, bd.x)
             return k == 0 ? y : k == 1 ? mk(bd, :*, I1, y) : mk(bd, :*, bd.lift(-1), I1, y)
         end
-        term_rebuild(bd, t, Any[tr(a) for a in args])
+        return term_rebuild(bd, t, Any[tr(a) for a in args])
     end
     g = mk(bd, :/, tr(f), mk(bd, :*, I1, d))
     G = try                                             # (a change of variable: the outermost call's radical steps)
         RISCH_DEPTH[] == 0 ? risch_integrate(g, x; build = build, lift = lift, verify = verify) :
-                             as_outer(() -> risch_integrate(g, x; build = build, lift = lift, verify = verify))
+            as_outer(() -> risch_integrate(g, x; build = build, lift = lift, verify = verify))
     catch e
         (e isa RischNotImplemented || e isa NotElementary || e isa RischError) || rethrow()
         return nothing
@@ -188,8 +192,8 @@ function integrate_imag_hyperbolic(f, x; build = nothing, lift = nothing, verify
     (G isa IntegralWithRootSums || has_special(G)) && return nothing
     iL = mk(bd, :*, I1, L)
     back(t) = safe_iscall(t) && !isempty(arguments(t)) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) :
-              string(t) == xk ? iL : t
+        string(t) == xk ? iL : t
     H = back(G)
     (verify && !numeric_antiderivative(f, H, xk)) && return nothing
-    H
+    return H
 end

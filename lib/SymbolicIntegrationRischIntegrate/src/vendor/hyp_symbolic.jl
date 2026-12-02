@@ -21,7 +21,7 @@ symbolic(s::SymExp) = !isempty(s.ts)
 function exp_term(bd::Builder, s::SymExp)
     ts = Any[t for t in s.ts]
     iszero(s.r) || push!(ts, cterm(bd, s.r))
-    isempty(ts) ? bd.lift(0) : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+    return isempty(ts) ? bd.lift(0) : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
 end
 function add_exp!(bd::Builder, s::SymExp, E, e::Int)  # s += e·E
     r = leaf_rational(E)
@@ -30,7 +30,7 @@ function add_exp!(bd::Builder, s::SymExp, E, e::Int)  # s += e·E
     else
         push!(s.ts, e == 1 ? E : mk(bd, :*, bd.lift(e), E))
     end
-    s
+    return s
 end
 
 # α + β xⁿ as (α, β, n) terms (α, β free of x), else nothing
@@ -38,7 +38,7 @@ function binomial_parts(bd::Builder, B, xk::String)
     (safe_iscall(B) && opname(operation(B)) in (:+, :-)) || return nothing
     args = arguments(B)
     terms = opname(operation(B)) === :+ ? Any[a for a in args] :
-            length(args) == 2 ? Any[args[1], mk(bd, :*, bd.lift(-1), args[2])] : nothing
+        length(args) == 2 ? Any[args[1], mk(bd, :*, bd.lift(-1), args[2])] : nothing
     terms === nothing && return nothing
     αs, mono = Any[], nothing
     for t in terms
@@ -49,7 +49,7 @@ function binomial_parts(bd::Builder, B, xk::String)
         mono === nothing || return nothing
         βs, n = Any[], 0
         # ((c x)^k: its factors to the power k, (a x)² of step XL's 1 - (a x)²)
-        fl = Tuple{Any,Int}[]
+        fl = Tuple{Any, Int}[]
         for (s, e) in product_factors!(Any[], t, 1)
             if safe_iscall(s) && opname(operation(s)) === :* && depends_on(s, xk)
                 append!(fl, [(u, e * k) for (u, k) in product_factors!(Any[], s, 1)])
@@ -70,7 +70,7 @@ function binomial_parts(bd::Builder, B, xk::String)
         mono = (isempty(βs) ? bd.lift(1) : length(βs) == 1 ? βs[1] : mk(bd, :*, βs...), n)
     end
     (mono === nothing || isempty(αs)) && return nothing
-    (length(αs) == 1 ? αs[1] : mk(bd, :+, αs...), mono[1], mono[2])
+    return (length(αs) == 1 ? αs[1] : mk(bd, :+, αs...), mono[1], mono[2])
 end
 
 function try_binomial_symbolic(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -78,7 +78,7 @@ function try_binomial_symbolic(f, x; build = nothing, lift = nothing, verify::Bo
     xk = string(x)
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     m = SymExp(Q(0), Any[])
-    cs, bases = Any[], Tuple{Any,SymExp}[]              # (base, exponent) of the factors other than x
+    cs, bases = Any[], Tuple{Any, SymExp}[]              # (base, exponent) of the factors other than x
     for (t, e) in product_factors!(Any[], f, 1)
         if !depends_on(t, xk)
             push!(cs, e == 1 ? t : mk(bd, :^, t, bd.lift(e)))
@@ -133,16 +133,18 @@ function try_binomial_symbolic(f, x; build = nothing, lift = nothing, verify::Bo
     symbolic(q) || return nothing
     A = poly_parts(bd, B, xk)
     (A !== nothing && maximum(keys(A)) == 2) || return nothing
-    quadratic_answer(bd, f, cs, lin, A, q)
+    return quadratic_answer(bd, f, cs, lin, A, q)
 end
 
 function hyp2f1_term(bd::Builder, f, args...)
     # (a rational parameter as a quotient, 3/2 for 3//2, as Rubi writes it: HypergeometricFunctions' _₂F₁ with Rational
     # parameters throws a MethodError (gamma(4//3)) for z near 1, as for sin² w, sample 1303)
-    asquot(t) = (r = leaf_rational(t); (r === nothing || isinteger(r)) ? t :
-                 bd.build(/, bd.lift(Int(numerator(r))), bd.lift(Int(denominator(r)))))
+    asquot(t) = (
+        r = leaf_rational(t); (r === nothing || isinteger(r)) ? t :
+            bd.build(/, bd.lift(Int(numerator(r))), bd.lift(Int(denominator(r))))
+    )
     args = map(asquot, args)
-    try
+    return try
         mk(bd, :_₂F₁, args...)
     catch err                                           # (SymEngine: _₂F₁ tries to evaluate its arguments)
         (f isa Expr || err isa MethodError) && rethrow()
@@ -165,21 +167,25 @@ function binomial_over_x(bd::Builder, f, cs, α, β, n::Int, q::SymExp)
     function negfactor(t)
         r = leaf_rational(t)
         r !== nothing && return r < 0
-        any(((u, e),) -> (v = leaf_rational(u); v !== nothing && v < 0 && isodd(e)), product_factors!(Any[], t, 1))
+        return any(((u, e),) -> (v = leaf_rational(u); v !== nothing && v < 0 && isodd(e)), product_factors!(Any[], t, 1))
     end
     if (rα !== nothing && rβ !== nothing && Q(rβ) / Q(rα) < 0) || (!(rα !== nothing && rβ !== nothing) && negfactor(β) && !negfactor(α))
         q1 = exp_term(bd, SymExp(q.r + 1, q.ts))
-        F21 = hyp2f1_term(bd, f, bd.lift(1), q1, exp_term(bd, SymExp(q.r + 2, q.ts)),
-                          mk(bd, :+, bd.lift(1), isunit(α) ? βxn : mk(bd, :/, βxn, α)))
+        F21 = hyp2f1_term(
+            bd, f, bd.lift(1), q1, exp_term(bd, SymExp(q.r + 2, q.ts)),
+            mk(bd, :+, bd.lift(1), isunit(α) ? βxn : mk(bd, :/, βxn, α))
+        )
         den = rα !== nothing ? mk(bd, :*, cterm(bd, Q(-n) * Q(rα)), q1) : mk(bd, :*, bd.lift(-n), α, q1)
         push!(fs, mk(bd, :/, mk(bd, :^, b, q1), den), F21)
     else
         mq = exp_term(bd, SymExp(-q.r, Any[mk(bd, :*, bd.lift(-1), t) for t in q.ts]))
-        F21 = hyp2f1_term(bd, f, bd.lift(1), mq, exp_term(bd, SymExp(1 - q.r, Any[mk(bd, :*, bd.lift(-1), t) for t in q.ts])),
-                          mk(bd, :/, α, b))
+        F21 = hyp2f1_term(
+            bd, f, bd.lift(1), mq, exp_term(bd, SymExp(1 - q.r, Any[mk(bd, :*, bd.lift(-1), t) for t in q.ts])),
+            mk(bd, :/, α, b)
+        )
         push!(fs, mk(bd, :/, mk(bd, :^, b, qt), n == 1 ? qt : mk(bd, :*, bd.lift(n), qt)), F21)
     end
-    mk(bd, :*, fs...)
+    return mk(bd, :*, fs...)
 end
 
 # the answer c α^q u^(m+1)/(m+1) ₂F₁(-q, (m+1)/n; (m+1)/n + 1; -βuⁿ/α), u = bd.x (x, x + x₀ or sin(kx))
@@ -189,7 +195,7 @@ end
 function positive_like(t)
     r = leaf_rational(t)
     r !== nothing && return r > 0
-    term_oracle_sign(t) == 1
+    return term_oracle_sign(t) == 1
 end
 function binomial_answer(bd::Builder, f, cs, m::SymExp, q::SymExp, α, β, n::Int)
     !symbolic(m) && m.r == -1 && return binomial_over_x(bd, f, cs, α, β, n, q)
@@ -216,8 +222,10 @@ function binomial_answer(bd::Builder, f, cs, m::SymExp, q::SymExp, α, β, n::In
     rβ = leaf_rational(β)                               # -βxⁿ, a rational β folded in
     mβxn = rβ === nothing ? mk(bd, :*, bd.lift(-1), β, xn) : isone(-Q(rβ)) ? xn : mk(bd, :*, cterm(bd, -Q(rβ)), xn)
     z = isunit(α) ? mβxn : mk(bd, :/, mβxn, α)
-    F21 = hyp2f1_term(bd, f, exp_term(bd, SymExp(-q.r, Any[mk(bd, :*, bd.lift(-1), t) for t in q.ts])), a,
-                      mk(bd, :+, a, bd.lift(1)), z)
+    F21 = hyp2f1_term(
+        bd, f, exp_term(bd, SymExp(-q.r, Any[mk(bd, :*, bd.lift(-1), t) for t in q.ts])), a,
+        mk(bd, :+, a, bd.lift(1)), z
+    )
     fs = Any[t for t in cs if !isunit(t)]
     # α^q (1 - z)^q = (α + β xⁿ)^q needs α > 0 (or q ∈ ℤ): a positive rational, or a sign the oracle gives; else the
     # ratio (α + β xⁿ)^q/(1 - z)^q, constant on each interval, as Rubi writes it (α = -a/b after a shift: x^m/(a +
@@ -231,12 +239,12 @@ function binomial_answer(bd::Builder, f, cs, m::SymExp, q::SymExp, α, β, n::In
         end
     end
     push!(fs, (!symbolic(m) && iszero(m.r)) ? bd.x : mk(bd, :/, mk(bd, :^, bd.x, m1t), m1t), F21)
-    length(fs) == 1 ? fs[1] : mk(bd, :*, fs...)
+    return length(fs) == 1 ? fs[1] : mk(bd, :*, fs...)
 end
 
 # a polynomial in x with coefficients free of x as Dict(power => coefficient term), else nothing
 function poly_parts(bd::Builder, B, xk::String)
-    out = Dict{Int,Any}()
+    out = Dict{Int, Any}()
     add!(k, t) = (out[k] = haskey(out, k) ? mk(bd, :+, out[k], t) : t)
     function walk(t, sgn)
         if safe_iscall(t) && opname(operation(t)) === :+
@@ -260,9 +268,9 @@ function poly_parts(bd::Builder, B, xk::String)
         end
         sgn == -1 && push!(cs, bd.lift(-1))
         add!(n, isempty(cs) ? bd.lift(1) : length(cs) == 1 ? cs[1] : mk(bd, :*, cs...))
-        true
+        return true
     end
-    walk(B, 1) ? out : nothing
+    return walk(B, 1) ? out : nothing
 end
 
 # ∫ c (p₀ + p₁x) B^q, B = A₀ + A₁x + A₂x² (lin = nothing: p = 1): with x₀ = A₁/(2A₂), u = x + x₀,
@@ -283,7 +291,7 @@ function quadratic_answer(bd::Builder, f, cs, lin, A, q::SymExp)
         B = mk(bd, :+, A0, (A1 === nothing ? () : (mk(bd, :*, A1, bd.x),))..., mk(bd, :*, A2, mk(bd, :^, bd.x, bd.lift(2))))
         push!(ts, mk(bd, :*, cs..., p1, mk(bd, :/, mk(bd, :^, B, q1), mk(bd, :*, bd.lift(2), A2, q1))))
     end
-    length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
 end
 
 # ∫ c sinᵖ(w) cosʳ(w), w = kx + d, p or r symbolic or not an integer (sin^(7/2) cos^(3/2), SymPy #29882), by
@@ -294,7 +302,7 @@ function try_trig_symbolic(f, x; build = nothing, lift = nothing, verify::Bool =
     @nospecialize f x
     r = try_sincos_symbolic(f, x; build = build, lift = lift, verify = verify)
     r === nothing || return r
-    try_trig_monomials(f, x; build = build, lift = lift, verify = verify)
+    return try_trig_monomials(f, x; build = build, lift = lift, verify = verify)
 end
 function try_sincos_symbolic(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
@@ -319,7 +327,7 @@ function try_sincos_symbolic(f, x; build = nothing, lift = nothing, verify::Bool
         E === nothing ? (s.r += e) : add_exp!(bd, s, E, e)
     end
     (w !== nothing && (symbolic(p) || symbolic(r) || !isinteger(p.r) || !isinteger(r.r))) || return nothing
-    sincos_answer(bd, f, cs, p, r, w, xk)
+    return sincos_answer(bd, f, cs, p, r, w, xk)
 end
 # ∫ c sinᵖ(w) cosʳ(w) by u = sin w (the header); when that ₂F₁ is degenerate, by v = cos w:
 #   -(1/k) ∫ vʳ (1 - v²)^((p-1)/2) dv · sin^(p-1)(w)/(sin² w)^((p-1)/2)
@@ -343,14 +351,18 @@ function sincos_answer(bd::Builder, f, cs, p::SymExp, r::SymExp, w, xk::String)
             push!(cs2, mk(bd, :/, bd.lift(sg), kt))
         end
         if symbolic(h) || !isone(denominator(h.r))
-            push!(cs2, mk(bd, :/, mk(bd, :^, ca, exp_term(bd, SymExp(b.r - 1, b.ts))),
-                          mk(bd, :^, mk(bd, :^, ca, bd.lift(2)), exp_term(bd, h))))
+            push!(
+                cs2, mk(
+                    bd, :/, mk(bd, :^, ca, exp_term(bd, SymExp(b.r - 1, b.ts))),
+                    mk(bd, :^, mk(bd, :^, ca, bd.lift(2)), exp_term(bd, h))
+                )
+            )
         end
         bu = Builder(bd.build, bd.lift, sa, bd.consts)
         G = binomial_answer(bu, f, cs2, SymExp(a.r, copy(a.ts)), h, bd.lift(1), bd.lift(-1), 2)
         G === nothing || return G
     end
-    nothing
+    return nothing
 end
 
 # ∫ c P(x) A^p C^q, A = a + b x, C = c + d x, p and q not integers (one at least symbolic), P a polynomial (the other
@@ -360,14 +372,14 @@ end
 # a nonpositive integer. Nothing otherwise.
 function two_linear_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
     nonint(q::SymExp) = symbolic(q) || !isinteger(q.r)
-    linfs = Tuple{Any,Any,Any,SymExp}[]                 # (base, a, b, exponent)
+    linfs = Tuple{Any, Any, Any, SymExp}[]                 # (base, a, b, exponent)
     polys = Any[]                                       # (Dict, exponent k ≥ 0)
     if nonint(m)
         push!(linfs, (bd.x, bd.lift(0), bd.lift(1), m))
     elseif m.r < 0
         return nothing
     elseif m.r > 0
-        push!(polys, (Dict{Int,Any}(1 => bd.lift(1)), Int(m.r)))
+        push!(polys, (Dict{Int, Any}(1 => bd.lift(1)), Int(m.r)))
     end
     for (B, q) in bases
         P = poly_parts(bd, B, xk)
@@ -385,13 +397,13 @@ function two_linear_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
     z0 = bd.lift(0)
     addterm!(P, k, t) = (P[k] = haskey(P, k) ? mk(bd, :+, P[k], t) : t)
     function pmul(P1, P2)
-        R = Dict{Int,Any}()
+        R = Dict{Int, Any}()
         for (i, c1) in P1, (j, c2) in P2
             addterm!(R, i + j, mk(bd, :*, c1, c2))
         end
-        R
+        return R
     end
-    P = Dict{Int,Any}(0 => bd.lift(1))
+    P = Dict{Int, Any}(0 => bd.lift(1))
     for (Pk, k) in polys, _ in 1:k
         P = pmul(P, Pk)
     end
@@ -403,7 +415,7 @@ function two_linear_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
     A, a, b, p = linfs[iA]
     C, c, d, q = linfs[3 - iA]
     # P(x) with x = (A - a)/b: πₖ = Σ_j p_j b^(-j) C(j, k) (-a)^(j-k)
-    πs = Dict{Int,Any}()
+    πs = Dict{Int, Any}()
     for (j, pj) in P, k in 0:j
         t = mk(bd, :*, pj, cterm(bd, Q(binomial(j, k))))
         j > 0 && (t = mk(bd, :*, t, mk(bd, :^, b, bd.lift(-j))))
@@ -425,7 +437,7 @@ function two_linear_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
     S = length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
     fs = Any[t for t in cs if !(leaf_rational(t) !== nothing && isone(leaf_rational(t)))]
     push!(fs, ratio, S)
-    mk(bd, :*, fs...)
+    return mk(bd, :*, fs...)
 end
 
 function poly_binomial_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
@@ -436,13 +448,13 @@ function poly_binomial_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
     parts = binomial_parts(bd, B, xk)
     parts === nothing && return nothing
     (symbolic(q) || symbolic(m)) || return nothing
-    P = Dict{Int,Any}(0 => bd.lift(1))
+    P = Dict{Int, Any}(0 => bd.lift(1))
     for (Bp, qp) in bases
         (Bp, qp) === (B, q) && continue
         Pp = poly_parts(bd, Bp, xk)
         Pp === nothing && return nothing
         for _ in 1:Int(qp.r)
-            R = Dict{Int,Any}()
+            R = Dict{Int, Any}()
             for (i, c1) in P, (j, c2) in Pp
                 t = mk(bd, :*, c1, c2)
                 R[i + j] = haskey(R, i + j) ? mk(bd, :+, R[i + j], t) : t
@@ -458,7 +470,7 @@ function poly_binomial_answer(bd::Builder, f, cs, m::SymExp, bases, xk::String)
         t === nothing && return nothing
         push!(terms, t)
     end
-    mk(bd, :+, terms...)
+    return mk(bd, :+, terms...)
 end
 
 # the bases of f's factors simplified for the steps above: equal bases (numerically: 1 - a²x², 1 + -1 (a x)²) merged;
@@ -467,11 +479,15 @@ end
 #   e^(-atanh(a x)), samples 2835, 2836; x² (d² - e²x²)^p/(d + e x)⁴, sample 893),
 #   L^p B^r = L^(p+r) L̄^r for an integer r and p not one ((a + b x)^m/(a² - b²x²)², sample 709)
 function merge_conjugate_bases(bd::Builder, bases, xk::String)
-    out = Tuple{Any,SymExp}[(B, SymExp(q.r, copy(q.ts))) for (B, q) in bases]
+    out = Tuple{Any, SymExp}[(B, SymExp(q.r, copy(q.ts))) for (B, q) in bases]
     length(out) >= 2 || return out
     ev = numeric_evaluator(xk, (B for (B, _) in out)...)
-    val(t, x0) = try ev(t, x0) catch; NaN end
-    same(B1, B2) = all(x0 -> isapprox(val(B1, x0), val(B2, x0); rtol = 1e-12), (0.37, 1.21, 2.9))
+    val(t, x0) = try
+        ev(t, x0)
+    catch
+        NaN
+    end
+    same(B1, B2) = all(x0 -> isapprox(val(B1, x0), val(B2, x0); rtol = 1.0e-12), (0.37, 1.21, 2.9))
     addto!(q::SymExp, r::SymExp) = (q.r += r.r; append!(q.ts, r.ts); q)
     i = 1
     while i <= length(out)                              # equal bases
@@ -492,8 +508,20 @@ function merge_conjugate_bases(bd::Builder, bases, xk::String)
         PL, PB = poly_parts(bd, L, xk), poly_parts(bd, B, xk)
         α, β, A0, A2 = PL[0], PL[1], PB[0], PB[2]
         ev2 = numeric_evaluator(xk, α, β, A0, A2)
-        cond = try abs(ev2(A2, 0.5) * ev2(α, 0.5)^2 + ev2(β, 0.5)^2 * ev2(A0, 0.5)) catch; Inf end
-        cond <= 1e-10 * max(1, abs(try ev2(A0, 0.5) * ev2(β, 0.5)^2 catch; 1.0 end)) || break
+        cond = try
+            abs(ev2(A2, 0.5) * ev2(α, 0.5)^2 + ev2(β, 0.5)^2 * ev2(A0, 0.5))
+        catch
+            Inf
+        end
+        cond <= 1.0e-10 * max(
+            1, abs(
+                try
+                    ev2(A0, 0.5) * ev2(β, 0.5)^2
+                catch
+                    1.0
+                end
+            )
+        ) || break
         Lb = mk(bd, :+, mk(bd, :/, A0, α), mk(bd, :*, mk(bd, :/, A2, β), bd.x))
         if !symbolic(e) && isinteger(e.r) && e.r < 0 && nonint(r)
             k = Int(-e.r)
@@ -507,7 +535,7 @@ function merge_conjugate_bases(bd::Builder, bases, xk::String)
             break
         end
     end
-    filter(((B, q),) -> symbolic(q) || !iszero(q.r), out)
+    return filter(((B, q),) -> symbolic(q) || !iszero(q.r), out)
 end
 
 # step HS, other trigonometric factors of one argument w as sinᵖ cosʳ monomials (Rubi 4.x with symbolic exponents):
@@ -525,10 +553,12 @@ function try_trig_monomials(f, x; build = nothing, lift = nothing, verify::Bool 
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     w = nothing
     trigw(t) = safe_iscall(t) && opname(operation(t)) in keys(TM_INC) && length(arguments(t)) == 1 &&
-               depends_on(arguments(t)[1], xk) && (w === nothing ? (w = arguments(t)[1]; true) : string(arguments(t)[1]) == string(w))
+        depends_on(arguments(t)[1], xk) && (w === nothing ? (w = arguments(t)[1]; true) : string(arguments(t)[1]) == string(w))
     sx(q::SymExp) = SymExp(q.r, copy(q.ts))
-    scale(q::SymExp, E) = (r = leaf_rational(E); r !== nothing ? SymExp(q.r * Q(r), Any[mk(bd, :*, cterm(bd, Q(r)), t) for t in q.ts]) :
-                           SymExp(Q(0), Any[iszero(q.r) ? nothing : mk(bd, :*, cterm(bd, q.r), E), (mk(bd, :*, t, E) for t in q.ts)...]))
+    scale(q::SymExp, E) = (
+        r = leaf_rational(E); r !== nothing ? SymExp(q.r * Q(r), Any[mk(bd, :*, cterm(bd, Q(r)), t) for t in q.ts]) :
+            SymExp(Q(0), Any[iszero(q.r) ? nothing : mk(bd, :*, cterm(bd, q.r), E), (mk(bd, :*, t, E) for t in q.ts)...])
+    )
     clean(q::SymExp) = SymExp(q.r, Any[t for t in q.ts if t !== nothing])
     addq(a::SymExp, b::SymExp) = SymExp(a.r + b.r, Any[a.ts..., b.ts...])
     # a monomial c·sinᵖ cosʳ (exponents integer-valued in a product of factors): (c, p, r) or nothing
@@ -549,7 +579,7 @@ function try_trig_monomials(f, x; build = nothing, lift = nothing, verify::Bool 
             p = addq(p, clean(scale(SymExp(Q(ip), Any[]), Ee)))
             r = addq(r, clean(scale(SymExp(Q(ir), Any[]), Ee)))
         end
-        (isempty(c) ? bd.lift(1) : length(c) == 1 ? c[1] : mk(bd, :*, c...), p, r)
+        return (isempty(c) ? bd.lift(1) : length(c) == 1 ? c[1] : mk(bd, :*, c...), p, r)
     end
     sincos(p::SymExp, r::SymExp) = mk(bd, :*, mk(bd, :^, mk(bd, :sin, w), exp_term(bd, p)), mk(bd, :^, mk(bd, :cos, w), exp_term(bd, r)))
     terms = Any[(bd.lift(1), SymExp(Q(0), Any[]), SymExp(Q(0), Any[]))]   # (c, p, r)
@@ -569,7 +599,7 @@ function try_trig_monomials(f, x; build = nothing, lift = nothing, verify::Bool 
             (E === nothing && e >= 1) || (E !== nothing && (r = leaf_rational(E); r !== nothing && isinteger(r) && r * e >= 1)) || return nothing
             k = E === nothing ? e : Int(leaf_rational(E) * e)
             args = opname(operation(base)) === :+ ? arguments(base) :
-                   length(arguments(base)) == 2 ? Any[arguments(base)[1], mk(bd, :*, bd.lift(-1), arguments(base)[2])] : nothing
+                length(arguments(base)) == 2 ? Any[arguments(base)[1], mk(bd, :*, bd.lift(-1), arguments(base)[2])] : nothing
             args === nothing && return nothing
             ms = Any[]
             for a in args
@@ -592,7 +622,7 @@ function try_trig_monomials(f, x; build = nothing, lift = nothing, verify::Bool 
             pE, rE = clean(scale(p, Ee)), clean(scale(r, Ee))
             # (the factor over its monomial: locally constant)
             simple = (leaf_rational(c) !== nothing && isone(leaf_rational(c))) && safe_iscall(base) &&
-                     opname(operation(base)) in (:sin, :cos)
+                opname(operation(base)) in (:sin, :cos)
             simple || push!(ratios, mk(bd, :/, e == 1 ? t : mk(bd, :^, t, bd.lift(e)), sincos(pE, rE)))
             mulby(Any[(bd.lift(1), pE, rE)])
         end
@@ -617,5 +647,5 @@ function try_trig_monomials(f, x; build = nothing, lift = nothing, verify::Bool 
         push!(Gs, G)
     end
     G = length(Gs) == 1 ? Gs[1] : mk(bd, :+, Gs...)
-    isempty(ratios) ? G : mk(bd, :*, ratios..., G)
+    return isempty(ratios) ? G : mk(bd, :*, ratios..., G)
 end

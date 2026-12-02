@@ -10,19 +10,25 @@
 #   S(z) = (1 + i)/4 [erf((1 + i)√π z/2) - i erf((1 - i)√π z/2)],  C(z) = (1 - i)/4 [erf((1 + i)√π z/2) + i erf((1 - i)√π z/2)].
 # By parts nests twice at most (step ER's depth). Nothing when f has another such function or another argument.
 # ---------------------------------------------------------------------------
-const EF_FUNS = (:erf, :erfi, :erfc, :FresnelS, :FresnelC, :fresnels, :fresnelc,
-                 :Si, :Ci, :Shi, :Chi, :sinint, :cosint, :sinhint, :coshint)
+const EF_FUNS = (
+    :erf, :erfi, :erfc, :FresnelS, :FresnelC, :fresnels, :fresnelc,
+    :Si, :Ci, :Shi, :Chi, :sinint, :cosint, :sinhint, :coshint,
+)
 # (Si, Ci, Shi, Chi: F′(u) = sin u/u, cos u/u, sinh u/u, cosh u/u; samples 2948–2955)
-const EF_TRIGINT = Dict(:Si => :sin, :sinint => :sin, :Ci => :cos, :cosint => :cos,
-                        :Shi => :sinh, :sinhint => :sinh, :Chi => :cosh, :coshint => :cosh)
+const EF_TRIGINT = Dict(
+    :Si => :sin, :sinint => :sin, :Ci => :cos, :cosint => :cos,
+    :Shi => :sinh, :sinhint => :sinh, :Chi => :cosh, :coshint => :cosh
+)
 const EF_NUMNAME = Dict(:Si => :sinint, :Ci => :cosint, :Shi => :sinhint, :Chi => :coshint)
 
 function try_erf_inputs(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     hasF(t) = isnode(t) && (opname(operation(t)) in EF_FUNS || any(hasF, arguments(t)))
     hasF(f) || return nothing
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, nothing; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> erf_inputs_expr(fe, xs; verify = verify))
+    return integrate_rewritten_expr(
+        f, x, (fe, xs) -> nothing, nothing; build = build, lift = lift, verify = verify,
+        answer = (fe, xs) -> erf_inputs_expr(fe, xs; verify = verify)
+    )
 end
 
 # FresnelS, FresnelC in erf form (for the numeric check)
@@ -36,7 +42,7 @@ function fresnel_as_erf(t)
         m = :(erf((1 - im) * sqrt(π) * $z / 2))
         return a[1] in (:FresnelS, :fresnels) ? :((1 + im) / 4 * ($p - im * $m)) : :((1 - im) / 4 * ($p + im * $m))
     end
-    Expr(t.head, a...)
+    return Expr(t.head, a...)
 end
 
 function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
@@ -77,8 +83,8 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
         b0 = nothing
     end
     dF = haskey(EF_TRIGINT, name) ? :($(EF_TRIGINT[name])($u) / $u) :
-         name === :erf ? :(2 / sqrt(π) * exp(-($u) ^ 2)) : name === :erfi ? :(2 / sqrt(π) * exp(($u) ^ 2)) :
-         name in (:FresnelS, :fresnels) ? :(sin(π * ($u) ^ 2 / 2)) : :(cos(π * ($u) ^ 2 / 2))
+        name === :erf ? :(2 / sqrt(π) * exp(-($u)^2)) : name === :erfi ? :(2 / sqrt(π) * exp(($u)^2)) :
+        name in (:FresnelS, :fresnels) ? :(sin(π * ($u)^2 / 2)) : :(cos(π * ($u)^2 / 2))
     D = leaf_rational(a) == 1 ? dF : :($a * $dF)
     check(G) = !verify || numeric_antiderivative(fresnel_as_erf(f), fresnel_as_erf(noc(G)), xk)   # (erfc as 1 - erf)
     integ(g, v) = try
@@ -89,7 +95,7 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
         nothing
     end
     ERF_DEPTH[] += 1
-    try
+    return try
         # derivative-divides: f/(a F′(u)) with F(u) = t free of x
         t = gensym("t")
         # (exp(c - b² x²): e^c apart, and functions of the parameters as symbols, which the tower takes)
@@ -97,22 +103,22 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
             v isa Expr || return v
             w = Expr(v.head, (splitexp(z) for z in v.args)...)
             if w.head === :call && w.args[1] === :exp && length(w.args) == 2 && w.args[2] isa Expr &&
-               w.args[2].head === :call && w.args[2].args[1] === :+
+                    w.args[2].head === :call && w.args[2].args[1] === :+
                 fr = [z for z in w.args[2].args[2:end] if !has_x(z, xk)]
                 xd = [z for z in w.args[2].args[2:end] if has_x(z, xk)]
                 (isempty(fr) || isempty(xd)) && return w
                 return :(exp($(Expr(:call, :+, fr...))) * exp($(Expr(:call, :+, xd...))))
             elseif w.head === :call && w.args[1] === :exp && length(w.args) == 2 && w.args[2] isa Expr &&
-                   w.args[2].head === :call && w.args[2].args[1] === :- && length(w.args[2].args) == 3
+                    w.args[2].head === :call && w.args[2].args[1] === :- && length(w.args[2].args) == 3
                 p1, p2 = w.args[2].args[2], w.args[2].args[3]
                 (!has_x(p1, xk) && has_x(p2, xk)) && return :(exp($p1) * exp(-($p2)))
             end
-            w
+            return w
         end
-        ops = Dict{Symbol,Any}()
+        ops = Dict{Symbol, Any}()
         # (tᵖ with p not a number, t = F(u): opaque too, put back after)
         arith(v) = !(v isa Expr) || (v.head === :call && v.args[1] in (:+, :-, :*, :/) && all(arith, v.args[2:end])) ||
-                   (v.head === :call && v.args[1] === :^ && leaf_rational(v.args[3]) !== nothing && arith(v.args[2]))
+            (v.head === :call && v.args[1] === :^ && leaf_rational(v.args[3]) !== nothing && arith(v.args[2]))
         function opq(v)
             v isa Expr || return v
             if !has_x(v, xk) && !arith(v)
@@ -120,7 +126,7 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
                 k === nothing && (k = gensym("c"); ops[k] = v)
                 return k
             end
-            Expr(v.head, (opq(z) for z in v.args)...)
+            return Expr(v.head, (opq(z) for z in v.args)...)
         end
         Tg, eg = tw(opq(splitexp(:($(rep(f, Fu, t)) / $D))), xk)
         if Tg !== nothing && isempty(Tg.levels) && degree(eg.num) == 0 && degree(eg.den) == 0
@@ -146,7 +152,7 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
                 if v == Fu
                     k += 1
                 elseif v isa Expr && v.head === :call && v.args[1] === :^ && v.args[2] == Fu &&
-                       (p = leaf_rational(v.args[3]); p !== nothing && isinteger(p) && p >= 1)
+                        (p = leaf_rational(v.args[3]); p !== nothing && isinteger(p) && p >= 1)
                     k += Int(p)
                 else
                     walk_has = Ref(false)
@@ -169,8 +175,8 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
             # F′(u) u′ with a radical, ∫ C(√(2/π) x) sin(1 - x²) x/√(1 - x²) for cos(x²) S(√(2/π) √(1 - x²)) of SymJ's
             # double integral of sin(x² + a²) over the disc, took every route for 40-585 s to refuse; refused here)
             (!upoly && ef_special(Q)) && return nothing
-            Fk = k == 1 ? Fu : :($Fu ^ $k)
-            Fk1 = k == 1 ? 1 : k == 2 ? Fu : :($Fu ^ $(k - 1))
+            Fk = k == 1 ? Fu : :($Fu^$k)
+            Fk1 = k == 1 ? 1 : k == 2 ? Fu : :($Fu^$(k - 1))
             H = integ(:($k * $Q * $Fk1 * $D), xs)
             H === nothing && return nothing
             push!(terms, :($Q * $Fk - $H))
@@ -191,10 +197,12 @@ function expand_sum_once(t)
     j === nothing && return t
     s = t.args[j + 1]
     rest = Any[v for (i, v) in enumerate(t.args[2:end]) if i != j]
-    Expr(:call, :+, (Expr(:call, :*, rest..., v) for v in s.args[2:end])...)
+    return Expr(:call, :+, (Expr(:call, :*, rest..., v) for v in s.args[2:end])...)
 end
 
 # a special function (not elementary) in the Expr t
-const EF_SPECIAL = (:erf, :erfi, :erfc, :expinti, :Ei, :sinint, :cosint, :sinhint, :coshint, :Si, :Ci, :Shi, :Chi,
-                    :FresnelS, :FresnelC, :fresnels, :fresnelc, :polylog, :li2, :_₂F₁, :gamma, :clausen, :clausen2)
+const EF_SPECIAL = (
+    :erf, :erfi, :erfc, :expinti, :Ei, :sinint, :cosint, :sinhint, :coshint, :Si, :Ci, :Shi, :Chi,
+    :FresnelS, :FresnelC, :fresnels, :fresnelc, :polylog, :li2, :_₂F₁, :gamma, :clausen, :clausen2,
+)
 ef_special(t) = t isa Expr && ((t.head === :call && t.args[1] in EF_SPECIAL) || any(ef_special, t.args))

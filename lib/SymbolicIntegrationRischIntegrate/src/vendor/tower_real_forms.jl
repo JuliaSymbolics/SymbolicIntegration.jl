@@ -18,9 +18,9 @@ end
 function tower_quartic_real(T::Tower, i::Int, A::UPoly, Dn::UPoly, dD::UPoly, q::UPoly{Q})
     for (d, q1) in conj_pair_factors(monic(q))
         S = QS{d}
-        B3 = QSB{d,QI}
-        pairs = Tuple{S,S}[]
-        nested = Tuple{S,S}[]                                   # (u, w = v²), v ∉ ℚ(√d) (step NT)
+        B3 = QSB{d, QI}
+        pairs = Tuple{S, S}[]
+        nested = Tuple{S, S}[]                                   # (u, w = v²), v ∉ ℚ(√d) (step NT)
         for qk in (q1, quo(toQS(S, monic(q)), q1))
             u = -qk.c[2] / cfromQ(S, Q(2))
             w = qk.c[1] - u * u
@@ -43,8 +43,11 @@ function tower_quartic_real(T::Tower, i::Int, A::UPoly, Dn::UPoly, dD::UPoly, q:
         K2, K3 = T2.Ts[i], T3.Ts[i]
         up(p) = UPoly{K3}(K3[change_constants(T, T3, c, φ3) for c in p.c])
         cj(c) = B3(QI(c.a.re, -c.a.im), QI(c.b.re, -c.b.im))
-        ψ(c) = (iszero(c.a.im) && iszero(c.b.im)) ? S(c.a.re, c.b.re) : throw(RischError(
-            "real form at a tower level: a conjugation-invariant coefficient is not real"))
+        ψ(c) = (iszero(c.a.im) && iszero(c.b.im)) ? S(c.a.re, c.b.re) : throw(
+                RischError(
+                    "real form at a tower level: a conjugation-invariant coefficient is not real"
+                )
+            )
         half = lconst(T3, B3(QI(Q(1) // 2, Q(0)), zero(QI)), i - 1)
         inv2i = lconst(T3, inv(B3(QI(Q(0), Q(2)), zero(QI))), i - 1)
         logs, atans = Any[], Any[]
@@ -85,7 +88,7 @@ function tower_quartic_real(T::Tower, i::Int, A::UPoly, Dn::UPoly, dD::UPoly, q:
         down(c) = iszero(c.b) ? c.a : throw(RischError("real form at a tower level: derivative not over ℚ"))
         return TowerRealForm(T2, logs, atans, Any[], down(corr), change_constants(T2, T, tot, down))
     end
-    nothing
+    return nothing
 end
 
 # Step NT: NR at a tower level. A conjugate pair u ± i√w (u, w ∈ ℚ(√d), √w ∉ ℚ(√d)): over T2 (the
@@ -133,5 +136,5 @@ function tower_quartic_nested(T::Tower, i::Int, A::UPoly, Dn::UPoly, dD::UPoly, 
         tot = tot + lconst(T2, c * w, i) * D(T2, i, p) / (one(p) + lconst(T2, w, i) * p * p)
     end
     down(c) = iszero(c.b) ? c.a : throw(RischError("nested real form at a tower level: not over ℚ"))
-    TowerRealForm(T2, logs, Any[], natans, down(corr), change_constants(T2, T, tot, down))
+    return TowerRealForm(T2, logs, Any[], natans, down(corr), change_constants(T2, T, tot, down))
 end

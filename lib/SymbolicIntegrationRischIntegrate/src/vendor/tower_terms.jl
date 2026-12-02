@@ -1,7 +1,7 @@
 # --- term -> tower element ----------------------------------------------------
 function unify(T::Tower, a, b)
     j = max(levelof(T, a), levelof(T, b))
-    liftto(T, a, j), liftto(T, b, j)
+    return liftto(T, a, j), liftto(T, b, j)
 end
 function fold_op(T::Tower, op, els)
     acc = els[1]
@@ -9,7 +9,7 @@ function fold_op(T::Tower, op, els)
         a, b = unify(T, acc, e)
         acc = op(a, b)
     end
-    acc
+    return acc
 end
 
 # The constant e, however the package prints it: Julia's ℯ, or `exp(1)` (SymEngine builds exp(u) as the power E^u).
@@ -18,7 +18,7 @@ end
 is_e_const(t) = !safe_iscall(t) && (s = string(t); s == "ℯ" || s == "exp(1)" || (s == "E" && is_own_e(t)))
 function is_own_e(t)
     t isa Symbol && return false
-    try
+    return try
         isequal(t, exp(one(t)))
     catch
         false
@@ -30,9 +30,9 @@ function is_imag_unit(t)
     if isnode(t)
         n, a = opname(operation(t)), arguments(t)
         n === :sqrt && length(a) == 1 && return leaf_rational(a[1]) == -1
-        return n === :^ && length(a) == 2 && leaf_rational(a[1]) == -1 && leaf_rational(a[2]) == 1//2
+        return n === :^ && length(a) == 2 && leaf_rational(a[1]) == -1 && leaf_rational(a[2]) == 1 // 2
     end
-    t isa Complex ? (iszero(real(t)) && isone(imag(t))) : string(t) in ("im", "I", "1im")
+    return t isa Complex ? (iszero(real(t)) && isone(imag(t))) : string(t) in ("im", "I", "1im")
 end
 has_imag_unit(t) = is_imag_unit(t) || (isnode(t) && any(has_imag_unit, arguments(t)))
 # the first imaginary-unit subterm of t, else nothing
@@ -43,18 +43,20 @@ function find_imag_unit(t)
         u = find_imag_unit(a)
         u === nothing || return u
     end
-    nothing
+    return nothing
 end
 # the exponent u of exp(u), however the term type presents it: a one-argument `exp` call, or the power ℯ^u
 # (SymEngine, SymJ: arguments [ℯ, u]); nothing for any other term. Read exponents only through this.
 exp_arg(t) = !isnode(t) ? nothing : (opname(operation(t)) === :exp && length(arguments(t)) == 1) ? arguments(t)[1] :
-             (opname(operation(t)) === :^ && length(arguments(t)) == 2 && is_e_const(arguments(t)[1])) ? arguments(t)[2] : nothing
+    (opname(operation(t)) === :^ && length(arguments(t)) == 2 && is_e_const(arguments(t)[1])) ? arguments(t)[2] : nothing
 
 const ALGEBRAIC = (:sqrt, :cbrt)
 const TRIG = (:sin, :cos, :tan, :cot, :sec, :csc, :atan, :abs)
 nested_transc(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-    (opname(operation(t)) in (:sin, :cos, :tan, :cot, :sec, :csc, :sinh, :cosh, :tanh, :coth, :sech, :csch, :exp, :atan) ||
-     opname(operation(t)) in INV_CONST || any(nested_transc, arguments(t)))
+    (
+    opname(operation(t)) in (:sin, :cos, :tan, :cot, :sec, :csc, :sinh, :cosh, :tanh, :coth, :sech, :csch, :exp, :atan) ||
+        opname(operation(t)) in INV_CONST || any(nested_transc, arguments(t))
+)
 const INV_CONST = (:atan, :acot, :asin, :acos, :asec, :acsc, :asinh, :acosh, :atanh, :acoth, :asech, :acsch)
 
 function parse_tower(t, T::Tower)
@@ -112,10 +114,16 @@ function parse_tower(t, T::Tower)
             if n === :atan && length(args) == 1                  # step TA
                 return make_atan(T, parse_tower(args[1], T))
             end
-            n in TRIG && throw(RischNotImplemented(
-                "`$n` is not supported: only sin, cos, tan, cot, sec and csc of tower elements are"))
-            n in ALGEBRAIC && throw(RischNotImplemented(
-                "`$n` is an algebraic (radical) function; only transcendental towers are supported"))
+            n in TRIG && throw(
+                RischNotImplemented(
+                    "`$n` is not supported: only sin, cos, tan, cot, sec and csc of tower elements are"
+                )
+            )
+            n in ALGEBRAIC && throw(
+                RischNotImplemented(
+                    "`$n` is an algebraic (radical) function; only transcendental towers are supported"
+                )
+            )
             if n === :^ && length(args) == 2 && is_e_const(args[1])
                 u = parse_tower(args[2], T)
                 has_x(args[2], T.xk) && return make_exp(T, u)       # E^u = exp(u)
@@ -124,7 +132,7 @@ function parse_tower(t, T::Tower)
             # exp or a hyperbolic function of a constant with a transcendental function in it (cosh(cos 4), SymPy
             # #21034): an opaque constant, before its argument brings e^(4i) into the field (as const_exp_or_opaque)
             if n in (:exp, :sinh, :cosh, :tanh, :coth, :sech, :csch) && length(args) == 1 && !has_x(args[1], T.xk) &&
-               nested_transc(args[1])
+                    nested_transc(args[1])
                 return sym_const(T, t)
             end
             a = Any[parse_tower(u, T) for u in args]
@@ -177,9 +185,12 @@ function parse_tower(t, T::Tower)
                     kq = crational(k)
                     if kq !== nothing
                         isone(denominator(kq)) && abs(kq) <= BIG_POWER && return base^Int(numerator(kq))
-                        isone(denominator(kq)) && throw(RischNotImplemented(
-                            "the integer power $(numerator(kq)) exceeds $BIG_POWER (powers are expanded as polynomials; only a lone " *
-                            "(a x + b)^n takes the power rule, step BP)", t))
+                        isone(denominator(kq)) && throw(
+                            RischNotImplemented(
+                                "the integer power $(numerator(kq)) exceeds $BIG_POWER (powers are expanded as polynomials; only a lone " *
+                                    "(a x + b)^n takes the power rule, step BP)", t
+                            )
+                        )
                         throw(RischNotImplemented("rational power $kq is an algebraic (radical) function"))
                     end
                     # a non-rational constant exponent (a parameter, e, …): u^k = exp(k log u) (SY)
@@ -188,8 +199,11 @@ function parse_tower(t, T::Tower)
                 # a factor e^(iπk) ≠ 1, (a + b x)ⁿ/(-a - b x)ⁿ = e^(-iπn) (sample 206); refused rather than lost
                 n0 = NEG_LOG_DROPPED[]
                 lg = make_log(T, base)
-                NEG_LOG_DROPPED[] == n0 || throw(RischNotImplemented(
-                    "the power $(t) needs log(-w) beside log(w): its principal value differs by e^(iπk)"))
+                NEG_LOG_DROPPED[] == n0 || throw(
+                    RischNotImplemented(
+                        "the power $(t) needs log(-w) beside log(w): its principal value differs by e^(iπk)"
+                    )
+                )
                 p, m = unify(T, ex, lg)
                 L0 = length(T.levels)
                 r = make_exp(T, p * m)
@@ -214,7 +228,7 @@ function parse_tower(t, T::Tower)
     # step SY: any other symbol is a parameter, a new indeterminate of the constant field
     # ℚ(…, a) (answers hold for generic values of a)
     check_leaf(t, T.xk)
-    sym_const(T, t)
+    return sym_const(T, t)
 end
 
 # step WR: a leaf that prints with the variable in it is an expression the TermInterface methods do
@@ -225,11 +239,14 @@ function check_leaf(t, xk::String)
     s = string(t)
     # (the leaf is the exception's `term`: a caller can map the integral over a value of its own, such as the cases
     # of an inner definite integral, SymPy #23610)
-    (s != xk && mentions_var(s, xk)) && throw(RischNotImplemented(
-        "the leaf $s (a $(nameof(typeof(t)))) mentions $xk but is not a term the TermInterface methods open " *
-        "(iscall is false): unwrap a wrapper type such as Symbolics' Num first, and map the integral over a value " *
-        "that is not a term (a piecewise or cases result)", t))
-    nothing
+    (s != xk && mentions_var(s, xk)) && throw(
+        RischNotImplemented(
+            "the leaf $s (a $(nameof(typeof(t)))) mentions $xk but is not a term the TermInterface methods open " *
+                "(iscall is false): unwrap a wrapper type such as Symbolics' Num first, and map the integral over a value " *
+                "that is not a term (a piecewise or cases result)", t
+        )
+    )
+    return nothing
 end
 check_leaves(t, xk::String) = isnode(t) ? foreach(a -> check_leaves(a, xk), arguments(t)) : check_leaf(t, xk)
 
@@ -241,15 +258,18 @@ function sym_const(T::Tower, t)
     if j === nothing
         # each parameter nests the constant field one level deeper; the arithmetic cost grows steeply
         # (four parameters did not finish in minutes), so their number is capped
-        count(c -> c.kind === :sym, T.consts) < MAX_PARAMS || throw(RischNotImplemented(
-            "more than $MAX_PARAMS symbolic parameters"))
+        count(c -> c.kind === :sym, T.consts) < MAX_PARAMS || throw(
+            RischNotImplemented(
+                "more than $MAX_PARAMS symbolic parameters"
+            )
+        )
         # a plain symbol goes before the opaque subterms (step SG): their order otherwise follows the
         # term's printed order, and a parameter after an opaque radical such as (ℓ²)^(3/2) made the
         # gcds over the nested constant field grow without end (SymPy #27957, with π)
         k = safe_iscall(t) ? nothing : findfirst(c -> c.kind === :sym && safe_iscall(c.term), T.consts)
-        throw(NewConstants(k === nothing ? ConstGen[T.consts; g] : ConstGen[T.consts[1:k-1]; g; T.consts[k:end]]))
+        throw(NewConstants(k === nothing ? ConstGen[T.consts; g] : ConstGen[T.consts[1:(k - 1)]; g; T.consts[k:end]]))
     end
-    lconst(T, tgen(ctype(T), j), 0)
+    return lconst(T, tgen(ctype(T), j), 0)
 end
 
 # exp(c) for a constant c (the term t): in the constant field when it is there (e^(a + b·i) Π pᵏ), else, for a c
@@ -261,16 +281,16 @@ function const_exp_or_opaque(T::Tower, t, u)
     catch e
         (e isa RischNotImplemented && startswith(e.msg, "exp of the constant")) || rethrow()
     end
-    sym_const(T, t)
+    return sym_const(T, t)
 end
 
 # Build the tower for `f`. A Restart (a rational multiple such as exp(x/2) after
 # exp(x)) refines the generator and re-parses; the hints only ever grow. A NewConstants
 # (a constant such as e or log 2 appeared) re-parses over the larger field ℚ(t₁, …, tₖ).
 # `constants` fixes the constant field instead (no constant generators can then be added).
-function build_tower(f, xk::String; constants::Union{Nothing,Type} = nothing, subst = nothing, minimize::Bool = true)
+function build_tower(f, xk::String; constants::Union{Nothing, Type} = nothing, subst = nothing, minimize::Bool = true)
     @nospecialize f
-    scales = Dict{Int,Int}()
+    scales = Dict{Int, Int}()
     consts = ConstGen[]
     base = Q                                   # becomes ℚ(i) when trigonometric functions appear
     for _ in 1:50
@@ -285,14 +305,23 @@ function build_tower(f, xk::String; constants::Union{Nothing,Type} = nothing, su
             if e isa Restart
                 scales[e.seq] = lcm(get(scales, e.seq, 1), e.q)
             elseif e isa NewConstants
-                constants === nothing || throw(RischNotImplemented(
-                    "the input involves transcendental constants, but the constant field was fixed to $constants"))
-                length(e.consts) <= (WIDE_CONSTS[] ? MAX_CONSTS_WIDE : MAX_CONSTS) || throw(RischNotImplemented(
-                    "more than $MAX_CONSTS transcendental constants"))
+                constants === nothing || throw(
+                    RischNotImplemented(
+                        "the input involves transcendental constants, but the constant field was fixed to $constants"
+                    )
+                )
+                length(e.consts) <= (WIDE_CONSTS[] ? MAX_CONSTS_WIDE : MAX_CONSTS) || throw(
+                    RischNotImplemented(
+                        "more than $MAX_CONSTS transcendental constants"
+                    )
+                )
                 consts = e.consts
             elseif e isa NeedComplex
-                constants === nothing || throw(RischNotImplemented(
-                    "trigonometric input needs the constant field ℚ(i), but it was fixed to $constants"))
+                constants === nothing || throw(
+                    RischNotImplemented(
+                        "trigonometric input needs the constant field ℚ(i), but it was fixed to $constants"
+                    )
+                )
                 base = QI
             else
                 rethrow()
@@ -316,10 +345,10 @@ function param_logs_first(f, xk::String)
         elseif n === :^ && length(args) == 2 && has_x(args[1], xk) && !has_x(args[2], xk) && leaf_rational(args[2]) === nothing
             haspow[] = true
         end
-        foreach(walk, args)
+        return foreach(walk, args)
     end
     walk(f)
-    haspow[] ? logs : Any[]
+    return haspow[] ? logs : Any[]
 end
 
 # drop top levels that the element does not involve
@@ -331,14 +360,14 @@ function minimal(T::Tower, el)
     end
     resize!(T.levels, i)
     resize!(T.Ts, i + 1)
-    T, el
+    return T, el
 end
 
 # --- tower element -> term ----------------------------------------------------
 function theta_term(b::Builder, T::Tower, i::Int)
     lv = T.levels[i]
     haskey(T.prints, i) && return reterm(b, T.prints[i], T.xk)
-    mk(b, lv.kind, tower_to_term(b, T, lv.arg))
+    return mk(b, lv.kind, tower_to_term(b, T, lv.arg))
 end
 # a term of the input rebuilt with b (x as b.x, numbers by cterm, the other leaves, parameters, as they are)
 function reterm(b::Builder, t, xk::String)
@@ -347,7 +376,7 @@ function reterm(b::Builder, t, xk::String)
     end
     string(t) == xk && return b.x
     r = leaf_rational(t)
-    r === nothing ? t : cterm(b, Q(r))
+    return r === nothing ? t : cterm(b, Q(r))
 end
 function poly_theta_term(b::Builder, T::Tower, i::Int, p)
     iszero(p) && return b.lift(0)
@@ -364,18 +393,18 @@ function poly_theta_term(b::Builder, T::Tower, i::Int, p)
             push!(ts, isone(c) ? thk : mk(b, :*, ct, thk))
         end
     end
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 function tower_to_term(b::Builder, T::Tower, f)
     i = levelof(T, f)
     i == 0 && return frac_term(b, f)
     n = poly_theta_term(b, T, i, f.num)
-    isone(f.den) ? n : mk(b, :/, n, poly_theta_term(b, T, i, f.den))
+    return isone(f.den) ? n : mk(b, :/, n, poly_theta_term(b, T, i, f.den))
 end
 
 function describe(T::Tower)
     b = Builder(expr_build, identity, Symbol(T.xk))
-    join(("θ$i = " * string(theta_term(b, T, i)) for i in eachindex(T.levels)), ", ")
+    return join(("θ$i = " * string(theta_term(b, T, i)) for i in eachindex(T.levels)), ", ")
 end
 
 """
@@ -388,8 +417,10 @@ function tower_derivative(f, x; build = nothing, lift = nothing)
     @nospecialize f x
     T, el = build_tower(f, string(x))
     d = D(T, el)
-    b = Builder(build === nothing ? auto_build(f, x) : build,
-                lift === nothing ? auto_lift(f, x) : lift, x, T.consts)
+    b = Builder(
+        build === nothing ? auto_build(f, x) : build,
+        lift === nothing ? auto_lift(f, x) : lift, x, T.consts
+    )
     is_complex_field(ctype(T)) && return real_term(b, T, sigma_kinds(T), d)
-    tower_to_term(b, T, d)
+    return tower_to_term(b, T, d)
 end

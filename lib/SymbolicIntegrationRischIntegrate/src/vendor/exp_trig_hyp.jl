@@ -33,8 +33,10 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
     # f = (constants) · e^(a x + d) · g
     as, cs, gs = Any[], Any[], Any[]
     for (t, e) in product_factors!(Any[], f, 1)
-        isexp = isnode(t) && ((opname(operation(t)) === :exp && length(arguments(t)) == 1) ||
-                              (opname(operation(t)) === :^ && is_e_const(arguments(t)[1])))
+        isexp = isnode(t) && (
+            (opname(operation(t)) === :exp && length(arguments(t)) == 1) ||
+                (opname(operation(t)) === :^ && is_e_const(arguments(t)[1]))
+        )
         if isexp && depends_on(t, xk)
             u = arguments(t)[end]
             pp = poly_parts(bd, u, xk)
@@ -70,7 +72,7 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
     N, D = scale(inv(l), N), scale(inv(l), D)
     Qp, Rm = divrem(N, D)
     # the roots of D (all in ℚ(i)) with multiplicities
-    roots = Tuple{QI,Int}[]
+    roots = Tuple{QI, Int}[]
     rest = D
     for r in constant_roots(quo(D, gcd(D, deriv(D))))       # (on the squarefree part)
         lin = P(QI[-r, one(QI)])
@@ -85,7 +87,7 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
     # c_{r,k}: the Laurent coefficients of Rm/D at r, from h(r + t) = Rm/(D/(E - r)^μ) as a series in t
     shift(p, r) = foldr((c, acc) -> acc * P(QI[r, one(QI)]) + P(QI[c]), p.c; init = zero(P))
     coef(p, k) = k + 1 <= length(p.c) ? p.c[k + 1] : zero(QI)
-    terms = Tuple{QI,Int,QI}[]                              # (r, k, c): c/(E - r)ᵏ
+    terms = Tuple{QI, Int, QI}[]                              # (r, k, c): c/(E - r)ᵏ
     for (r, μ) in roots
         A, B = shift(Rm, r), shift(quo(D, P(QI[-r, one(QI)])^μ), r)
         s = QI[]                                             # A/B = Σ sⱼ tʲ
@@ -120,7 +122,7 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
         iszero(n) && return mk(bd, :*, qt(p.re), diva(ea))
         cn, sn = mk(bd, :cos, bx(n)), mk(bd, :sin, bx(n))
         lin(α, u, β, v) = iszero(α) ? mk(bd, :*, qt(β), v) : iszero(β) ? mk(bd, :*, qt(α), u) :
-                          mk(bd, :+, mk(bd, :*, qt(α), u), mk(bd, :*, qt(β), v))
+            mk(bd, :+, mk(bd, :*, qt(α), u), mk(bd, :*, qt(β), v))
         A1 = lin(p.re, cn, -p.im, sn)                       # Re(p Eⁿ)
         B1 = lin(p.re, sn, p.im, cn)                        # Im(p Eⁿ)
         numt = mk(bd, :+, mk(bd, :*, A1, a), mk(bd, :*, qt(n * b), B1))
@@ -142,8 +144,8 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
         ρ = m === nothing ? mk(bd, :/, bd.lift(1), mk(bd, :sqrt, qt(n2))) : qt(1 / m)
         ψ = axis_arg(r)                                     # arg r (× π on the axes)
         argr = ψ !== nothing ? (isone(ψ) ? bd.lift(π) : mk(bd, :*, qt(ψ), bd.lift(π))) :
-               r.re > 0 ? mk(bd, :atan, qt(r.im / r.re)) :
-               mk(bd, :+, mk(bd, :atan, qt(r.im / r.re)), bd.lift(π))
+            r.re > 0 ? mk(bd, :atan, qt(r.im / r.re)) :
+            mk(bd, :+, mk(bd, :atan, qt(r.im / r.re)), bd.lift(π))
         φ = (ψ !== nothing && iszero(ψ)) ? bx(1) : mk(bd, :+, bx(1), mk(bd, :*, bd.lift(-1), argr))
         H(fn) = mk(bd, fn, bd.lift(k), σ, ρ, φ)
         parts = Any[]
@@ -152,5 +154,5 @@ function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = 
         push!(out, mk(bd, :*, diva(ea), length(parts) == 1 ? parts[1] : mk(bd, :+, parts...)))
     end
     tot_t = length(out) == 1 ? out[1] : mk(bd, :+, out...)
-    isempty(cs) ? tot_t : mk(bd, :*, cs..., tot_t)
+    return isempty(cs) ? tot_t : mk(bd, :*, cs..., tot_t)
 end

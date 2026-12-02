@@ -24,7 +24,7 @@ end
 # U ∈ C(x) at r ∈ C, or nothing at a pole
 function feval(U::Frac{UPoly{C}}, r::C) where {C}
     d = peval(U.den, r)
-    iszero(d) ? nothing : peval(U.num, r) / d
+    return iszero(d) ? nothing : peval(U.num, r) / d
 end
 
 # σ at level 0 (x real), for the real-form filters of special terms
@@ -159,7 +159,7 @@ function special_exp(T::Tower, i::Int, j::Int, α)
             push!(terms, SpecialTerm(sA < 0 ? :erf : :erfi, c, E, X + kconst(h), Ac, d))
         end
     end
-    y, terms
+    return y, terms
 end
 
 # a log level whose residue polynomial has non-constant roots: R/(θ + b), b ∈ C, R = c' u^m u'
@@ -196,7 +196,7 @@ function special_log(T::Tower, i::Int, R::UPoly, Dsf::UPoly)
     kc = cfromQ(C, Q(k))
     w = frac(Dsf)                                       # θ + b at level i
     d = frac(UPoly{T.Ts[i]}(T.Ts[i][r0]), Dsf)          # the integrand R/Dsf
-    SpecialTerm(:Ei, cv, -(kc * bc), lconst(T, kc, i) * w, Q(0), d)
+    return SpecialTerm(:Ei, cv, -(kc * bc), lconst(T, kc, i) * w, Q(0), d)
 end
 
 # a log level whose residue criterion fails with more than one factor (Rubi 221: θ³ - x²θ, θ = log x): the factors
@@ -216,7 +216,7 @@ function special_log_split(T::Tower, i::Int, R::UPoly, Dsf::UPoly)
     any(isnothing, Gc) && return nothing
     rs = constant_roots(UPoly{C}(C[Gc...]))
     isempty(rs) && return nothing
-    logs, terms = Tuple{C,Any}[], Any[]
+    logs, terms = Tuple{C, Any}[], Any[]
     special = false
     for r in rs
         L = P(K[lconst(T, -r, i - 1), one(K)])
@@ -248,7 +248,7 @@ function special_log_split(T::Tower, i::Int, R::UPoly, Dsf::UPoly)
             return nothing
         end
     end
-    logs, terms
+    return logs, terms
 end
 
 """
@@ -286,7 +286,7 @@ function shi_chi_terms(b::Builder, T::Tower, quads)
         end
         push!(used, i, j)
     end
-    ts, used
+    return ts, used
 end
 
 # the term with a given coefficient term `ct` (real fields); zt converts a tower element
@@ -295,13 +295,15 @@ function special_out(b::Builder, q::SpecialTerm, ct, zt)
         core = mk(b, :Ei, zt(q.z))
     else
         sa = mk(b, :sqrt, cterm(b, q.fn === :erf ? -q.A : q.A))     # √|A| (√(-A) for erf: A < 0)
-        core = mk(b, :*, mk(b, :/, mk(b, :sqrt, b.lift(π)), mk(b, :*, b.lift(2), sa)),
-                  mk(b, q.fn, mk(b, :*, sa, zt(q.z))))
+        core = mk(
+            b, :*, mk(b, :/, mk(b, :sqrt, b.lift(π)), mk(b, :*, b.lift(2), sa)),
+            mk(b, q.fn, mk(b, :*, sa, zt(q.z)))
+        )
     end
     parts = Any[]
     isone(q.c) || push!(parts, ct)
     iszero(q.p) || push!(parts, mk(b, :exp, cterm(b, q.p)))
-    isempty(parts) ? core : mk(b, :*, parts..., core)
+    return isempty(parts) ? core : mk(b, :*, parts..., core)
 end
 
 # leading rational coefficient of a nested Frac / constant (for a sign)
@@ -335,7 +337,7 @@ function special_parts_real(T::Tower, kinds, q::SpecialTerm)
     flip = lead_rational(w) < 0
     flip && (w = -w)
     si = flip ? κi : (-κi[1], -κi[2])                   # Re(κ (Ci + i Si)) = κr Ci - κi Si
-    Any[(:Ci, w, pr, qa, κr...), (:Si, w, pr, qa, si...)]
+    return Any[(:Ci, w, pr, qa, κr...), (:Si, w, pr, qa, si...)]
 end
 
 # Re(c e^p F(z)) over ℚ(i): Ei of a real z, or Ei(i w) ~ Ci(w) + i Si(w) for real w
@@ -365,7 +367,7 @@ function special_out_real(b::Builder, T::Tower, kinds, q::SpecialTerm)
         end
         isempty(ts) && return nothing
         t = length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
-        ep === nothing ? t : mk(b, :*, ep, t)
+        return ep === nothing ? t : mk(b, :*, ep, t)
     end
     κr = combo(cr, -ci)
     κi = combo(ci, cr)
@@ -386,5 +388,5 @@ function special_out_real(b::Builder, T::Tower, kinds, q::SpecialTerm)
         push!(ts, flip ? st : mk(b, :*, b.lift(-1), st))
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

@@ -38,7 +38,7 @@ function qw_quadratic(t, xk::String; kernel::Symbol)
             any(g -> g == e, gs) || push!(gs, e)
             return
         end
-        foreach(walk, e.args[2:end])
+        return foreach(walk, e.args[2:end])
     end
     walk(te)
     Y = Symbol(QW_KERNEL)
@@ -57,7 +57,7 @@ function qw_quadratic(t, xk::String; kernel::Symbol)
         c = el.num.c
         return (g, c[1], c[2], c[3], T)
     end
-    nothing
+    return nothing
 end
 expr_replace(e, a, b) = e == a ? b : e isa Expr ? Expr(e.head, (expr_replace(s, a, b) for s in e.args)...) : e
 
@@ -79,7 +79,7 @@ function integrate_quartic_split(f, x; build = nothing, lift = nothing, verify::
     Δ = A1 * A1 - cfromQ(ctype(T), Q(4)) * A0 * A2
     iszero(Δ) && return nothing
     csqrt(Δ) === nothing || return nothing              # (√Δ in the field: E factors, the usual route)
-    leaves = Dict{String,Any}()
+    leaves = Dict{String, Any}()
     collect_leaves!(leaves, f)
     (haskey(leaves, QW_NAME) || haskey(leaves, QW_KERNEL)) && return nothing
     W = Symbol(QW_NAME)
@@ -96,16 +96,18 @@ function integrate_quartic_split(f, x; build = nothing, lift = nothing, verify::
     (G isa IntegralWithRootSums || has_special(G)) && return nothing
     b0 = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x, T.consts)
     sΔ = mk(b0, :sqrt, cterm(b0, Δ))
-    wterm(σ) = mk(b0, :/, mk(b0, :+, cterm(b0, -A1), σ == 1 ? sΔ : mk(b0, :*, b0.lift(-1), sΔ)),
-                  cterm(b0, cfromQ(ctype(T), Q(2)) * A2))
+    wterm(σ) = mk(
+        b0, :/, mk(b0, :+, cterm(b0, -A1), σ == 1 ? sΔ : mk(b0, :*, b0.lift(-1), sΔ)),
+        cterm(b0, cfromQ(ctype(T), Q(2)) * A2)
+    )
     function back(ex, w)                                # Expr → the user's term type, W ↦ w
         ex === W && return w
         ex isa Symbol && return haskey(leaves, string(ex)) ? leaves[string(ex)] : ex === :ℯ ? mk(b0, :exp, b0.lift(1)) : ex
         ex isa Number && return b0.lift(ex)
         ex isa Expr && ex.head === :call || return ex
-        b0.build(op_function(ex), (back(a, w) for a in ex.args[2:end])...)
+        return b0.build(op_function(ex), (back(a, w) for a in ex.args[2:end])...)
     end
     F = mk(b0, :/, mk(b0, :+, back(G, wterm(1)), mk(b0, :*, b0.lift(-1), back(G, wterm(-1)))), sΔ)
     (verify && !numeric_antiderivative(f, F, xk)) && return nothing
-    F
+    return F
 end

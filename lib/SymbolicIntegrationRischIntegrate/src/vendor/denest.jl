@@ -22,10 +22,10 @@ function denest_rewrite(t, xk::String, b0::Builder)
                 return r
             end
         end
-        b0.build(op_function(s), (walk(a) for a in args)...)
+        return b0.build(op_function(s), (walk(a) for a in args)...)
     end
     r = walk(t)
-    changed[] ? r : nothing
+    return changed[] ? r : nothing
 end
 
 # u^e (e = k/2) with u = a + b√c denested, or nothing
@@ -35,8 +35,10 @@ function denest_one(e::Q, ut, xk::String, b0::Builder)
     inner = collect_radicals(ut, xk)
     isempty(inner) && return nothing
     cs = [radicand_element(u, xk) for (_, u) in inner]
-    (any(isnothing, cs) || any(c -> c != cs[1], cs) ||
-     any(((ei, _),) -> denominator(2 * ei) != 1, inner)) && return nothing
+    (
+        any(isnothing, cs) || any(c -> c != cs[1], cs) ||
+            any(((ei, _),) -> denominator(2 * ei) != 1, inner)
+    ) && return nothing
     c = cs[1]
     el = try
         parse_hyp(ut, xk, c, (ue, ei) -> ue == c ? Int(2 * ei) : nothing)
@@ -65,5 +67,5 @@ function denest_one(e::Q, ut, xk::String, b0::Builder)
     s1, s2 = mk(b0, :sqrt, frac_term(b0, p1)), mk(b0, :sqrt, frac_term(b0, p2))
     r = sgn > 0 ? mk(b0, :+, s1, s2) : mk(b0, :+, s1, mk(b0, :*, b0.lift(-1), s2))
     kk = Int(numerator(k))
-    kk == 1 ? r : mk(b0, :^, r, b0.lift(kk))
+    return kk == 1 ? r : mk(b0, :^, r, b0.lift(kk))
 end

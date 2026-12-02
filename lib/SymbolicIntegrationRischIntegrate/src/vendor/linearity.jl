@@ -17,7 +17,7 @@ function additive_terms(bd::Builder, f)
     # (nested sums and differences flattened: Expr writes t₁ - t₂ + t₃ as (t₁ - t₂) + t₃, SymPy #27374)
     neg(t) = mk(bd, :*, bd.lift(-1), t)
     parts(t) = (safe_iscall(t) && (opname(operation(t)) === :+ || (opname(operation(t)) === :- && length(arguments(t)) == 2))) ?
-               additive_terms(bd, t) : Any[t]
+        additive_terms(bd, t) : Any[t]
     n === :+ && return Any[p for a in args for p in parts(a)]
     n === :- && length(args) == 2 && return Any[parts(args[1])..., (neg(p) for p in parts(args[2]))...]
     if n === :/ && length(args) == 2
@@ -44,7 +44,7 @@ function additive_terms(bd::Builder, f)
         rest = Any[e == 1 ? t : mk(bd, :^, t, bd.lift(e)) for (i, (t, e)) in enumerate(fs) if i != j]
         return Any[mk(bd, :*, t, rest...) for t in parts(fs[j][1])]
     end
-    Any[]
+    return Any[]
 end
 
 function try_sum_split(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -56,7 +56,7 @@ function try_sum_split(f, x; build = nothing, lift = nothing, verify::Bool = tru
     length(ts) >= 2 || return nothing
     # the terms grouped by the radicals they have (the radical-free ones together: in Rubi 220 only their sum
     # is elementary); single terms when there is one group
-    groups = Dict{String,Vector{Any}}()
+    groups = Dict{String, Vector{Any}}()
     for t in ts
         k = join(sort!([string(u) * "^" * string(e) for (e, u) in collect_radicals(t, xk)]), ",")
         push!(get!(groups, k, Any[]), t)
@@ -77,7 +77,7 @@ function try_sum_split(f, x; build = nothing, lift = nothing, verify::Bool = tru
     els = Any[F isa IntegralWithRootSums ? F.elementary : F for F in Fs]
     E = length(els) == 1 ? els[1] : mk(bd, :+, els...)
     any(F -> F isa IntegralWithRootSums, Fs) || return E
-    IntegralWithRootSums(E, Any[rs for F in Fs if F isa IntegralWithRootSums for rs in F.rootsums], xk)
+    return IntegralWithRootSums(E, Any[rs for F in Fs if F isa IntegralWithRootSums for rs in F.rootsums], xk)
 end
 
 # f with (bʷ)^r written b^(w r) (see the header), or nothing if there is none
@@ -90,8 +90,10 @@ function merge_exp_powers(f, x, build, lift)
         safe_iscall(t) || return t
         args = arguments(t)
         isempty(args) && return t
-        if opname(operation(t)) === :^ && length(args) == 2 && (n = leaf_rational(args[2]); n !== nothing &&
-                                                                 isone(denominator(n)) && abs(n) > 1)
+        if opname(operation(t)) === :^ && length(args) == 2 && (
+                n = leaf_rational(args[2]); n !== nothing &&
+                    isone(denominator(n)) && abs(n) > 1
+            )
             B = args[1]
             rq = radical_parts(B)
             if rq !== nothing && depends_on(rq[2], xk)  # (C^s)ⁿ = C^(s n)
@@ -114,7 +116,7 @@ function merge_exp_powers(f, x, build, lift)
                     changed = true
                     return mk(bd, :exp, mk(bd, :*, cterm(bd, r), walk(bargs[1])))
                 elseif bop === :^ && length(bargs) == 2 && !depends_on(bargs[1], xk) &&
-                       (is_e_const(bargs[1]) || (q = leaf_rational(bargs[1]); q !== nothing && q > 0))
+                        (is_e_const(bargs[1]) || (q = leaf_rational(bargs[1]); q !== nothing && q > 0))
                     changed = true
                     return mk(bd, :^, bargs[1], mk(bd, :*, cterm(bd, r), walk(bargs[2])))
                 end
@@ -122,11 +124,11 @@ function merge_exp_powers(f, x, build, lift)
         end
         nargs = Any[walk(a) for a in args]
         # (unchanged: t itself, not rebuilt; SymEngine has no operation for lambertw(x))
-        all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
+        return all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
     end
     g = walk(f)
     # a term type that keeps its own form for powers (Giac writes C^(2/3) as (C^(1/3))^2) gives f back:
     # no change, or the integrator would rewrite it again without end
-    changed && string(g) != string(f) ? g : nothing
+    return changed && string(g) != string(f) ? g : nothing
 end
 has_x_radical(t, xk::String) = !isempty(collect_radicals(t, xk))

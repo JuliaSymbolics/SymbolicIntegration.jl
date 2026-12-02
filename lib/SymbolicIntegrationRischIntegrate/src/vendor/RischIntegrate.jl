@@ -116,7 +116,7 @@ function integrate(ex, a, bs...; kw...)
     for b in bs
         f = integrate(f, b; kw...)
     end
-    f
+    return f
 end
 
 """
@@ -138,9 +138,9 @@ function integrate(ex, xabs::Tuple...; kw...)
         ∫f = integrate(val, x; kw...)
         # (a Julia number, the antiderivative of 0 or 0.0, SymPy #18631: constant in x, so 0; not a symbolic Number such
         # as SymEngine's Basic x, the antiderivative of 1)
-        val = ∫f isa RealOrComplex ? zero(∫f) : ∫f(x=>b) - ∫f(x=>a)
+        val = ∫f isa RealOrComplex ? zero(∫f) : ∫f(x => b) - ∫f(x => a)
     end
-    val
+    return val
 end
 
 # no variable of integration (integrate(sin(x)) returned sin(x)): an error, not a guess of the variable

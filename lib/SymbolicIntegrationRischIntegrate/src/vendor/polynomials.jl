@@ -8,14 +8,14 @@ struct UPoly{T}
         while !isempty(v) && iszero(v[end])
             pop!(v)
         end
-        new{T}(v)
+        return new{T}(v)
     end
     # a vector built for the result and not used elsewhere: trimmed in place, not copied
     function UPoly{T}(c::Vector{T}, ::Val{:fresh}) where {T}
         while !isempty(c) && iszero(c[end])
             pop!(c)
         end
-        new{T}(c)
+        return new{T}(c)
     end
 end
 
@@ -42,7 +42,7 @@ function Base.:+(p::UPoly{T}, q::UPoly{T}) where {T}
         iszero(b) && continue
         r[i] = iszero(r[i]) ? b : r[i] + b
     end
-    UPoly{T}(r, Val(:fresh))
+    return UPoly{T}(r, Val(:fresh))
 end
 Base.:-(p::UPoly{T}) where {T} = UPoly{T}(T[-a for a in p.c], Val(:fresh))
 # p - q directly (not p + (-q), which copies q, nested coefficients and their BigInts too: a third of sample 2616's
@@ -55,7 +55,7 @@ function Base.:-(p::UPoly{T}, q::UPoly{T}) where {T}
         iszero(b) && continue
         r[i] = iszero(r[i]) ? -b : r[i] - b
     end
-    UPoly{T}(r, Val(:fresh))
+    return UPoly{T}(r, Val(:fresh))
 end
 function Base.:*(p::UPoly{T}, q::UPoly{T}) where {T}
     (iszero(p) || iszero(q)) && return zero(p)
@@ -71,7 +71,7 @@ function Base.:*(p::UPoly{T}, q::UPoly{T}) where {T}
             r[k] = iszero(r[k]) ? a * b : r[k] + a * b
         end
     end
-    UPoly{T}(r, Val(:fresh))
+    return UPoly{T}(r, Val(:fresh))
 end
 Base.:*(n::Integer, p::UPoly{T}) where {T} = UPoly{T}(T[n * c for c in p.c])
 function Base.:^(p::UPoly, n::Integer)
@@ -82,7 +82,7 @@ function Base.:^(p::UPoly, n::Integer)
         n >>= 1
         n > 0 && (b = b * b)
     end
-    r
+    return r
 end
 
 scale(a::T, p::UPoly{T}) where {T} = UPoly{T}(T[iszero(c) ? c : a * c for c in p.c], Val(:fresh))
@@ -105,7 +105,7 @@ function Base.divrem(a::UPoly{T}, b::UPoly{T}) where {T}
             r[k + j] -= coef * b.c[j + 1]
         end
     end
-    (UPoly{T}(q), UPoly{T}(r[1:db]))
+    return (UPoly{T}(q), UPoly{T}(r[1:db]))
 end
 quo(a::UPoly{T}, b::UPoly{T}) where {T} = divrem(a, b)[1]
 Base.rem(a::UPoly{T}, b::UPoly{T}) where {T} = divrem(a, b)[2]
@@ -118,7 +118,7 @@ function peval(p::UPoly{T}, a::T) where {T}
     for i in length(p.c):-1:1
         r = r * a + p.c[i]
     end
-    r
+    return r
 end
 
 # Euclid with monic remainders (same gcd; over function fields such as ℚ(e) this keeps the
@@ -129,7 +129,7 @@ function euclid_gcd(a::UPoly{T}, b::UPoly{T}) where {T}
         check_deadline()                                # (`timeout`: a gcd over a field of parameters can take minutes)
         a, b = b, monic(rem(a, b))
     end
-    monic(a)
+    return monic(a)
 end
 
 # s*a + t*b = g, with g monic. Remainders are made monic as they appear (s, t scaled along, so
@@ -152,12 +152,12 @@ function gcdex(a::UPoly{T}, b::UPoly{T}) where {T}
     end
     iszero(r0) && return (s0, t0, r0)
     l = lc(r0)
-    (scale_div(s0, l), scale_div(t0, l), scale_div(r0, l))
+    return (scale_div(s0, l), scale_div(t0, l), scale_div(r0, l))
 end
 
 # Yun's squarefree factorisation: p = lc * prod a_i^i, a_i monic, squarefree, coprime
-function squarefree(p::P) where {P<:UPoly}
-    out = Pair{P,Int}[]
+function squarefree(p::P) where {P <: UPoly}
+    out = Pair{P, Int}[]
     degree(p) <= 0 && return out
     p = monic(p)
     dp = deriv(p)
@@ -174,7 +174,7 @@ function squarefree(p::P) where {P<:UPoly}
         d = c - deriv(b)
         i += 1
     end
-    out
+    return out
 end
 
 # Resultant over a field by the Euclidean recurrence
@@ -188,5 +188,5 @@ function resultant(a::UPoly{T}, b::UPoly{T}) where {T}
     iszero(r) && return zero(T)
     dr = degree(r)
     s = iseven(da * db) ? 1 : -1
-    s * (lc(b)^(da - dr) * resultant(b, r))
+    return s * (lc(b)^(da - dr) * resultant(b, r))
 end

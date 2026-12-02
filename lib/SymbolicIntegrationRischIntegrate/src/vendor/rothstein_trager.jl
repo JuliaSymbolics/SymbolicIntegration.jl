@@ -19,8 +19,8 @@ end
 
 struct RationalIntegral{C}
     rational::Frac{UPoly{C}}               # rational (non-log) part
-    logs::Vector{Tuple{C,UPoly{C}}}        # c * log(w)
-    atans::Vector{Tuple{C,Frac{UPoly{C}}}} # c * atan(u)
+    logs::Vector{Tuple{C, UPoly{C}}}        # c * log(w)
+    atans::Vector{Tuple{C, Frac{UPoly{C}}}} # c * atan(u)
     unresolved::Vector{Any}                # (residue polynomial, R, D) not handled yet
     quads::Vector{Any}                     # QuadLog / QuadAtan (C = ℚ only)
 end
@@ -46,7 +46,7 @@ function quad_terms(A::CX, D::CX, dD::CX, rest::CX)
     degree(W) > 0 || return nothing
     U = CX(Q[w.a for w in W.c])
     V = CX(Q[w.b for w in W.c])
-    logs = Tuple{Q,CX}[]
+    logs = Tuple{Q, CX}[]
     quads = Any[]
     iszero(α) || push!(logs, (α, U * U - dd * (V * V)))
     if !iszero(V)
@@ -60,7 +60,7 @@ function quad_terms(A::CX, D::CX, dD::CX, rest::CX)
             end
         end
     end
-    logs, quads
+    return logs, quads
 end
 
 # log and atan terms for one irreducible quadratic residue factor q over ℚ; false if not handled.
@@ -89,14 +89,14 @@ function quad_factor!(logs, atans, quads, A::CX, D::CX, dD::CX, q::CX)
     qt === nothing && return false
     append!(logs, qt[1])
     append!(quads, qt[2])
-    true
+    return true
 end
 
 # an element of ℚ(√d)(x) that lies in ℚ(x) (normal form: then every coefficient is rational)
-function qs_down(f::Frac{UPoly{QSB{d,Q}}}) where {d}
+function qs_down(f::Frac{UPoly{QSB{d, Q}}}) where {d}
     down(p) = all(c -> iszero(c.b), p.c) ? CX(Q[c.a for c in p.c]) :
-              throw(RischError("real form of a RootSum: derivative not in ℚ(x)"))
-    frac(down(f.num), down(f.den))
+        throw(RischError("real form of a RootSum: derivative not in ℚ(x)"))
+    return frac(down(f.num), down(f.den))
 end
 
 # Step SD. Over C = B(t) (t the outermost constant generator: e, log 2, …), the factor of D that does
@@ -114,7 +114,7 @@ function tfree_factor(D::UPoly{Frac{UPoly{B}}}) where {B}
         iszero(Ek) || (G = iszero(G) ? monic(Ek) : gcd(G, Ek))
     end
     (0 < degree(G) < degree(D)) || return nothing
-    UPoly{C}(C[kconst(c) for c in G.c])
+    return UPoly{C}(C[kconst(c) for c in G.c])
 end
 tfree_factor(D::UPoly) = nothing
 
@@ -149,7 +149,7 @@ function quad_factor_t!(logs, atans, A::UPoly{C}, D::UPoly{C}, dD::UPoly{C}, q::
             push!(atans, (2 * β, frac(p)))
         end
     end
-    true
+    return true
 end
 
 # step BR's split when the outermost call's retry has it on; in the first attempt, a note that it would apply
@@ -159,7 +159,7 @@ function br_part(A::UPoly{C}, D::UPoly{C}, binomial::Bool) where {C}
     bq === nothing && return nothing
     BR_STAGE[] == 2 && return bq
     BR_SEEN[] = true
-    nothing
+    return nothing
 end
 
 function log_part(A::UPoly{C}, D::UPoly{C}) where {C}
@@ -196,8 +196,8 @@ function log_part(A::UPoly{C}, D::UPoly{C}) where {C}
     end
     CXl = UPoly{C}
     CXFl = Frac{UPoly{C}}
-    logs = Tuple{C,CXl}[]
-    atans = Tuple{C,CXFl}[]
+    logs = Tuple{C, CXl}[]
+    atans = Tuple{C, CXFl}[]
     unresolved = Any[]
     quads = Any[]
     iszero(A) && return logs, atans, unresolved, quads
@@ -211,12 +211,18 @@ function log_part(A::UPoly{C}, D::UPoly{C}) where {C}
         bq = br_part(A, D, true)
         bq === nothing || return bq
     end
-    is_tfield(C) && ngens(C, D) > MAX_ROOTSUM_GENS && degree(D) > 2 && throw(RischNotImplemented(
-        "residues of a denominator of degree $(degree(D)) over more than $MAX_ROOTSUM_GENS symbolic constants"))
+    is_tfield(C) && ngens(C, D) > MAX_ROOTSUM_GENS && degree(D) > 2 && throw(
+        RischNotImplemented(
+            "residues of a denominator of degree $(degree(D)) over more than $MAX_ROOTSUM_GENS symbolic constants"
+        )
+    )
     # (over exactly MAX_ROOTSUM_GENS parameters, a high degree: the resultant takes minutes, step RB;
     # sample 1018: x⁶/((a + b x² + c x⁴) √(d + e x²)))
-    is_tfield(C) && ngens(C, D) >= MAX_ROOTSUM_GENS && degree(D) > MAX_RESIDUE_DEGREE4 && throw(RischNotImplemented(
-        "residues of a denominator of degree $(degree(D)) over $(ngens(C, D)) symbolic constants"))
+    is_tfield(C) && ngens(C, D) >= MAX_ROOTSUM_GENS && degree(D) > MAX_RESIDUE_DEGREE4 && throw(
+        RischNotImplemented(
+            "residues of a denominator of degree $(degree(D)) over $(ngens(C, D)) symbolic constants"
+        )
+    )
     Rz = residue_resultant(D, A, dD)                 # R(z) = res_x(D, A - z D')
     iszero(Rz) && throw(RischError("zero resultant in the residue computation"))
     degree(Rz) <= 0 && return logs, atans, unresolved, quads
@@ -257,16 +263,18 @@ function log_part(A::UPoly{C}, D::UPoly{C}) where {C}
         bq === nothing || return bq
     end
     degree(hard) > 0 && push!(unresolved, (hard, A, D))
-    logs, atans, unresolved, quads
+    return logs, atans, unresolved, quads
 end
 
 function integrate_rational(f::Frac{UPoly{C}}) where {C}
-    iszero(f) && return RationalIntegral(zero(typeof(f)), Tuple{C,UPoly{C}}[],
-                                         Tuple{C,Frac{UPoly{C}}}[], Any[])
+    iszero(f) && return RationalIntegral(
+        zero(typeof(f)), Tuple{C, UPoly{C}}[],
+        Tuple{C, Frac{UPoly{C}}}[], Any[]
+    )
     g, Qp, R, Dsf = hermite_reduce(dx, f.num, f.den)
     rational = g + frac(integrate_poly(Qp))
     logs, atans, unresolved, quads = log_part(R, Dsf)
-    RationalIntegral(rational, logs, atans, unresolved, quads)
+    return RationalIntegral(rational, logs, atans, unresolved, quads)
 end
 
 # d/dx of the computed antiderivative, in ℚ(x) (for self-verification)
@@ -293,7 +301,7 @@ function derivative_of(res::RationalIntegral{C}) where {C}
             tot = tot + kconst(q.c * e) * dx(u) / den
         end
     end
-    tot
+    return tot
 end
 function check_result(res::RationalIntegral{C}, f::Frac) where {C}
     isempty(res.unresolved) || return false
@@ -303,7 +311,7 @@ function check_result(res::RationalIntegral{C}, f::Frac) where {C}
         r = check_at_points(res, f)
         r === nothing || return r
     end
-    derivative_of(res) == f
+    return derivative_of(res) == f
 end
 
 # The exact check differentiates over the constant field; over ℚ(t₁, …, tₖ) (parameters) its gcds cost more than
@@ -320,7 +328,7 @@ function check_at_points(res::RationalIntegral{C}, f::Frac, rss = ()) where {C}
         pim(p) = (cs = map(c -> cimage(c, k), p.c); any(isnothing, cs) ? nothing : UPoly{B}(B[c for c in cs]))
         function fim(g)
             n, d = pim(g.num), pim(g.den)
-            (n === nothing || d === nothing || iszero(d)) ? nothing : frac(n, d)
+            return (n === nothing || d === nothing || iszero(d)) ? nothing : frac(n, d)
         end
         tot = fim(res.rational)
         fk = fim(f)
@@ -357,5 +365,5 @@ function check_at_points(res::RationalIntegral{C}, f::Frac, rss = ()) where {C}
         end
         tot == fk || return false
     end
-    true
+    return true
 end

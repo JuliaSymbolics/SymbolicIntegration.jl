@@ -41,7 +41,7 @@ function conj_pair_factors(q::CX)
         end
         degree(q1) == 2 && iszero(rem(qS, q1)) && push!(out, (Int(d), q1))
     end
-    out
+    return out
 end
 
 # log and atan terms over ℚ(√d) for an irreducible quartic residue factor q (see above); false if
@@ -53,10 +53,10 @@ end
 function quartic_real!(quads, A::CX, D::CX, dD::CX, q::CX)
     for (d, q1) in conj_pair_factors(monic(q))
         S = QS{d}
-        B2 = QSB{d,QI}
+        B2 = QSB{d, QI}
         qS = toQS(S, monic(q))
-        pairs = Tuple{S,S}[]
-        nested = Tuple{S,S}[]                                   # (u, w = v²) with v ∉ ℚ(√d) (step NR)
+        pairs = Tuple{S, S}[]
+        nested = Tuple{S, S}[]                                   # (u, w = v²) with v ∉ ℚ(√d) (step NR)
         for qk in (q1, quo(qS, q1))
             u = -qk.c[2] / cfromQ(S, Q(2))
             w = qk.c[1] - u * u
@@ -73,8 +73,8 @@ function quartic_real!(quads, A::CX, D::CX, dD::CX, q::CX)
         end
         length(pairs) == 2 || continue
         toB2(p::CX) = UPoly{B2}(B2[B2(QI(a, Q(0)), zero(QI)) for a in p.c])
-        logs = Tuple{S,UPoly{S}}[]
-        atans = Tuple{S,Frac{UPoly{S}}}[]
+        logs = Tuple{S, UPoly{S}}[]
+        atans = Tuple{S, Frac{UPoly{S}}}[]
         for (u, v) in pairs
             α = B2(QI(u.a, v.a), QI(u.b, v.b))
             W = gcd(toB2(D), toB2(A) - scale(α, toB2(dD)))
@@ -90,7 +90,7 @@ function quartic_real!(quads, A::CX, D::CX, dD::CX, q::CX)
         push!(quads, RationalIntegral(zero(Frac{UPoly{S}}), logs, atans, Any[]))
         return true
     end
-    false
+    return false
 end
 
 # Step NR: nested radicals. A conjugate pair u ± iv with u, w = v² ∈ ℚ(√d) but v = √w ∉ ℚ(√d)
@@ -101,8 +101,8 @@ end
 # `QuarticNested`: logs (c, w) and nested atans (c, w, u) = c √w atan(√w u), whose derivative
 # c w u'/(1 + w u²) lies in ℚ(√d)(x); both pairs together come down to ℚ(x) (`qs_down`).
 struct QuarticNested{S}
-    logs::Vector{Tuple{S,UPoly{S}}}
-    natans::Vector{Tuple{S,S,UPoly{S}}}
+    logs::Vector{Tuple{S, UPoly{S}}}
+    natans::Vector{Tuple{S, S, UPoly{S}}}
 end
 function quartic_nested(A::CX, D::CX, dD::CX, ::Type{S}, nested) where {S}
     P = UPoly{S}
@@ -110,8 +110,8 @@ function quartic_nested(A::CX, D::CX, dD::CX, ::Type{S}, nested) where {S}
     As, Ds, dDs = toS(A), toS(D), toS(dD)
     n = max(length(As.c), length(dDs.c))
     co(p, k) = k <= length(p.c) ? p.c[k] : zero(S)
-    logs = Tuple{S,P}[]
-    natans = Tuple{S,S,P}[]
+    logs = Tuple{S, P}[]
+    natans = Tuple{S, S, P}[]
     for (u, w) in nested
         m = P(S[w, zero(S), one(S)])                            # z² + w, z = y
         a = P[P(S[c]) for c in Ds.c]
@@ -128,7 +128,7 @@ function quartic_nested(A::CX, D::CX, dD::CX, ::Type{S}, nested) where {S}
             end
         end
     end
-    QuarticNested{S}(logs, natans)
+    return QuarticNested{S}(logs, natans)
 end
 function derivative_of(q::QuarticNested{S}) where {S}
     F = Frac{UPoly{S}}
@@ -139,7 +139,7 @@ function derivative_of(q::QuarticNested{S}) where {S}
     for (c, w, u) in q.natans                                   # (c √w atan(√w u))' = c w u'/(1 + w u²)
         tot = tot + kconst(c * w) * frac(deriv(u), one(UPoly{S}) + scale(w, u * u))
     end
-    tot
+    return tot
 end
 function to_term(b, q::QuarticNested)              # b: a Builder (defined below)
     ts = Any[]
@@ -152,7 +152,7 @@ function to_term(b, q::QuarticNested)              # b: a Builder (defined below
         l = mk(b, :atan, mk(b, :*, r, poly_term(b, u)))
         push!(ts, isone(c) ? mk(b, :*, r, l) : mk(b, :*, cterm(b, c), r, l))
     end
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 # Step BQ4: an irreducible even quartic G = x⁴ + b x² + c over ℚ with b² < 4c whose residues need nested radicals
@@ -170,7 +170,7 @@ end
 derivative_of(q::BiquadTerm) = frac(q.A, q.G)
 tower_quad(q::BiquadTerm) = BaseTerms(q, derivative_of(q))
 is_biquad(g::QX) = degree(g) == 4 && iszero(g.c[2]) && iszero(g.c[4]) && isone(g.c[5]) && g.c[1] > 0 &&
-                   g.c[3]^2 < 4 * g.c[1]
+    g.c[3]^2 < 4 * g.c[1]
 # over a parameter field ℚ(a, …) (step BQP): x⁴ + b x² + c with 4c - b² positive for all real parameters, as its
 # normal form shows (num and den even in each parameter with positive coefficients: 4b² for (x² - a)² + b²; or a
 # square: 4(a₁b₂ - a₂b₁)² for (a₁ - a₂x²)² + (b₂x² - b₁)², step TR), so
@@ -181,32 +181,32 @@ function pos_even(p::UPoly)
         iszero(c) && continue
         (isodd(k - 1) || !pos_even(c)) && return false
     end
-    true
+    return true
 end
 pos_even(c::Q) = c > 0
 pos_even(c::Frac) = pos_even(c.num) && pos_even(c.den)
 pos_even(c) = false
-is_biquad(g::UPoly{C}) where {C<:TField} = degree(g) == 4 && iszero(g.c[2]) && iszero(g.c[4]) && isone(g.c[5]) &&
-                                         (e = 4 * g.c[1] - g.c[3]^2; pos_even(e) || csqrt(e) !== nothing)
+is_biquad(g::UPoly{C}) where {C <: TField} = degree(g) == 4 && iszero(g.c[2]) && iszero(g.c[4]) && isone(g.c[5]) &&
+    (e = 4 * g.c[1] - g.c[3]^2; pos_even(e) || csqrt(e) !== nothing)
 
 # A/D (D squarefree, monic) with the even quartic factors of D split off as `BiquadTerm`s, the rest by `log_part`;
 # nothing when D has none
 function biquad_log_part(A::QX, D::QX)
     gs = filter(is_biquad, factor_Q(D))
     isempty(gs) && return nothing
-    biquad_split(A, D, gs)
+    return biquad_split(A, D, gs)
 end
 # over ℚ(a, …): D an even quartic, or x times one (x √(a + b t) in the integrand, step PR's u = √(a + b t))
-function biquad_log_part(A::UPoly{C}, D::UPoly{C}) where {C<:TField}
+function biquad_log_part(A::UPoly{C}, D::UPoly{C}) where {C <: TField}
     G = D
     if degree(D) == 5 && iszero(D.c[1])
         G = UPoly{C}(D.c[2:end])
     end
     is_biquad(G) || return nothing
-    biquad_split(A, D, [G])
+    return biquad_split(A, D, [G])
 end
 function biquad_split(A::UPoly{C}, D::UPoly{C}, gs, T = BiquadTerm) where {C}
-    logs, atans, unresolved, quads = Tuple{C,UPoly{C}}[], Tuple{C,Frac{UPoly{C}}}[], Any[], Any[]
+    logs, atans, unresolved, quads = Tuple{C, UPoly{C}}[], Tuple{C, Frac{UPoly{C}}}[], Any[], Any[]
     for G in gs
         H = quo(D, G)
         s, t, g = gcdex(H, G)                           # s H + t G = 1
@@ -219,7 +219,7 @@ function biquad_split(A::UPoly{C}, D::UPoly{C}, gs, T = BiquadTerm) where {C}
         isempty(u2) || return nothing
         append!(logs, l2); append!(atans, a2); append!(unresolved, u2); append!(quads, q2)
     end
-    logs, atans, unresolved, quads
+    return logs, atans, unresolved, quads
 end
 
 function to_term(b, q::BiquadTerm{P}) where {P}
@@ -265,7 +265,7 @@ function to_term(b, q::BiquadTerm{P}) where {P}
         lq = mk(b, :log, mk(b, :/, mk(b, :+, x2, mk(b, :*, b.lift(-1), rx), qt), mk(b, :+, x2, rx, qt)))
         push!(ts, mk(b, :*, mk(b, :/, β, mk(b, :*, b.lift(2), r)), lq))
     end
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 # the x-jump at ±∞ of the two linear atans (bioche), as a term, or nothing
@@ -282,7 +282,7 @@ function biquad_jump(b, q::BiquadTerm{P}) where {P}
     s = mk(b, :sqrt, sarg)
     a0q = iszero(a0) ? nothing : mk(b, :/, cterm(b, a0 / cq(2)), qt)
     α = a0q === nothing ? cterm(b, a2 / cq(2)) : iszero(a2) ? a0q : mk(b, :+, cterm(b, a2 / cq(2)), a0q)
-    mk(b, :/, mk(b, :*, b.lift(2), α), s)                   # 2 atans, coefficient α/s, σ = +1 each
+    return mk(b, :/, mk(b, :*, b.lift(2), α), s)                   # 2 atans, coefficient α/s, σ = +1 each
 end
 
 # Step BR: an even quartic G = x⁴ + p x² + q over ℚ(a, …) (or D = x G) that step BQP does not take (the sign of
@@ -295,7 +295,7 @@ end
 # Rubi's form, atanh written as a log (sample 758: √(d + e x)/(a + b x + c x²) through u = √(d + e x)). Each
 # identity is algebraic: its derivative is A/G for any branch of √Δ and of √w±, so the answer holds wherever it is
 # defined, real or not. A quartic in x - h (sample 1063, d + e x) is taken with h minus the mean of the roots.
-struct BiquadRoots{P,C}
+struct BiquadRoots{P, C}
     A::P
     G::P
     h::C          # G(y + h) even in y = x - h (a quartic of d + e x, sample 1063)
@@ -307,11 +307,11 @@ is_even_quartic(g::UPoly) = degree(g) == 4 && iszero(g.c[2]) && iszero(g.c[4]) &
 function shift_poly(p::UPoly{C}, h::C) where {C}
     iszero(h) && return p
     lin = UPoly{C}(C[h, one(C)])
-    foldr((c, acc) -> acc * lin + UPoly{C}(C[c]), p.c; init = zero(UPoly{C}))
+    return foldr((c, acc) -> acc * lin + UPoly{C}(C[c]), p.c; init = zero(UPoly{C}))
 end
 # D (monic, squarefree) an even quartic G in y = x - h, or (x - h)·G, h = minus the mean of the roots
 # (binomial = false: not when p = 0)
-function biquad_roots_part(A::UPoly{C}, D::UPoly{C}; binomial::Bool = true) where {C<:TField}
+function biquad_roots_part(A::UPoly{C}, D::UPoly{C}; binomial::Bool = true) where {C <: TField}
     n = degree(D)
     h = -D.c[n] / cfromQ(C, Q(n))
     Ds = shift_poly(D, h)
@@ -323,7 +323,7 @@ function biquad_roots_part(A::UPoly{C}, D::UPoly{C}; binomial::Bool = true) wher
     is_even_quartic(Gs) || return nothing
     binomial || !iszero(Gs.c[3]) || return nothing
     G = shift_poly(Gs, -h)
-    biquad_split(A, D, [G], (a, g) -> BiquadRoots(a, g, h))
+    return biquad_split(A, D, [G], (a, g) -> BiquadRoots(a, g, h))
 end
 
 function to_term(b, q::BiquadRoots{P}) where {P}
@@ -353,7 +353,7 @@ function to_term(b, q::BiquadRoots{P}) where {P}
         if sΔ === nothing
             iszero(e0) && iszero(e1) && continue
             Et = iszero(e1) ? cterm(b, e0) : iszero(e0) ? mk(b, :*, cterm(b, cq(σ) * e1), rΔ) :
-                 mk(b, :+, cterm(b, e0), mk(b, :*, cterm(b, cq(σ) * e1), rΔ))
+                mk(b, :+, cterm(b, e0), mk(b, :*, cterm(b, cq(σ) * e1), rΔ))
             wt = mk(b, :+, cterm(b, -p / cq(2)), mk(b, :*, cterm(b, cq(σ) / cq(2)), rΔ))
             rw = mk(b, :sqrt, wt)
         else
@@ -368,5 +368,5 @@ function to_term(b, q::BiquadRoots{P}) where {P}
         c = mk(b, :/, Et, mk(b, :*, b.lift(2), rΔ, rw))
         push!(ts, mk(b, :*, σ == 1 ? neg(c) : c, lratio(rw, x)))
     end
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

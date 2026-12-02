@@ -87,8 +87,14 @@ function term_deriv(bd::Builder, t, xk::String)
         n in (:atanh, :acoth) && return mk(bd, :/, d[1], mk(bd, :+, bd.lift(1), neg(mk(bd, :^, a[1], bd.lift(2)))))
         # asech u = acosh(1/u), 0 < u ≤ 1: -u′/(u √(1 - u²)); acsch u = asinh(1/u): -u′/(u² √(1 + 1/u²))
         n === :asech && return neg(mk(bd, :/, d[1], mul(a[1], sq(1, a[1]))))
-        n === :acsch && return neg(mk(bd, :/, d[1], mul(mk(bd, :^, a[1], bd.lift(2)),
-                                                        mk(bd, :sqrt, mk(bd, :+, bd.lift(1), mk(bd, :^, a[1], bd.lift(-2)))))))
+        n === :acsch && return neg(
+            mk(
+                bd, :/, d[1], mul(
+                    mk(bd, :^, a[1], bd.lift(2)),
+                    mk(bd, :sqrt, mk(bd, :+, bd.lift(1), mk(bd, :^, a[1], bd.lift(-2))))
+                )
+            )
+        )
         # asec u = acos(1/u), acsc u = asin(1/u): ∓u′/(u² √(1 - 1/u²))
         n === :asec && return mk(bd, :/, d[1], mul(mk(bd, :^, a[1], bd.lift(2)), sq(1, mk(bd, :/, bd.lift(1), a[1]))))
         n === :acsc && return neg(mk(bd, :/, d[1], mul(mk(bd, :^, a[1], bd.lift(2)), sq(1, mk(bd, :/, bd.lift(1), a[1])))))
@@ -139,7 +145,7 @@ function usub_hook(u, xk::String)
                 (degree(m.num) == 0 && degree(m.den) == 0) && return intk(m.num.c[1] / m.den.c[1])
             end
         end
-        nothing
+        return nothing
     end
     only_in_u(t) = upow(t) !== nothing || (isnode(t) ? all(only_in_u, arguments(t)) : string(t) != xk)
     m = rp === nothing ? 1 : intk(inv(e0))
@@ -165,9 +171,9 @@ function usub_hook(u, xk::String)
             return fold_op(T, /, Any[r, B])
         end
         (isnode(t) && depends_on(t, xk) && only_in_u(t)) || return nothing
-        sym_const(T, t)                                     # a function of u only: opaque
+        return sym_const(T, t)                                     # a function of u only: opaque
     end
-    hook, upow
+    return hook, upow
 end
 
 # v = a + b·θ, θ = log(w) or exp(w) depending on x, a and b free of θ, not both free of x: (θ's string, the terms of a, the terms of
@@ -175,8 +181,10 @@ end
 function linear_theta(v, xk::String)
     isnode(v) || return nothing
     ts = opname(operation(v)) === :+ ? arguments(v) : Any[v]
-    istheta(t) = isnode(t) && depends_on(t, xk) && (opname(operation(t)) in (:log, :exp) ||
-                 (opname(operation(t)) === :^ && is_e_const(arguments(t)[1])))
+    istheta(t) = isnode(t) && depends_on(t, xk) && (
+        opname(operation(t)) in (:log, :exp) ||
+            (opname(operation(t)) === :^ && is_e_const(arguments(t)[1]))
+    )
     cands = Any[]
     walk(t) = (istheta(t) && push!(cands, t); isnode(t) && foreach(walk, arguments(t)))
     walk(v)
@@ -201,7 +209,7 @@ function linear_theta(v, xk::String)
         (any(t -> depends_on(t, xk), as) || any(fs -> any(((f, _),) -> depends_on(f, xk), fs), bs)) || continue
         return (θs, as, bs)
     end
-    nothing
+    return nothing
 end
 
 # subterms of f to try as u (outermost first): not x, not f, not of degree ≤ 1 in x
@@ -215,14 +223,14 @@ function usub_candidates(f, xk::String)
             e = radicand_element(t, xk)
             (e === nothing || !isone(e.den) || degree(e.num) > 1) && push!(out, t)
         end
-        foreach(walk, arguments(t))
+        return foreach(walk, arguments(t))
     end
     foreach(walk, isnode(f) ? arguments(f) : Any[])
     # xᵈ for the divisors d of the powers xⁿ in f (x/√(a⁴ - x⁴): u = x², not a subterm)
     for t in copy(out)
         k = usub_xpower(t, xk)
         k === nothing && continue
-        for d in 2:k-1
+        for d in 2:(k - 1)
             k % d == 0 || continue
             v = Expr(:call, :^, Symbol(xk), d)
             string(v) in seen && continue
@@ -230,7 +238,7 @@ function usub_candidates(f, xk::String)
             push!(out, t isa Expr ? v : arguments(t)[1]^d)
         end
     end
-    out
+    return out
 end
 
 function integrate_usub(f, x, u, bd::Builder; build, lift, verify::Bool)
@@ -277,7 +285,7 @@ function integrate_usub(f, x, u, bd::Builder; build, lift, verify::Bool)
     G = cterm(Builder(bd.build, bd.lift, bd.x, consts), c)
     H = risch_integrate(G, x; build = build, lift = lift, verify = verify)
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? u : t)
-    subst_answer(H, back, bd)
+    return subst_answer(H, back, bd)
 end
 
 # the first substitution that works, or nothing
@@ -313,7 +321,7 @@ function try_usub(f, x; build, lift, verify::Bool)
     finally
         USUB_DEPTH[] -= 1
     end
-    nothing
+    return nothing
 end
 
 # ---------------------------------------------------------------------------
@@ -334,7 +342,8 @@ const CS_OF_U = Dict(
     :tan => ((0, -1), (1, -1), (1, 0, 1)), :cot => ((1, -1), (0, -1), (1, 0, 1)),
     :cosh => ((1, 0), (0, 1), (-1, 0, 1)), :sinh => ((0, 1), (1, 0), (1, 0, 1)),
     :sech => ((-1, 0), (-1, 1), (1, 0, -1)), :csch => ((-1, 1), (-1, 0), (1, 0, 1)),
-    :tanh => ((0, -1), (1, -1), (1, 0, -1)), :coth => ((1, -1), (0, -1), (-1, 0, 1)))
+    :tanh => ((0, -1), (1, -1), (1, 0, -1)), :coth => ((1, -1), (0, -1), (-1, 0, 1))
+)
 
 function integrate_usub_trig(f, x, u, du, bd::Builder; build, lift, verify::Bool)
     @nospecialize f x
@@ -374,7 +383,7 @@ function integrate_usub_trig(f, x, u, du, bd::Builder; build, lift, verify::Bool
             B[] += e * b
             return true
         end
-        false
+        return false
     end
     collect!(f, Q(1)) && collect!(du, Q(-1)) || return nothing
     (c1, c2), (s1, s2), pc = CS_OF_U[h]
@@ -388,7 +397,7 @@ function integrate_usub_trig(f, x, u, du, bd::Builder; build, lift, verify::Bool
     G = isempty(fs) ? bd.lift(1) : length(fs) == 1 ? fs[1] : mk(bd, :*, fs...)
     H = risch_integrate(G, x; build = build, lift = lift, verify = verify)
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? u : t)
-    subst_answer(H, back, bd)
+    return subst_answer(H, back, bd)
 end
 
 # u = h(v), h = sin, cos, sinh, cosh: f/u′ with h(v) ↦ U and the even powers of the companion function written in U
@@ -422,20 +431,20 @@ function integrate_usub_pyth(f, x, u, du, bd::Builder; build, lift, verify::Bool
             end
         end
         iscomp(t) && (ok[] = false)
-        term_rebuild(bd, t, Any[walk(a) for a in arguments(t)])
+        return term_rebuild(bd, t, Any[walk(a) for a in arguments(t)])
     end
     g = walk(cancel_quotient(bd, f, du))
     ok[] || return nothing
     H = risch_integrate(g, x; build = build, lift = lift, verify = verify)
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? u : t)
-    subst_answer(H, back, bd)
+    return subst_answer(H, back, bd)
 end
 
 # k when u = xᵏ (k ≥ 2), else nothing
 function usub_xpower(u, xk::String)
     (isnode(u) && opname(operation(u)) === :^ && string(arguments(u)[1]) == xk) || return nothing
     k = leaf_rational(arguments(u)[2])
-    (k !== nothing && isone(denominator(k)) && k > 1) ? Int(numerator(k)) : nothing
+    return (k !== nothing && isone(denominator(k)) && k > 1) ? Int(numerator(k)) : nothing
 end
 
 # t = N/D or t = c·N (D = 1/c) with D free of x and not a rational number: (N, D), else nothing
@@ -451,7 +460,7 @@ function param_quotient(bd::Builder, t, xk::String)
     (isempty(cs) || isempty(ds) || all(c -> leaf_rational(c) !== nothing, cs)) && return nothing
     N = length(ds) == 1 ? ds[1] : mk(bd, :*, ds...)
     c = length(cs) == 1 ? cs[1] : mk(bd, :*, cs...)
-    (N, mk(bd, :/, bd.lift(1), c))
+    return (N, mk(bd, :/, bd.lift(1), c))
 end
 
 # f/g with the factors common to both (the same printed term, or radicals of the same rational radicand:
@@ -465,9 +474,9 @@ function cancel_quotient(bd::Builder, f, g)
         rp = radical_parts(t)
         rp === nothing && return string(t)
         ue = radicand_element(rp[2], xk)
-        ue === nothing ? string(t) : string("radical ", rp[1], " of ", ue)
+        return ue === nothing ? string(t) : string("radical ", rp[1], " of ", ue)
     end
-    ex = Dict{String,Tuple{Any,Int}}()
+    ex = Dict{String, Tuple{Any, Int}}()
     for (t, e) in fs
         k = key(t)
         ex[k] = (t, get(ex, k, (t, 0))[2] + e)
@@ -484,7 +493,7 @@ function cancel_quotient(bd::Builder, f, g)
         push!(e > 0 ? num : den, abs(e) == 1 ? t : mk(bd, :^, t, bd.lift(abs(e))))
     end
     pr(v) = isempty(v) ? bd.lift(1) : length(v) == 1 ? v[1] : mk(bd, :*, v...)
-    isempty(den) ? pr(num) : mk(bd, :/, pr(num), pr(den))
+    return isempty(den) ? pr(num) : mk(bd, :/, pr(num), pr(den))
 end
 
 # ---------------------------------------------------------------------------
@@ -501,12 +510,12 @@ function integrate_monomial_power_subst(f, x; build = nothing, lift = nothing, v
     # c x (c free of x): c, else nothing
     function cx(t)
         isx(t) && return bd.lift(1)
-        (isnode(t) && opname(operation(t)) === :* ) || return nothing
+        (isnode(t) && opname(operation(t)) === :*) || return nothing
         as = arguments(t)
         js = findall(isx, as)
         (length(js) == 1 && all(a -> isx(a) || !depends_on(a, xk), as)) || return nothing
         rest = Any[a for (j, a) in enumerate(as) if j != js[1]]
-        length(rest) == 1 ? rest[1] : mk(bd, :*, rest...)
+        return length(rest) == 1 ? rest[1] : mk(bd, :*, rest...)
     end
     # the exponents k of the powers x^k in t (bare x: 1)
     function xexps!(t, acc)
@@ -517,7 +526,7 @@ function integrate_monomial_power_subst(f, x; build = nothing, lift = nothing, v
             return push!(acc, k === nothing || !isone(denominator(k)) ? 0 : Int(numerator(k)))
         end
         foreach(a -> xexps!(a, acc), arguments(t))
-        acc
+        return acc
     end
     m = Q(0)
     consts, others = Any[], Any[]
@@ -549,7 +558,7 @@ function integrate_monomial_power_subst(f, x; build = nothing, lift = nothing, v
             k = Int(leaf_rational(arguments(t)[2])) ÷ n
             return k == 1 ? bd.x : mk(bd, :^, bd.x, bd.lift(k))
         end
-        term_rebuild(bd, t, Any[down(a) for a in arguments(t)])
+        return term_rebuild(bd, t, Any[down(a) for a in arguments(t)])
     end
     q = (m + 1) / n - 1
     g = Any[bd.lift(Q(1, n)), consts..., (down(t) for t in others)...]
@@ -579,7 +588,7 @@ function integrate_monomial_power_subst(f, x; build = nothing, lift = nothing, v
             if isx(s)
                 k += j
             elseif isnode(s) && opname(operation(s)) === :^ && length(arguments(s)) == 2 && isx(arguments(s)[1]) &&
-                   (p = leaf_rational(arguments(s)[2]); p !== nothing && isone(denominator(p)))
+                    (p = leaf_rational(arguments(s)[2]); p !== nothing && isone(denominator(p)))
                 k += Int(p) * j
             else
                 push!(rest, j == 1 ? s : mk(bd, :^, s, bd.lift(j)))
@@ -590,10 +599,10 @@ function integrate_monomial_power_subst(f, x; build = nothing, lift = nothing, v
         xp = xk_ == 1 ? bd.x : mk(bd, :^, bd.x, bd.lift(xk_))
         isempty(rest) && return xp
         Rr = length(rest) == 1 ? rest[1] : mk(bd, :*, rest...)
-        mk(bd, :*, e == Q(1) // 2 ? mk(bd, :sqrt, Rr) : mk(bd, :^, Rr, bd.lift(e)), xp)
+        return mk(bd, :*, e == Q(1) // 2 ? mk(bd, :sqrt, Rr) : mk(bd, :^, Rr, bd.lift(e)), xp)
     end
     back(t) = realroots(back0(t))
-    subst_answer(G, back, bd)
+    return subst_answer(G, back, bd)
 end
 
 # ---------------------------------------------------------------------------
@@ -618,7 +627,7 @@ function integrate_hyp_bioche(f, x; build, lift, verify::Bool)
             return string(a) == string(L)
         end
         (n in (:+, :-, :*, :/, :^, :sqrt) || !has_x(t, xk)) || return false
-        all(walk, arguments(t))
+        return all(walk, arguments(t))
     end
     (walk(f) && L !== nothing) || return nothing
     pp = poly_parts(Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x), L, xk)
@@ -642,8 +651,10 @@ function integrate_hyp_bioche(f, x; build, lift, verify::Bool)
         (hasf(f, :coth) && !hasf(f, :tanh)) && (hs = reverse(hs))
         for (h, o) in hs
             Ls = string(L)
-            recip(t) = isnode(t) ? (opname(operation(t)) === o && length(arguments(t)) == 1 && string(arguments(t)[1]) == Ls ?
-                                    mk(bd, :/, bd.lift(1), mk(bd, h, L)) : term_rebuild(bd, t, Any[recip(a) for a in arguments(t)])) : t
+            recip(t) = isnode(t) ? (
+                    opname(operation(t)) === o && length(arguments(t)) == 1 && string(arguments(t)[1]) == Ls ?
+                    mk(bd, :/, bd.lift(1), mk(bd, h, L)) : term_rebuild(bd, t, Any[recip(a) for a in arguments(t)])
+                ) : t
             r = try
                 integrate_usub(recip(f), x, mk(bd, h, L), bd; build = build, lift = lift, verify = verify)
             catch e
@@ -655,7 +666,7 @@ function integrate_hyp_bioche(f, x; build, lift, verify::Bool)
     finally
         USUB_DEPTH[] -= 1
     end
-    nothing
+    return nothing
 end
 
 # step GU: u = x/√R for an even quartic R = a + b x² + c x⁴ (a, c ≠ 0), Goursat's substitution for pseudo-elliptic
@@ -688,15 +699,15 @@ function goursat_quartic_expr(f, xs::Symbol; verify::Bool = true)
         t isa Expr || return t
         rp = radical_parts(t)
         (rp !== nothing && rp[2] == R) && return Expr(:call, :^, S, Int(2 * rp[1]))
-        Expr(t.head, map(srad, t.args)...)
+        return Expr(t.head, map(srad, t.args)...)
     end
     # f/u′ in S, then S² = R: a rational function of x
-    TS, eS = tw(:($(srad(f)) * $S ^ 3 / ($A - $C * $xs ^ 4)), string(S))
+    TS, eS = tw(:($(srad(f)) * $S^3 / ($A - $C * $xs^4)), string(S))
     (TS !== nothing && isempty(TS.levels)) || return nothing
     bS = Builder(expr_build, identity, S, TS.consts)
     function sq(p)
         all(i -> iszero(p.c[i]) || isodd(i), eachindex(p.c)) || return nothing
-        Expr(:call, :+, 0, (:($(cterm(bS, p.c[i])) * $R ^ $((i - 1) ÷ 2)) for i in 1:2:length(p.c) if !iszero(p.c[i]))...)
+        return Expr(:call, :+, 0, (:($(cterm(bS, p.c[i])) * $R^$((i - 1) ÷ 2)) for i in 1:2:length(p.c) if !iszero(p.c[i]))...)
     end
     nw, dw = sq(eS.num), sq(eS.den)
     (nw === nothing || dw === nothing) && return nothing
@@ -707,19 +718,19 @@ function goursat_quartic_expr(f, xs::Symbol; verify::Bool = true)
     b = Builder(expr_build, identity, xs, T.consts)
     # coefficients of t⁰, t¹, … (x standing for u), then the remainder modulo Q
     tco(p) = Any[cterm(b, p.c[i]) for i in 1:2:length(p.c)]
-    q0, q1, q2 = :($A * $xs ^ 2), :($B * $xs ^ 2 - 1), :($C * $xs ^ 2)
+    q0, q1, q2 = :($A * $xs^2), :($B * $xs^2 - 1), :($C * $xs^2)
     function remq(cs)
         cs = copy(cs)
         for k in length(cs):-1:3
             m = :($(cs[k]) / $q2)
-            cs[k-1] = :($(cs[k-1]) - $m * $q1)
-            cs[k-2] = :($(cs[k-2]) - $m * $q0)
+            cs[k - 1] = :($(cs[k - 1]) - $m * $q1)
+            cs[k - 2] = :($(cs[k - 2]) - $m * $q0)
         end
-        length(cs) == 1 ? (cs[1], 0) : (cs[1], cs[2])
+        return length(cs) == 1 ? (cs[1], 0) : (cs[1], cs[2])
     end
     function iszero_t(t)
         Tz, ez = tw(t, xk)
-        Tz !== nothing && isempty(Tz.levels) && iszero(ez.num)
+        return Tz !== nothing && isempty(Tz.levels) && iszero(ez.num)
     end
     (n0, n1), (d0, d1) = remq(tco(el.num)), remq(tco(el.den))
     iszero_t(:($n1 * $d0 - $n0 * $d1)) || return nothing
@@ -736,12 +747,14 @@ function goursat_quartic_expr(f, xs::Symbol; verify::Bool = true)
     (H === nothing || H isa IntegralWithRootSums) && return nothing
     u = :($xs / sqrt($R))
     back(t) = t === xs ? u : t isa Expr ? Expr(t.head, map(back, t.args)...) : t
-    back(H)
+    return back(H)
 end
 
 integrate_quartic_goursat(f, x; build = nothing, lift = nothing, verify::Bool = true) = USUB_DEPTH[] < 2 ?
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, GU_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> goursat_quartic_expr(fe, xs; verify = verify)) : nothing
+    integrate_rewritten_expr(
+        f, x, (fe, xs) -> nothing, GU_ACTIVE; build = build, lift = lift, verify = verify,
+        answer = (fe, xs) -> goursat_quartic_expr(fe, xs; verify = verify)
+    ) : nothing
 
 # t with each symbol that is a key of `d` replaced by its value
 subst_symbols(t, d::AbstractDict) = t isa Symbol ? get(d, t, t) : t isa Expr ? Expr(t.head, (subst_symbols(a, d) for a in t.args)...) : t
@@ -753,7 +766,7 @@ subst_symbols(t, d::AbstractDict) = t isa Symbol ? get(d, t, t) : t isa Expr ? E
 # has no such power
 function power_content_expr(f, xs::Symbol; verify::Bool = true)
     xk = string(xs)
-    κs, Ks = Dict{Any,Symbol}(), Dict{Symbol,Any}()
+    κs, Ks = Dict{Any, Symbol}(), Dict{Symbol, Any}()
     pw(t, k) = k == 1 ? t : Expr(:call, :^, t, k)
     function rw(e)
         e isa Expr || return e
@@ -772,7 +785,7 @@ function power_content_expr(f, xs::Symbol; verify::Bool = true)
                 end
             end
         end
-        Expr(e.head, args...)
+        return Expr(e.head, args...)
     end
     g = rw(f)
     isempty(Ks) && return nothing
@@ -783,12 +796,14 @@ function power_content_expr(f, xs::Symbol; verify::Bool = true)
         nothing
     end
     (G === nothing || G isa IntegralWithRootSums) && return nothing
-    subst_symbols(G, Ks)
+    return subst_symbols(G, Ks)
 end
 
 integrate_power_content(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, KP_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> power_content_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, KP_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> power_content_expr(fe, xs; verify = verify)
+)
 
 # step QS: f = h/Q, Q = a + b x + c x² with parameters in its coefficients, by partial fractions over its roots:
 # 1/Q = (1/(x - r₁) - 1/(x - r₂))/√(b² - 4ac). ∫ h/(x - ρ) for a new symbol ρ holds for every ρ, so one integral
@@ -828,7 +843,7 @@ function quadratic_split_expr(f, xs::Symbol; verify::Bool = true, quad_rad::Bool
     b = Builder(expr_build, identity, xs, T.consts)
     A, B, C = (cterm(b, c) for c in el.num.c)
     b0 = iszero(el.num.c[2])
-    Δ = b0 ? :(-4 * $A * $C) : :($B ^ 2 - 4 * $A * $C)
+    Δ = b0 ? :(-4 * $A * $C) : :($B^2 - 4 * $A * $C)
     TΔ, eΔ = tw(Δ)
     (TΔ === nothing || iszero(eΔ.num)) && return nothing
     hs = Any[k == 1 ? t : Expr(:call, :^, t, k) for (i, (t, k)) in enumerate(fs) if i != iq]
@@ -842,18 +857,22 @@ function quadratic_split_expr(f, xs::Symbol; verify::Bool = true, quad_rad::Bool
         nothing
     end
     if quad_rad && (P === nothing || P isa IntegralWithRootSums)
-        P = integrate_radical_partial_fractions(g, xs, collect_radicals(g, xk); build = expr_build, lift = identity,
-                                                verify = verify, any_params = true)
+        P = integrate_radical_partial_fractions(
+            g, xs, collect_radicals(g, xk); build = expr_build, lift = identity,
+            verify = verify, any_params = true
+        )
     end
     (P === nothing || P isa IntegralWithRootSums) && return nothing
     D = :(sqrt($Δ))
     r1, r2 = b0 ? (:($D / (2 * $C)), :(-$D / (2 * $C))) : (:((-$B + $D) / (2 * $C)), :((-$B - $D) / (2 * $C)))
-    :(($(subst_symbols(P, Dict(ρ => r1))) - $(subst_symbols(P, Dict(ρ => r2)))) / $D)
+    return :(($(subst_symbols(P, Dict(ρ => r1))) - $(subst_symbols(P, Dict(ρ => r2)))) / $D)
 end
 
 integrate_quadratic_split(f, x; build = nothing, lift = nothing, verify::Bool = true, quad_rad::Bool = false) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, QS_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> quadratic_split_expr(fe, xs; verify = verify, quad_rad = quad_rad))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, QS_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> quadratic_split_expr(fe, xs; verify = verify, quad_rad = quad_rad)
+)
 
 # step LK: A + B log(c Π Vⱼ^kⱼ), with A, B, c, kⱼ free of x and the Vⱼ not, is K + B Σ kⱼ log Vⱼ, K a new symbol
 # standing for the constant A + B log(c Π Vⱼ^kⱼ) - B Σ kⱼ log Vⱼ (a bare log with c ≠ 1 the same, A = 0, B = 1).
@@ -867,7 +886,7 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
     function lsplit!(cs, vs, u, k)
         if u isa Expr && u.head === :call
             op = u.args[1]
-            if op === :* 
+            if op === :*
                 foreach(a -> lsplit!(cs, vs, a, k), u.args[2:end])
                 return
             elseif op === :/ && length(u.args) == 3
@@ -879,20 +898,20 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
                 return
             end
         end
-        hx(u) ? push!(vs, (u, k)) : push!(cs, (u, k))
+        return hx(u) ? push!(vs, (u, k)) : push!(cs, (u, k))
     end
     islog(t) = t isa Expr && t.head === :call && t.args[1] === :log && length(t.args) == 2 && hx(t.args[2])
-    Ks = Dict{Symbol,Any}()
+    Ks = Dict{Symbol, Any}()
     # B log(u) → (B, log(u)) when B is free of x
     function coeflog(t)
         islog(t) && return (1, t)
-        if t isa Expr && t.head === :call && t.args[1] === :* 
+        if t isa Expr && t.head === :call && t.args[1] === :*
             ls = [a for a in t.args[2:end] if islog(a)]
             (length(ls) == 1 && all(a -> a === ls[1] || !hx(a), t.args[2:end])) || return nothing
             bs = [a for a in t.args[2:end] if a !== ls[1]]
             return (length(bs) == 1 ? bs[1] : Expr(:call, :*, bs...), ls[1])
         end
-        nothing
+        return nothing
     end
     # A + B log(u) → K + B Σ kⱼ log Vⱼ, or nothing when there is nothing to merge
     function merge(A, B, L)
@@ -905,7 +924,7 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
         S = length(lv) == 1 ? lv[1] : Expr(:call, :+, lv...)
         BS = B === 1 ? S : :($B * $S)
         Ks[K] = A === nothing ? :($L - $S) : :($A + $B * $L - $BS)
-        :($K + $BS)
+        return :($K + $BS)
     end
     function rw(e)
         e isa Expr || return e
@@ -925,7 +944,7 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
             m = merge(nothing, 1, e)
             m === nothing || return m
         end
-        Expr(e.head, Any[rw(a) for a in e.args]...)
+        return Expr(e.head, Any[rw(a) for a in e.args]...)
     end
     g = rw(f)
     # the x-free content of each factor, (a g + b g x)³ = g³ (a + b x)³, and the constant factor outside the integral;
@@ -934,31 +953,31 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
     split = !isempty(Ks)
     for (t, k) in product_factors!(Any[], g, 1)
         if !hx(t)
-            push!(cs, k == 1 ? t : :($t ^ $k))
+            push!(cs, k == 1 ? t : :($t^$k))
             continue
         end
         if t isa Expr && t.head === :call && t.args[1] === :^ && length(t.args) == 3 && !hx(t.args[3]) &&
-           leaf_rational(t.args[3]) === nothing
+                leaf_rational(t.args[3]) === nothing
             B, sp = t.args[2], t.args[3]
             c, V = sum_symbol_content(B, xk)
             if c === nothing
                 bfs = product_factors!(Any[], B, 1)
-                vs = [j == 1 ? u : :($u ^ $j) for (u, j) in bfs if hx(u)]
+                vs = [j == 1 ? u : :($u^$j) for (u, j) in bfs if hx(u)]
                 if length(vs) < length(bfs)
                     c, V = true, length(vs) == 1 ? vs[1] : Expr(:call, :*, vs...)
                 end
             end
             if c !== nothing
-                Vs = :($V ^ $sp)
-                push!(cs, k == 1 ? :($t / $Vs) : :(($t / $Vs) ^ $k))
-                push!(hs, k == 1 ? Vs : :($Vs ^ $k))
+                Vs = :($V^$sp)
+                push!(cs, k == 1 ? :($t / $Vs) : :(($t / $Vs)^$k))
+                push!(hs, k == 1 ? Vs : :($Vs^$k))
                 split = true
                 continue
             end
         end
         c, t = sum_symbol_content(t, xk)
-        c === nothing || (push!(cs, k == 1 ? c : :($c ^ $k)); split = true)
-        push!(hs, k == 1 ? t : :($t ^ $k))
+        c === nothing || (push!(cs, k == 1 ? c : :($c^$k)); split = true)
+        push!(hs, k == 1 ? t : :($t^$k))
     end
     split || return nothing
     h = isempty(hs) ? 1 : length(hs) == 1 ? hs[1] : Expr(:call, :*, hs...)
@@ -970,7 +989,7 @@ function log_content_expr(f, xs::Symbol; verify::Bool = true)
     end
     (G === nothing || G isa IntegralWithRootSums) && return nothing
     G = subst_symbols(G, Ks)
-    isempty(cs) ? G : Expr(:call, :*, cs..., G)
+    return isempty(cs) ? G : Expr(:call, :*, cs..., G)
 end
 
 # (c, s/c) for a sum s whose summands have the symbols c (free of x, to integer powers) as common factors, else
@@ -978,7 +997,7 @@ end
 function sum_symbol_content(s, xk::String)
     (s isa Expr && s.head === :call && s.args[1] === :+) || return (nothing, s)
     fss = [product_factors!(Any[], a, 1) for a in s.args[2:end]]
-    syms(fs) = Dict{Symbol,Int}(t => k for (t, k) in fs if t isa Symbol && string(t) != xk && k > 0)
+    syms(fs) = Dict{Symbol, Int}(t => k for (t, k) in fs if t isa Symbol && string(t) != xk && k > 0)
     com = syms(fss[1])
     for fs in fss[2:end]
         d = syms(fs)
@@ -995,17 +1014,19 @@ function sum_symbol_content(s, xk::String)
                 k -= left[t]
                 delete!(left, t)
             end
-            k == 0 || push!(out, k == 1 ? t : :($t ^ $k))
+            k == 0 || push!(out, k == 1 ? t : :($t^$k))
         end
-        isempty(out) ? 1 : length(out) == 1 ? out[1] : Expr(:call, :*, out...)
+        return isempty(out) ? 1 : length(out) == 1 ? out[1] : Expr(:call, :*, out...)
     end
-    c = [k == 1 ? t : :($t ^ $k) for (t, k) in com]
-    (length(c) == 1 ? c[1] : Expr(:call, :*, c...), Expr(:call, :+, map(strip, fss)...))
+    c = [k == 1 ? t : :($t^$k) for (t, k) in com]
+    return (length(c) == 1 ? c[1] : Expr(:call, :*, c...), Expr(:call, :+, map(strip, fss)...))
 end
 
 integrate_log_content(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, LK_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> log_content_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, LK_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> log_content_expr(fe, xs; verify = verify)
+)
 
 # step TZ: sin, cos of one argument a + b log(c xⁿ) (a, b, c, n free of x) with b n = i r, r rational. Then
 # e^(i(a + b log(c xⁿ))) = E x^(-r), E = e^(i(a + b log(c xⁿ))) x^r constant on intervals, and sin, cos are
@@ -1024,7 +1045,7 @@ function trig_log_imag_expr(f, xs::Symbol; verify::Bool = true)
             push!(args, t.args[2])
             return
         end
-        foreach(scan, t.args)
+        return foreach(scan, t.args)
     end
     scan(f)
     (isempty(args) && return nothing)
@@ -1061,7 +1082,7 @@ function trig_log_imag_expr(f, xs::Symbol; verify::Bool = true)
         (nothing, nothing)
     end
     # the square roots √(-q²) in B
-    sq = Dict{Any,Any}()
+    sq = Dict{Any, Any}()
     function findsq(t)
         t isa Expr || return
         if t.head === :call && t.args[1] === :sqrt && length(t.args) == 2 && !hx(t) && !is_imag_unit(t)
@@ -1072,7 +1093,7 @@ function trig_log_imag_expr(f, xs::Symbol; verify::Bool = true)
             end
             return
         end
-        foreach(findsq, t.args)
+        return foreach(findsq, t.args)
     end
     findsq(B)
     length(sq) <= 1 || return nothing
@@ -1086,10 +1107,12 @@ function trig_log_imag_expr(f, xs::Symbol; verify::Bool = true)
         (r === nothing || iszero(r)) && return nothing
         E = gensym("E")
         rr = numerator(r) // denominator(r)
-        xm, xp = :($xs ^ $(-rr)), :($xs ^ $rr)
-        rep(t) = t isa Expr ? (t.head === :call && t.args[1] in (:sin, :cos) && length(t.args) == 2 && t.args[2] == arg ?
-                 (t.args[1] === :sin ? :(($E * $xm - $xp / $E) / (2 * $I)) : :(($E * $xm + $xp / $E) / 2)) :
-                 Expr(t.head, Any[rep(a) for a in t.args]...)) : t
+        xm, xp = :($xs^$(-rr)), :($xs^$rr)
+        rep(t) = t isa Expr ? (
+                t.head === :call && t.args[1] in (:sin, :cos) && length(t.args) == 2 && t.args[2] == arg ?
+                (t.args[1] === :sin ? :(($E * $xm - $xp / $E) / (2 * $I)) : :(($E * $xm + $xp / $E) / 2)) :
+                Expr(t.head, Any[rep(a) for a in t.args]...)
+            ) : t
         G = try
             risch_integrate(rep(f), xs; build = expr_build, lift = identity, verify = verify)
         catch e
@@ -1097,19 +1120,21 @@ function trig_log_imag_expr(f, xs::Symbol; verify::Bool = true)
             nothing
         end
         (G === nothing || G isa IntegralWithRootSums) && return nothing
-        subst_symbols(G, Dict(E => :(exp($I * $arg) * $xp)))
+        return subst_symbols(G, Dict(E => :(exp($I * $arg) * $xp)))
     end
     isempty(sq) && return branch(1)
     Fp, Fm = branch(1), branch(-1)
     (Fp === nothing || Fm === nothing) && return nothing
     s, q = first(sq)
     σ = :($s / ($I * $q))
-    :(((1 + $σ) * $Fp + (1 - $σ) * $Fm) / 2)
+    return :(((1 + $σ) * $Fp + (1 - $σ) * $Fm) / 2)
 end
 
 integrate_trig_log_imag(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, TZ_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> trig_log_imag_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, TZ_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> trig_log_imag_expr(fe, xs; verify = verify)
+)
 
 # step SE: a parameter p (a symbol) under a square root, √p, in f is s² with s a new symbol, √p = s: then the field
 # knows s² = p, which as the opaque √p it did not (x⁶ atanh(√e x/√(d + e x²)): 1 - u² had a denominator that vanishes
@@ -1120,27 +1145,31 @@ function param_square_expr(f, xs::Symbol; verify::Bool = true)
     ps = Symbol[]
     function scan(t)
         t isa Expr || return
-        if t.head === :call && ((t.args[1] === :sqrt && length(t.args) == 2) ||
-                                (t.args[1] === :^ && length(t.args) == 3 && leaf_rational(t.args[3]) == 1//2))
+        if t.head === :call && (
+                (t.args[1] === :sqrt && length(t.args) == 2) ||
+                    (t.args[1] === :^ && length(t.args) == 3 && leaf_rational(t.args[3]) == 1 // 2)
+            )
             p = t.args[2]
             if p isa Symbol && string(p) != xk
                 p in ps || push!(ps, p)
                 return
             end
         end
-        foreach(scan, t.args)
+        return foreach(scan, t.args)
     end
     scan(f)
     isempty(ps) && return nothing
     ss = Dict(p => gensym(string(p)) for p in ps)
     function rw(t)
-        t isa Symbol && haskey(ss, t) && return :($(ss[t]) ^ 2)
+        t isa Symbol && haskey(ss, t) && return :($(ss[t])^2)
         t isa Expr || return t
-        if t.head === :call && ((t.args[1] === :sqrt && length(t.args) == 2) ||
-                                (t.args[1] === :^ && length(t.args) == 3 && leaf_rational(t.args[3]) == 1//2))
+        if t.head === :call && (
+                (t.args[1] === :sqrt && length(t.args) == 2) ||
+                    (t.args[1] === :^ && length(t.args) == 3 && leaf_rational(t.args[3]) == 1 // 2)
+            )
             t.args[2] isa Symbol && haskey(ss, t.args[2]) && return ss[t.args[2]]
         end
-        Expr(t.head, Any[rw(a) for a in t.args]...)
+        return Expr(t.head, Any[rw(a) for a in t.args]...)
     end
     G = try
         risch_integrate(rw(f), xs; build = expr_build, lift = identity, verify = verify)
@@ -1149,12 +1178,14 @@ function param_square_expr(f, xs::Symbol; verify::Bool = true)
         nothing
     end
     (G === nothing || G isa IntegralWithRootSums) && return nothing
-    subst_symbols(G, Dict(s => :(sqrt($p)) for (p, s) in ss))
+    return subst_symbols(G, Dict(s => :(sqrt($p)) for (p, s) in ss))
 end
 
 integrate_param_square(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, SE_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> param_square_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, SE_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> param_square_expr(fe, xs; verify = verify)
+)
 
 # step LV: u = p + q x for a linear polynomial p + q x (p ≠ 0, a parameter in p or q) written in f: x = (u - p)/q,
 # dx = du/q, and u put back as p + q x. Each linear α + β x written in f becomes (α - β p/q) + (β/q) u in the field,
@@ -1171,8 +1202,8 @@ function linear_var_expr(f, xs::Symbol; verify::Bool = true, base = nothing)
         (e isa RischNotImplemented || e isa RischError || e isa DivideError) || rethrow()
         return nothing
     end
-    linear_terms = Dict{Any,Tuple{Any,Any}}()          # written linear sum ↦ (α, β) in the constant field
-    cands = Tuple{Any,Any}[]
+    linear_terms = Dict{Any, Tuple{Any, Any}}()          # written linear sum ↦ (α, β) in the constant field
+    cands = Tuple{Any, Any}[]
     function scan(t)
         t isa Expr || return
         foreach(scan, t.args)
@@ -1187,7 +1218,7 @@ function linear_var_expr(f, xs::Symbol; verify::Bool = true, base = nothing)
         (isone(el.den) && degree(el.num) == 1 && !iszero(el.num.c[1])) || return
         αβ = (el.num.c[1], el.num.c[2])
         linear_terms[t] = αβ
-        any(c -> c[1] == αβ[1] && c[2] == αβ[2], cands) || push!(cands, αβ)
+        return any(c -> c[1] == αβ[1] && c[2] == αβ[2], cands) || push!(cands, αβ)
     end
     scan(f)
     if base !== nothing
@@ -1208,7 +1239,7 @@ function linear_var_expr(f, xs::Symbol; verify::Bool = true, base = nothing)
                 ut = isone(β2) ? u : :($(ct(β2)) * $u)
                 return iszero(α2) ? ut : :($(ct(α2)) + $ut)
             end
-            Expr(t.head, Any[rw(a) for a in t.args]...)
+            return Expr(t.head, Any[rw(a) for a in t.args]...)
         end
         g = :($(rw(f)) / $(ct(Q)))
         G = try
@@ -1220,12 +1251,14 @@ function linear_var_expr(f, xs::Symbol; verify::Bool = true, base = nothing)
         (G === nothing || G isa IntegralWithRootSums) && continue
         return subst_symbols(G, Dict(u => :($(ct(P)) + $(ct(Q)) * $xs)))
     end
-    nothing
+    return nothing
 end
 
 integrate_linear_var(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, LV_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> linear_var_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, LV_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> linear_var_expr(fe, xs; verify = verify)
+)
 
 # step TN: a symbolic power (p + q tan L)ᵐ of f, L = e + k x and x only in tan L: t = tan L (dx = dt/(k (1 + t²))),
 # then w = p + q t by step LV's rewrite, with the other linear factors and 1 + t² rational in w. Step TQ's t = tan L
@@ -1241,7 +1274,7 @@ function tan_linear_power_expr(f, xs::Symbol; verify::Bool = true)
             any(==(u.args[2]), Ls) || push!(Ls, u.args[2])
             return
         end
-        foreach(tans, u.args)
+        return foreach(tans, u.args)
     end
     tans(f)
     length(Ls) == 1 || return nothing
@@ -1255,31 +1288,35 @@ function tan_linear_power_expr(f, xs::Symbol; verify::Bool = true)
     (isempty(TL.levels) && isone(eL.den) && degree(eL.num) == 1) || return nothing
     k = cterm_complex(Builder(expr_build, identity, xs, TL.consts), eL.num.c[2], TL.consts)
     t = gensym("t")
-    rt(u) = u isa Expr ? (u.head === :call && u.args[1] === :tan && length(u.args) == 2 && u.args[2] == L ? t :
-                          Expr(u.head, Any[rt(a) for a in u.args]...)) : u
+    rt(u) = u isa Expr ? (
+            u.head === :call && u.args[1] === :tan && length(u.args) == 2 && u.args[2] == L ? t :
+            Expr(u.head, Any[rt(a) for a in u.args]...)
+        ) : u
     ft = rt(f)
     has_x(ft, xk) && return nothing
     bases = Any[]
     function pows(u)
         u isa Expr || return
         foreach(pows, u.args)
-        if u.head === :call && u.args[1] === :^ && length(u.args) == 3 && has_x(u.args[2], string(t)) &&
-           !has_x(u.args[3], string(t)) && leaf_rational(u.args[3]) === nothing
+        return if u.head === :call && u.args[1] === :^ && length(u.args) == 3 && has_x(u.args[2], string(t)) &&
+                !has_x(u.args[3], string(t)) && leaf_rational(u.args[3]) === nothing
             any(==(u.args[2]), bases) || push!(bases, u.args[2])
         end
     end
     pows(ft)
-    h = :($ft / ($k * (1 + $t ^ 2)))
+    h = :($ft / ($k * (1 + $t^2)))
     for B in bases
         G = linear_var_expr(h, t; verify = verify, base = B)
         G === nothing || return subst_symbols(G, Dict(t => :(tan($L))))
     end
-    nothing
+    return nothing
 end
 
 integrate_tan_linear_power(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, TN_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> tan_linear_power_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, TN_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> tan_linear_power_expr(fe, xs; verify = verify)
+)
 
 # step NE: B = d + e x + f √R with R = a + b x + c x² and f² c = e² (Rubi 1.3.2), x only in B: u = B. Then f² R =
 # (u - d - e x)² gives x = ((u - d)² - a f²)/(b f² + 2e (u - d)), rational in u, and ∫ g(B) dx = ∫ g(u) x'(u) du
@@ -1302,7 +1339,7 @@ function nested_euler_expr(f, xs::Symbol; verify::Bool = true)
         (length(rs) == 1 && rs[1][2][1] == 1 // 2) || return nothing
         cs = Any[a for (i, a) in enumerate(t.args) if i > 1 && i != rs[1][1]]
         any(c -> has_x(c, xk), cs) && return nothing
-        (length(cs) == 1 ? cs[1] : Expr(:call, :*, cs...), rs[1][2][2])
+        return (length(cs) == 1 ? cs[1] : Expr(:call, :*, cs...), rs[1][2][2])
     end
     found = nothing
     function scan(t)
@@ -1317,7 +1354,7 @@ function nested_euler_expr(f, xs::Symbol; verify::Bool = true)
                 return
             end
         end
-        foreach(scan, t.args)
+        return foreach(scan, t.args)
     end
     scan(f)
     found === nothing && return nothing
@@ -1337,7 +1374,7 @@ function nested_euler_expr(f, xs::Symbol; verify::Bool = true)
     end
     Rp, Lp, Fp = els
     (degree(Rp) == 2 && degree(Lp) <= 1 && degree(Fp) <= 0 && !iszero(Fp)) || return nothing
-    co(p, k) = length(p.c) > k ? p.c[k+1] : zero(eltype(p.c))
+    co(p, k) = length(p.c) > k ? p.c[k + 1] : zero(eltype(p.c))
     a, b, c = co(Rp, 0), co(Rp, 1), co(Rp, 2)
     d, e, fv = co(Lp, 0), co(Lp, 1), co(Fp, 0)
     (!iszero(e) && iszero(fv^2 * c - e^2)) || return nothing
@@ -1348,8 +1385,8 @@ function nested_euler_expr(f, xs::Symbol; verify::Bool = true)
     bd = Builder(expr_build, identity, xs, T.consts)
     ct(v) = cterm(bd, v)
     D = :($(ct(b * fv^2)) + $(ct(2 * e)) * ($u - $(ct(d))))
-    N = :(($u - $(ct(d))) ^ 2 - $(ct(a * fv^2)))
-    xp = :((2 * ($u - $(ct(d))) * $D - $(ct(2 * e)) * $N) / $D ^ 2)
+    N = :(($u - $(ct(d)))^2 - $(ct(a * fv^2)))
+    xp = :((2 * ($u - $(ct(d))) * $D - $(ct(2 * e)) * $N) / $D^2)
     G = try
         risch_integrate(:($g0 * $xp), u; build = expr_build, lift = identity, verify = verify)
     catch err
@@ -1357,9 +1394,11 @@ function nested_euler_expr(f, xs::Symbol; verify::Bool = true)
         nothing
     end
     (G === nothing || G isa IntegralWithRootSums) && return nothing
-    subst_symbols(G, Dict(u => B))
+    return subst_symbols(G, Dict(u => B))
 end
 
 integrate_nested_euler(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, NE_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> nested_euler_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, NE_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> nested_euler_expr(fe, xs; verify = verify)
+)

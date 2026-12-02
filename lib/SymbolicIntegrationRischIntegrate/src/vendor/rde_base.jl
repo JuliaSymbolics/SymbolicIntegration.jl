@@ -55,7 +55,7 @@ function rde_base(f::Frac{UPoly{C}}, g::Frac{UPoly{C}}) where {C}
     sol === nothing && return nothing
     y = frac(P(sol), Dn)
     dx(y) + f * y == g || throw(RischError("RDE solution failed its own check"))
-    y
+    return y
 end
 
 # ---------------------------------------------------------------------------
@@ -79,14 +79,17 @@ function laurent_of(T::Tower, m::Int, h, polynomial::Bool)
     k = T.Ts[m]
     θ = xpoly(k)
     p = degree(h.den)
-    ((isone(h.den)) || (!polynomial && h.den == θ^p)) || throw(RischNotImplemented(
-        "the Risch differential equation over a tower with a normal denominator " *
-        "(needs the full Bronstein ch. 6 denominator bound and SPDE reduction)"))
-    d = Dict{Int,k}()
+    ((isone(h.den)) || (!polynomial && h.den == θ^p)) || throw(
+        RischNotImplemented(
+            "the Risch differential equation over a tower with a normal denominator " *
+                "(needs the full Bronstein ch. 6 denominator bound and SPDE reduction)"
+        )
+    )
+    d = Dict{Int, k}()
     for (idx, c) in enumerate(h.num.c)
         iszero(c) || (d[idx - 1 - p] = c)
     end
-    d
+    return d
 end
 
 function from_laurent(T::Tower, m::Int, c::Dict)
@@ -99,7 +102,7 @@ function from_laurent(T::Tower, m::Int, c::Dict)
     for (i, ci) in c
         coeffs[i + p + 1] = ci
     end
-    frac(P(coeffs), xpoly(k)^p)
+    return frac(P(coeffs), xpoly(k)^p)
 end
 
 # y' = g in K_m, y ∈ K_m with no logarithms allowed (used when f vanishes)
@@ -109,7 +112,7 @@ function integrate_const(T::Tower, m::Int, g)
     catch e
         e isa NotElementary ? nothing : rethrow()
     end
-    (r === nothing || !isempty(r.logs) || !isempty(r.atans) || !isempty(r.quads)) ? nothing : r.v
+    return (r === nothing || !isempty(r.logs) || !isempty(r.atans) || !isempty(r.quads)) ? nothing : r.v
 end
 
 function rde(T::Tower, m::Int, f, g)
@@ -129,7 +132,7 @@ function rde(T::Tower, m::Int, f, g)
     isempty(fl) && throw(RischError("RDE with f = 0 is plain integration"))
     df, ef = maximum(keys(fl)), minimum(keys(fl))
     dg, eg = maximum(keys(gl)), minimum(keys(gl))
-    c = Dict{Int,k}()
+    c = Dict{Int, k}()
     undecided = false                                     # exp case: cancellation not decided (8b)
     if islog
         tp = lv.dtheta.c[1]
@@ -226,7 +229,7 @@ function rde(T::Tower, m::Int, f, g)
     y = from_laurent(T, m, c)
     D(T, m, y) + f * y == g && return y
     undecided && cancellation_undecided()
-    nothing
+    return nothing
 end
 
 laurent_shape(T::Tower, m::Int, h, polynomial::Bool) =

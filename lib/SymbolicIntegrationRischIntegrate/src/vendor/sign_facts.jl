@@ -14,8 +14,8 @@
 # substitutes the solution of c = 0 for a parameter).
 # ---------------------------------------------------------------------------
 
-const SMono = Vector{Pair{String,Int}}                  # sorted by name, exponents ≥ 1
-const SPoly = Dict{SMono,Q}
+const SMono = Vector{Pair{String, Int}}                  # sorted by name, exponents ≥ 1
+const SPoly = Dict{SMono, Q}
 
 function smono_mul(a::SMono, b::SMono)
     out, i, j = SMono(), 1, 1
@@ -28,7 +28,7 @@ function smono_mul(a::SMono, b::SMono)
             push!(out, a[i].first => a[i].second + b[j].second); i += 1; j += 1
         end
     end
-    out
+    return out
 end
 # a / b, or nothing when b does not divide a
 function smono_div(a::SMono, b::SMono)
@@ -37,7 +37,7 @@ function smono_div(a::SMono, b::SMono)
         get(d, v, 0) >= e || return nothing
         d[v] -= e
     end
-    sort!([v => e for (v, e) in d if e > 0]; by = first)
+    return sort!([v => e for (v, e) in d if e > 0]; by = first)
 end
 # lexicographic order, the variables alphabetically: whether a < b
 function smono_less(a::SMono, b::SMono)
@@ -50,6 +50,7 @@ function smono_less(a::SMono, b::SMono)
         ea == eb || return ea < eb
         i += 1
     end
+    return
 end
 
 sconst(c) = iszero(c) ? SPoly() : SPoly(SMono() => Q(c))
@@ -59,7 +60,7 @@ function sadd(a::SPoly, b::SPoly, s = 1)
         v = get(r, m, Q(0)) + s * c
         iszero(v) ? delete!(r, m) : (r[m] = v)
     end
-    r
+    return r
 end
 function smul(a::SPoly, b::SPoly)
     r = SPoly()
@@ -68,7 +69,7 @@ function smul(a::SPoly, b::SPoly)
         v = get(r, k, Q(0)) + c * d
         iszero(v) ? delete!(r, k) : (r[k] = v)
     end
-    r
+    return r
 end
 spow(a::SPoly, n::Int) = foldl((p, _) -> smul(p, a), 1:n; init = sconst(1))
 slead(a::SPoly) = foldl((x, y) -> smono_less(x[1], y[1]) ? y : x, collect(a))
@@ -83,7 +84,7 @@ function sdiv(a::SPoly, b::SPoly)
         t = SPoly(m => cr / cb)
         q, r = sadd(q, t), sadd(r, smul(t, b), -1)
     end
-    q
+    return q
 end
 # λ with a = λ b, or nothing
 function sratio(a::SPoly, b::SPoly)
@@ -91,7 +92,7 @@ function sratio(a::SPoly, b::SPoly)
     m, c = first(a)
     haskey(b, m) || return nothing
     λ = c / b[m]
-    all(((n, d),) -> get(b, n, Q(0)) * λ == d, a) ? λ : nothing
+    return all(((n, d),) -> get(b, n, Q(0)) * λ == d, a) ? λ : nothing
 end
 
 # the term t as (N, D), N/D with N, D ∈ ℚ[parameters], or nothing (a function other than +, -, *, /, an
@@ -128,35 +129,38 @@ function read_spoly_frac(t)
         k < 0 && isempty(n) && return nothing
         return k >= 0 ? (spow(n, k), spow(d, k)) : (spow(d, -k), spow(n, -k))
     end
-    nothing
+    return nothing
 end
 
 const SIGN_FACT_VALUES = Dict(:positive => 1, :negative => -1, :nonzero => 0)
 
 struct SignFacts
-    facts::Vector{Tuple{SPoly,SPoly,Int}}               # (N, D, sign); sign 0: nonzero
-    params::Dict{String,Int}                            # the parameters of known sign
+    facts::Vector{Tuple{SPoly, SPoly, Int}}               # (N, D, sign); sign 0: nonzero
+    params::Dict{String, Int}                            # the parameters of known sign
 end
 
 function SignFacts(signs)
-    facts = Tuple{SPoly,SPoly,Int}[]
+    facts = Tuple{SPoly, SPoly, Int}[]
     for (c, s) in signs
-        s in (:zero, :nonnegative, :nonpositive) && throw(ArgumentError(
-            "signs: $s for $c is not taken: a zero value is a special case of the parameters, which the integrator does not treat (substitute it, or give :positive or :negative)"))
+        s in (:zero, :nonnegative, :nonpositive) && throw(
+            ArgumentError(
+                "signs: $s for $c is not taken: a zero value is a special case of the parameters, which the integrator does not treat (substitute it, or give :positive or :negative)"
+            )
+        )
         haskey(SIGN_FACT_VALUES, s) || throw(ArgumentError("signs: $s for $c; one of :positive, :negative, :nonzero expected"))
         r = read_spoly_frac(c)
         (r === nothing || isempty(r[1])) &&
             throw(ArgumentError("signs: $c is not a rational expression in the parameters"))
         push!(facts, (r[1], r[2], SIGN_FACT_VALUES[s]))
     end
-    params = Dict{String,Int}()
+    params = Dict{String, Int}()
     for (n, d, s) in facts
         (s != 0 && length(n) == 1 && length(d) == 1 && isempty(first(d)[1])) || continue
         m, c = first(n)
         length(m) == 1 && m[1].second == 1 || continue
         params[m[1].first] = s * Int(sign(c)) * Int(sign(first(d)[2]))
     end
-    SignFacts(facts, params)
+    return SignFacts(facts, params)
 end
 
 # the sign of every term of p, if they share one
@@ -172,7 +176,7 @@ function sterms_sign(F::SignFacts, p::SPoly)
         end
         out === nothing ? (out = s) : (out == s || return nothing)
     end
-    out
+    return out
 end
 # the sign of p as λ times a product of powers of the facts' polynomial expressions (and parameters)
 function sproduct_sign(F::SignFacts, p::SPoly)
@@ -189,7 +193,7 @@ function sproduct_sign(F::SignFacts, p::SPoly)
             p, s = q, s * sv
         end
     end
-    (isempty(odd) && length(p) == 1 && isempty(first(p)[1])) ? s * Int(sign(first(p)[2])) : nothing
+    return (isempty(odd) && length(p) == 1 && isempty(first(p)[1])) ? s * Int(sign(first(p)[2])) : nothing
 end
 
 function facts_sign(F::SignFacts, t)
@@ -205,5 +209,5 @@ function facts_sign(F::SignFacts, t)
     sN, sD = sterms_sign(F, N), sterms_sign(F, D)
     sN !== nothing && sD !== nothing && return sN * sD
     sN, sD = sproduct_sign(F, N), sproduct_sign(F, D)
-    sN !== nothing && sD !== nothing ? sN * sD : nothing
+    return sN !== nothing && sD !== nothing ? sN * sD : nothing
 end

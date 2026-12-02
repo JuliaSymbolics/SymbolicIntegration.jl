@@ -2,25 +2,25 @@
 # Completes the arithmetic of QSB (defined with Stage 5a) and implements the constant-field
 # interface. 1 and √d are linearly independent over B, so the ℚ-coordinates of a + b√d are
 # those of a followed by those of b.
-Base.zero(::QSB{d,B}) where {d,B} = zero(QSB{d,B})
-Base.one(::QSB{d,B}) where {d,B} = one(QSB{d,B})
+Base.zero(::QSB{d, B}) where {d, B} = zero(QSB{d, B})
+Base.one(::QSB{d, B}) where {d, B} = one(QSB{d, B})
 Base.copy(x::QSB) = x
 Base.hash(x::QSB{d}, h::UInt) where {d} = hash(x.b, hash(x.a, hash(d, h)))
 Base.:*(x::QSB, n::Integer) = n * x
 Base.:^(x::QSB, n::Integer) = field_pow(x, n)
 Base.show(io::IO, x::QSB{d}) where {d} = print(io, x.a, " + ", x.b, "√", d)
 
-cfromQ(::Type{QSB{d,B}}, q::Q) where {d,B} = QSB{d,B}(cfromQ(B, q), zero(B))
+cfromQ(::Type{QSB{d, B}}, q::Q) where {d, B} = QSB{d, B}(cfromQ(B, q), zero(B))
 crational(c::QSB) = iszero(c.b) ? crational(c.a) : nothing
-function cflat_all(::Type{QSB{d,B}}, cs) where {d,B}
+function cflat_all(::Type{QSB{d, B}}, cs) where {d, B}
     A = cflat_all(B, B[c.a for c in cs])
     Bv = cflat_all(B, B[c.b for c in cs])
-    [vcat(A[j], Bv[j]) for j in eachindex(cs)]
+    return [vcat(A[j], Bv[j]) for j in eachindex(cs)]
 end
 
 # square root in B(√d), or nothing:  (u + v√d)² = a + b√d  ⟺  u² + d v² = a, 2uv = b
-function qs_sqrt(x::QSB{d,B}) where {d,B}
-    S = QSB{d,B}
+function qs_sqrt(x::QSB{d, B}) where {d, B}
+    S = QSB{d, B}
     a, b = x.a, x.b
     if iszero(b)
         r = csqrt(a)
@@ -37,7 +37,7 @@ function qs_sqrt(x::QSB{d,B}) where {d,B}
         y = S(u, b / (u + u))
         y * y == x && return y
     end
-    nothing
+    return nothing
 end
 
 # x^n in a field (n < 0 allowed)
@@ -49,7 +49,7 @@ function field_pow(x, n::Integer)
         n >>= 1
         n > 0 && (b = b * b)
     end
-    r
+    return r
 end
 
 # --- ℚ(i) as a constant field (Step 7) ------------------------------------------
@@ -77,7 +77,7 @@ function qi_sqrt(a::QI)
     u = rat_sqrt((p + m) / 2)                       # u² = (p + |a|)/2 > 0 since q ≠ 0
     u === nothing && return nothing
     y = QI(u, q / (2 * u))
-    y * y == a ? y : nothing
+    return y * y == a ? y : nothing
 end
 
 # Distinct roots in the constant field F that this finds: rational roots (common roots of the
@@ -113,39 +113,39 @@ function constant_roots_generic(p::UPoly{F}) where {F}
             addroot!((-p1 - sq) * half)
         end
     end
-    roots
+    return roots
 end
-constant_roots(p::UPoly{QSB{d,B}}) where {d,B} = constant_roots_generic(p)
+constant_roots(p::UPoly{QSB{d, B}}) where {d, B} = constant_roots_generic(p)
 constant_roots(p::UPoly{QI}) = constant_roots_generic(p)
 
 # complex conjugation σ on constants (i -> -i). ℚ and the generators tⱼ (real constants
 # e^a, log p) are fixed; in B(√d), √d is fixed for d > 0 and negated for d < 0 (B = ℚ).
 cconj(c::Q) = c
 cconj(c::QI) = QI(c.re, -c.im)
-function cconj(c::QSB{d,B}) where {d,B}
-    d > 0 && return QSB{d,B}(cconj(c.a), cconj(c.b))
-    B === Q && return QSB{d,B}(c.a, -c.b)
+function cconj(c::QSB{d, B}) where {d, B}
+    d > 0 && return QSB{d, B}(cconj(c.a), cconj(c.b))
+    B === Q && return QSB{d, B}(c.a, -c.b)
     throw(RischError("conjugation on ℚ(i)(√d) with d < 0: use √d = i√(-d) instead"))
 end
 # a conjugate of a normalized fraction (num, den coprime, den monic) under a field automorphism that fixes the
 # variable and 1 (complex conjugation, σ on real generators): the images are coprime and den stays monic, so no gcd
 # (a gcd over ℚ(i)(a, b, …) per coefficient: 90% of the time of (d + e x)³ (f + g x) (a + b asin(c x)), sample 2320)
 const CONJ_CHECK = Ref(false)                       # (tests: compare with frac)
-function conj_frac(n::P, d::P) where {P<:UPoly}
+function conj_frac(n::P, d::P) where {P <: UPoly}
     CONJ_CHECK[] && (frac(n, d) == Frac{P}(n, d) || throw(RischError("conj_frac: not in normal form")))
-    Frac{P}(n, d)
+    return Frac{P}(n, d)
 end
 cconj(c::Frac{<:UPoly}) = conj_frac(cpconj(c.num), cpconj(c.den))
 # the same with θ ↦ 1/θ (a trigonometric level, τ = e^(i a)): p/q ↦ p̃ θ^deg q / (q̃ θ^deg p) for the reversed conjugates
 # p̃, q̃ (nr, dr), which are coprime and prime to θ (p̃(0) is the conjugate of lc p ≠ 0); the gcd is θ^min(deg p, deg q)
-function conj_frac_rev(nr::P, dr::P, dp::Int, dq::Int) where {P<:UPoly}
+function conj_frac_rev(nr::P, dr::P, dp::Int, dq::Int) where {P <: UPoly}
     k = min(dp, dq)
     θ = xpoly(eltype(nr.c))
     n, d = nr * θ^(dq - k), dr * θ^(dp - k)
     l = lc(d)
     r = isone(l) ? Frac{P}(n, d) : Frac{P}(scale_div(n, l), scale_div(d, l))
     CONJ_CHECK[] && (frac(nr * θ^dq, dr * θ^dp) == r || throw(RischError("conj_frac_rev: not in normal form")))
-    r
+    return r
 end
 cpconj(p::UPoly{T}) where {T} = UPoly{T}(T[cconj(c) for c in p.c])
 
@@ -158,7 +158,7 @@ function cconj_g(gens, c::Frac{<:UPoly})
     n, d = cpconj_g(gens, c.num), cpconj_g(gens, c.den)
     (k <= length(gens) && gens[k].kind === :expi) || return conj_frac(n, d)
     rv(p) = typeof(p)(reverse(p.c))                 # τ ↦ 1/τ:  p(τ) ↦ τ^(-deg p) p̃(τ)
-    conj_frac_rev(rv(n), rv(d), degree(c.num), degree(c.den))
+    return conj_frac_rev(rv(n), rv(d), degree(c.num), degree(c.den))
 end
 cpconj_g(gens, p::UPoly{T}) where {T} = UPoly{T}(T[cconj_g(gens, c) for c in p.c])
 
@@ -183,7 +183,7 @@ rational_tfield(::Type{C}) where {C} = (C <: Frac || C <: CF) && cbase(C) === Q
 function tgen(::Type{Frac{UPoly{B}}}, j::Int) where {B}
     k = 1 + cdepth(B)
     1 <= j <= k || throw(ArgumentError("generator $j of a constant field with $k generators"))
-    j == k ? frac(xpoly(B)) : kconst(tgen(B, j))
+    return j == k ? frac(xpoly(B)) : kconst(tgen(B, j))
 end
 
 cfromQ(::Type{Frac{UPoly{B}}}, q::Q) where {B} = kconst(cfromQ(B, q))
@@ -193,7 +193,7 @@ cfromQ(::Type{Frac{UPoly{B}}}, q::Q) where {B} = kconst(cfromQ(B, q))
 function crational(c::Frac{<:UPoly})
     (isone(c.den) && degree(c.num) <= 0) || return nothing
     isempty(c.num.c) && return Q(0)
-    crational(c.num.c[1])
+    return crational(c.num.c[1])
 end
 
 # ℚ-coordinates, aligned across the list: multiply by the common denominator L (a ℚ-linear
@@ -205,7 +205,7 @@ function cflat_all(::Type{Frac{UPoly{B}}}, cs) where {B}
     nums = [c.num * quo(L, c.den) for c in cs]
     m = maximum(length(n.c) for n in nums)
     parts = [cflat_all(B, B[k <= length(n.c) ? n.c[k] : zero(B) for n in nums]) for k in 1:m]
-    [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(cs)]
+    return [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(cs)]
 end
 
 # square roots (nothing if there is none in the field)
@@ -218,7 +218,7 @@ function csqrt(c::Frac{<:UPoly})        # normal form is unique, so c = g² iff 
     a === nothing && return nothing
     b = psqrt(c.den)
     b === nothing && return nothing
-    frac(a, b)
+    return frac(a, b)
 end
 # square root of a polynomial over a field B (top coefficient first), verified
 function psqrt(p::UPoly{B}) where {B}
@@ -239,10 +239,10 @@ function psqrt(p::UPoly{B}) where {B}
         a[k + 1] = acc / two_l
     end
     r = UPoly{B}(a)
-    r * r == p ? r : nothing
+    return r * r == p ? r : nothing
 end
 
-constant_roots(p::UPoly{F}) where {F<:Frac{<:UPoly}} = constant_roots_generic(p)
+constant_roots(p::UPoly{F}) where {F <: Frac{<:UPoly}} = constant_roots_generic(p)
 
 # --- constants: exp and log in the constant field ℚ(t₁, …, tₖ) (Step 6) -----------
 # Generators (T.consts): at most one exp constant tₑ = exp(1/s), always first; and one
@@ -255,10 +255,10 @@ struct NeedComplex <: Exception end            # trig input: re-parse over ℚ(i
 
 # the imaginary unit of a constant field that contains it
 cimag(::Type{QI}) = QI(Q(0), Q(1))
-cimag(::Type{QSB{d,B}}) where {d,B} = QSB{d,B}(cimag(B), zero(B))
+cimag(::Type{QSB{d, B}}) where {d, B} = QSB{d, B}(cimag(B), zero(B))
 cimag(::Type{Frac{UPoly{B}}}) where {B} = kconst(cimag(B))
 cimag(::Type{T}) where {T} = throw(RischNotImplemented("the constant field $T does not contain i"))
-is_complex_field(::Type{C}) where {C} = C === QI || C <: QSB{<:Any,QI} || ((C <: Frac || C <: CF) && cbase(C) === QI)
+is_complex_field(::Type{C}) where {C} = C === QI || C <: QSB{<:Any, QI} || ((C <: Frac || C <: CF) && cbase(C) === QI)
 const MAX_CONSTS = 8
 const MAX_CONSTS_WIDE = 12     # the retry after step LK has failed (WIDE_CONSTS)
 const MAX_PARAMS = 12         # symbolic parameters (steps SY, PF): see the cap in `parse_tower`
@@ -285,39 +285,51 @@ function const_below(c, d::Int)
         (isone(c.den) && degree(c.num) <= 0) || return nothing
         c = isempty(c.num.c) ? zero(eltype(c.num.c)) : c.num.c[1]
     end
-    c
+    return c
 end
 
 # exp(c) ∈ C for c = a + Σ r_p log p (a, r_p ∈ ℚ, r_p integers), else RischNotImplemented
 function const_exp(T::Tower, c)
     C = ctype(T)
     gens = T.consts
-    (C === Q || C === QI || C <: Frac || C <: CF) || throw(RischNotImplemented(
-        "exp of the constant $c over the constant field $C is not implemented"))
+    (C === Q || C === QI || C <: Frac || C <: CF) || throw(
+        RischNotImplemented(
+            "exp of the constant $c over the constant field $C is not implemented"
+        )
+    )
     cx = is_complex_field(C)
     logs = [j for j in eachindex(gens) if gens[j].kind === :log]
     # c = a + b·i + Σ r_p log p  (the i column only over ℚ(i))
     cols = C[one(C); (cx ? C[cimag(C)] : C[]); C[tgen(C, j) for j in logs]; c]
     vs = cflat_all(C, cols)
     sol = solve_columns(vs[1:(end - 1)], vs[end])
-    sol === nothing && throw(RischNotImplemented(
-        "exp of the constant $c: only exp(a + b·i + integer multiples of logs of rationals), a, b ∈ ℚ, is implemented"))
+    sol === nothing && throw(
+        RischNotImplemented(
+            "exp of the constant $c: only exp(a + b·i + integer multiples of logs of rationals), a, b ∈ ℚ, is implemented"
+        )
+    )
     a = sol[1]
     b = cx ? sol[2] : Q(0)
     val = one(C)
     for (j, ρ) in zip(logs, sol[(cx ? 3 : 2):end])
         iszero(ρ) && continue
-        isone(denominator(ρ)) || throw(RischNotImplemented(
-            "exp of a rational multiple of log $(gens[j].arg) is an algebraic number"))
+        isone(denominator(ρ)) || throw(
+            RischNotImplemented(
+                "exp of a rational multiple of log $(gens[j].arg) is an algebraic number"
+            )
+        )
         val = val * cfromQ(C, gens[j].arg^Int(numerator(ρ)))
     end
     for r in (a, b)                         # a float that was rationalized would ask for e^(1/10¹⁶)
-        denominator(r) <= MAX_CONST_DEN || throw(RischNotImplemented(
-            "exp of a constant with a large denominator ($r): an inexact (floating-point) constant?"))
+        denominator(r) <= MAX_CONST_DEN || throw(
+            RischNotImplemented(
+                "exp of a constant with a large denominator ($r): an inexact (floating-point) constant?"
+            )
+        )
     end
     iszero(a) || (val = val * const_gen_power(T, :exp, a))
     iszero(b) || (val = val * const_gen_power(T, :expi, b))
-    val
+    return val
 end
 const MAX_CONST_DEN = 1000
 
@@ -339,33 +351,39 @@ function const_gen_power(T::Tower, kind::Symbol, a::Q)
         g2[j] = ConstGen(kind, Q(1) // lcm(s, denominator(a)))
         throw(NewConstants(g2))
     end
-    tgen(ctype(T), j)^Int(numerator(m))
+    return tgen(ctype(T), j)^Int(numerator(m))
 end
 
 is_monomial(p::UPoly) = count(!iszero, p.c) == 1
 
 # c = r · Π tⱼ^kⱼ (r ∈ ℚ, generators tⱼ of the constant field): (r, [(j, kⱼ)]), else nothing
-const_monomial(c::Q) = (c, Tuple{Int,Int}[])
-const_monomial(c) = (r = crational(c); r === nothing ? nothing : (r, Tuple{Int,Int}[]))
+const_monomial(c::Q) = (c, Tuple{Int, Int}[])
+const_monomial(c) = (r = crational(c); r === nothing ? nothing : (r, Tuple{Int, Int}[]))
 function const_monomial(c::Frac{<:UPoly})
     (is_monomial(c.num) && is_monomial(c.den)) || return nothing
     inner = const_monomial(lc(c.num) / lc(c.den))
     inner === nothing && return nothing
     k = degree(c.num) - degree(c.den)
-    iszero(k) ? inner : (inner[1], [inner[2]; (cdepth(typeof(c)), k)])
+    return iszero(k) ? inner : (inner[1], [inner[2]; (cdepth(typeof(c)), k)])
 end
 
 # log(c) ∈ C for c = r · tₑ^m with r ∈ ℚ, r > 0, m ∈ ℤ, else RischNotImplemented
 function const_log(T::Tower, c)
     C = ctype(T)
     gens = T.consts
-    (C === Q || C === QI || C <: Frac || C <: CF) || throw(RischNotImplemented(
-        "log of the constant $c over the constant field $C is not implemented"))
+    (C === Q || C === QI || C <: Frac || C <: CF) || throw(
+        RischNotImplemented(
+            "log of the constant $c over the constant field $C is not implemented"
+        )
+    )
     # c = r · Π tⱼ^kⱼ: log(tₑ^k) = k/s; log of a parameter a is a generator log(a) of its own (a > 0 is
     # assumed, as for the parameters in radicands)
     mono = const_monomial(c)
-    mono === nothing && throw(RischNotImplemented(
-        "log of the constant $c: only logs of rationals times powers of e and of parameters are implemented"))
+    mono === nothing && throw(
+        RischNotImplemented(
+            "log of the constant $c: only logs of rationals times powers of e and of parameters are implemented"
+        )
+    )
     r, ks = mono
     # (0 from a power 0^u, SymPy #30756: log 0 is undefined, not complex)
     iszero(r) && throw(RischNotImplemented("log of the constant 0 is undefined (a power with base 0, such as 0^(x - 1))"))
@@ -380,8 +398,11 @@ function const_log(T::Tower, c)
             gl = ConstGen(:symlog, Q(0), g.term)
             jl = findfirst(==(gl), gens)
             if jl === nothing
-                count(c -> c.kind in (:sym, :symlog), gens) + length(missing_) < MAX_PARAMS || throw(RischNotImplemented(
-                    "more than $MAX_PARAMS symbolic parameters and their logs"))
+                count(c -> c.kind in (:sym, :symlog), gens) + length(missing_) < MAX_PARAMS || throw(
+                    RischNotImplemented(
+                        "more than $MAX_PARAMS symbolic parameters and their logs"
+                    )
+                )
                 push!(missing_, gl)
             else
                 val = val + k * tgen(C, jl)
@@ -392,8 +413,11 @@ function const_log(T::Tower, c)
     end
     for (n, sgn) in ((numerator(r), 1), (denominator(r), -1))
         for (p, k) in factorint(n)
-            p < big(10)^12 || throw(RischNotImplemented(
-                "log of a rational with a large factor that could not be factored ($p)"))
+            p < big(10)^12 || throw(
+                RischNotImplemented(
+                    "log of a rational with a large factor that could not be factored ($p)"
+                )
+            )
             g = ConstGen(:log, Q(p))
             j = findfirst(==(g), gens)
             if j === nothing
@@ -404,5 +428,5 @@ function const_log(T::Tower, c)
         end
     end
     isempty(missing_) || throw(NewConstants(ConstGen[gens; missing_]))
-    val
+    return val
 end

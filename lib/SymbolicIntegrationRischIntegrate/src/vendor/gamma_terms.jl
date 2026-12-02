@@ -25,13 +25,15 @@ end
 function Base.show(io::IO, g::GammaTerm)
     fr(r) = isone(denominator(r)) ? string(numerator(r)) : "$(numerator(r))/$(denominator(r))"
     one_c = string(g.c) == "1"
-    print(io, "-", one_c ? "" : "($(g.c))*", iszero(g.d) ? "" : "exp($(fr(g.d)))*",
-          isone(-g.b) ? "" : "($(fr(-g.b)))^($(fr(-g.s - 1)))*", "Γ(", fr(g.s + 1), ", ",
-          isone(-g.b) ? "" : fr(-g.b) * "*", g.var, ")")
+    return print(
+        io, "-", one_c ? "" : "($(g.c))*", iszero(g.d) ? "" : "exp($(fr(g.d)))*",
+        isone(-g.b) ? "" : "($(fr(-g.b)))^($(fr(-g.s - 1)))*", "Γ(", fr(g.s + 1), ", ",
+        isone(-g.b) ? "" : fr(-g.b) * "*", g.var, ")"
+    )
 end
 function gamma_value(g::GammaTerm, a::Number)
     c = term_value(g.c, g.var, a)
-    -c * exp(Float64(g.d)) * Float64(-g.b)^(-Float64(g.s) - 1) * gamma(Float64(g.s) + 1, -Float64(g.b) * float(real(a)))
+    return -c * exp(Float64(g.d)) * Float64(-g.b)^(-Float64(g.s) - 1) * gamma(Float64(g.s) + 1, -Float64(g.b) * float(real(a)))
 end
 rs_value(g::GammaTerm, xk::String, a) = gamma_value(g, a)
 rs_value_continuous(g::GammaTerm, xk::String, a::Real) = gamma_value(g, a)
@@ -85,7 +87,7 @@ function gamma_factors(t, xk::String, sign::Int = 1, acc = (Any[], Ref(Q(0)), An
         push!(exps, (exp_arg(args[1]), sign * Q(k)))    # (k rational: x^(p/q) through x = eᵘ, try_gamma_log)
         return acc
     end
-    nothing
+    return nothing
 end
 has_x(t, xk::String) = safe_iscall(t) && !isempty(arguments(t)) ? any(a -> has_x(a, xk), arguments(t)) : string(t) == xk
 
@@ -95,7 +97,7 @@ function gamma_rebuild(b0::Builder, cs, s::Q, exps)
     iszero(s) || push!(fs, isone(s) ? b0.x : mk(b0, :^, b0.x, b0.lift(Int(s))))
     es = Any[isone(k) ? u : mk(b0, :*, cterm(b0, Q(k)), u) for (u, k) in exps]
     push!(fs, mk(b0, :exp, length(es) == 1 ? es[1] : mk(b0, :+, es...)))
-    length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
+    return length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
 end
 
 # the terms of a sum
@@ -108,7 +110,7 @@ function gamma_summands(t)
         length(args) == 1 && return [(u, -s) for (u, s) in gamma_summands(args[1])]
         return vcat(gamma_summands(args[1]), reduce(vcat, [[(u, -s) for (u, s) in gamma_summands(a)] for a in args[2:end]]))
     end
-    Any[(t, 1)]
+    return Any[(t, 1)]
 end
 
 # ∫ f dx with incomplete gamma terms, or nothing
@@ -125,7 +127,11 @@ function try_gamma(f, x; build = nothing, lift = nothing, verify::Bool = true)
         # exp(bx + d): the arguments add (exp(u)^±1)
         L = zero(QXF)
         for (u, sgn) in exps
-            ue = try parse_rational(u, xk) catch; nothing end
+            ue = try
+                parse_rational(u, xk)
+            catch
+                nothing
+            end
             ue === nothing && return nothing
             L = L + kconst(Q(sgn)) * ue
         end
@@ -191,7 +197,7 @@ function try_gamma(f, x; build = nothing, lift = nothing, verify::Bool = true)
         F isa IntegralWithRootSums ? (append!(nums, F.rootsums); push!(terms, F.elementary)) : push!(terms, F)
     end
     E = isempty(terms) ? b0.lift(0) : length(terms) == 1 ? terms[1] : mk(b0, :+, terms...)
-    isempty(nums) ? E : IntegralWithRootSums(E, nums, xk)
+    return isempty(nums) ? E : IntegralWithRootSums(E, nums, xk)
 end
 
 # b > 0: (terms or nums, c e^d x^(s+1)/(s+1) ₁F₁(s+1; s+2; bx)) with s1 = s + 1 a term; the symbolic
@@ -207,9 +213,13 @@ function terms_or_nums(b0::Builder, c, s1, b::Q, d::Q, num)
         num === nothing && return nothing
         return (nums_marker, num)
     end
-    fs = Any[f for f in (c, iszero(d) ? nothing : mk(b0, :exp, cterm(b0, d)),
-                         mk(b0, :/, mk(b0, :^, xs, s1), s1), g) if f !== nothing]
-    (terms_marker, mk(b0, :*, fs...))
+    fs = Any[
+        f for f in (
+                c, iszero(d) ? nothing : mk(b0, :exp, cterm(b0, d)),
+                mk(b0, :/, mk(b0, :^, xs, s1), s1), g,
+            ) if f !== nothing
+    ]
+    return (terms_marker, mk(b0, :*, fs...))
 end
 const terms_marker, nums_marker = :terms, :nums
 
@@ -228,15 +238,17 @@ struct KummerTerm
 end
 function Base.show(io::IO, g::KummerTerm)
     fr(r) = isone(denominator(r)) ? string(numerator(r)) : "$(numerator(r))/$(denominator(r))"
-    print(io, string(g.c) == "1" ? "" : "($(g.c))*", iszero(g.d) ? "" : "exp($(fr(g.d)))*",
-          g.var, "^(", fr(g.s + 1), ")/(", fr(g.s + 1), ")*₁F₁(", fr(g.s + 1), ", ", fr(g.s + 2), "; ",
-          isone(g.b) ? "" : fr(g.b) * "*", g.var, ")")
+    return print(
+        io, string(g.c) == "1" ? "" : "($(g.c))*", iszero(g.d) ? "" : "exp($(fr(g.d)))*",
+        g.var, "^(", fr(g.s + 1), ")/(", fr(g.s + 1), ")*₁F₁(", fr(g.s + 1), ", ", fr(g.s + 2), "; ",
+        isone(g.b) ? "" : fr(g.b) * "*", g.var, ")"
+    )
 end
 function kummer_value(g::KummerTerm, a::Number)
     c = term_value(g.c, g.var, a)
     s1 = Float64(g.s + 1)
     x = float(real(a))
-    c * exp(Float64(g.d)) * x^s1 / s1 * _₁F₁(s1, s1 + 1, Float64(g.b) * x)
+    return c * exp(Float64(g.d)) * x^s1 / s1 * _₁F₁(s1, s1 + 1, Float64(g.b) * x)
 end
 rs_value(g::KummerTerm, xk::String, a) = kummer_value(g, a)
 rs_value_continuous(g::KummerTerm, xk::String, a::Real) = kummer_value(g, a)
@@ -245,7 +257,7 @@ depends_on(g::KummerTerm, yk::String) = g.var == yk
 # -c e^d (-b)^(-s-1) Γ (factors that are 1 left out)
 function gamma_product(b0::Builder, c, pw, d::Q, g)
     fs = Any[f for f in (c, pw, iszero(d) ? nothing : mk(b0, :exp, cterm(b0, d)), g) if f !== nothing]
-    mk(b0, :*, b0.lift(-1), fs...)
+    return mk(b0, :*, b0.lift(-1), fs...)
 end
 
 # H3 through x = eᵘ: f(x) with log x (∫ 1/log(x)^(n+1) = ∫ e^u u^(-n-1) du), g(u) = f(eᵘ)·eᵘ with log x ↦ u
@@ -266,7 +278,7 @@ function try_gamma_log(f, x; build = nothing, lift = nothing, verify::Bool = tru
         elseif n === :sqrt && length(as) == 1
             k = xpow(as[1]); return k === nothing ? nothing : k / 2
         end
-        nothing
+        return nothing
     end
     logk(t) = (isnode(t) && opname(operation(t)) === :log && length(arguments(t)) == 1) ? xpow(arguments(t)[1]) : nothing
     islogx(t) = logk(t) !== nothing
@@ -280,7 +292,7 @@ function try_gamma_log(f, x; build = nothing, lift = nothing, verify::Bool = tru
             k = leaf_rational(as[2])
             k !== nothing && !isinteger(k) && return true
         end
-        any(xfrac, as)
+        return any(xfrac, as)
     end
     hyp || xfrac(f) || return nothing
     b0 = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
@@ -303,7 +315,7 @@ function try_gamma_log(f, x; build = nothing, lift = nothing, verify::Bool = tru
     lx = mk(b0, :log, b0.x)
     back(t) = isnode(t) ? term_rebuild(b0, t, Any[back(a) for a in arguments(t)]) : (string(t) == xk ? lx : t)
     G isa IntegralWithRootSums && return nothing        # (numeric terms are in u)
-    back(G)
+    return back(G)
 end
 
 # step LR: log(u^e) ↦ e·log(u), 0 < e ≤ 1 and u depending on x; also log(1/u) ↦ -log(u) (the same up to a locally
@@ -313,11 +325,17 @@ function log_of_roots(f, x, build, lift)
     @nospecialize f x
     xk = string(x)
     recip(a) = isnode(a) && opname(operation(a)) === :/ && length(arguments(a)) == 2 &&
-               leaf_rational(arguments(a)[1]) == 1 && has_x(arguments(a)[2], xk)
-    has(t) = isnode(t) && ((opname(operation(t)) === :log && length(arguments(t)) == 1 &&
-                            (recip(arguments(t)[1]) ||
-                             (rp = radical_parts(arguments(t)[1]); rp !== nothing && 0 < rp[1] <= 1 && has_x(rp[2], xk)))) ||
-                           any(has, arguments(t)))
+        leaf_rational(arguments(a)[1]) == 1 && has_x(arguments(a)[2], xk)
+    has(t) = isnode(t) && (
+        (
+            opname(operation(t)) === :log && length(arguments(t)) == 1 &&
+                (
+                recip(arguments(t)[1]) ||
+                    (rp = radical_parts(arguments(t)[1]); rp !== nothing && 0 < rp[1] <= 1 && has_x(rp[2], xk))
+            )
+        ) ||
+            any(has, arguments(t))
+    )
     has(f) || return nothing
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     function rw(t)
@@ -331,9 +349,9 @@ function log_of_roots(f, x, build, lift)
                 return isone(rp[1]) ? l : mk(bd, :*, bd.lift(rp[1]), l)
             end
         end
-        term_rebuild(bd, t, Any[rw(a) for a in args])
+        return term_rebuild(bd, t, Any[rw(a) for a in args])
     end
-    rw(f)
+    return rw(f)
 end
 
 # step LU: radicals of log x (√(log x)/x², SymPy #15640), which the radical steps refuse (log x is no rational
@@ -355,7 +373,7 @@ function integrate_log_radicals(f, x; build = nothing, lift = nothing, verify::B
         elseif n === :sqrt && length(as) == 1
             k = xpow(as[1]); return k === nothing ? nothing : k / 2
         end
-        nothing
+        return nothing
     end
     logk(t) = (isnode(t) && opname(operation(t)) === :log && length(arguments(t)) == 1) ? xpow(arguments(t)[1]) : nothing
     islogx(t) = logk(t) !== nothing
@@ -381,7 +399,7 @@ function integrate_log_radicals(f, x; build = nothing, lift = nothing, verify::B
             if w !== nothing
                 push!(args, k == 1 ? w : mk(b0, :*, b0.lift(k), w))
             elseif isnode(t) && opname(operation(t)) === :^ && length(arguments(t)) == 2 && exp_arg(arguments(t)[1]) !== nothing &&
-                   !depends_on(arguments(t)[2], xk)
+                    !depends_on(arguments(t)[2], xk)
                 w = mk(b0, :*, arguments(t)[2], exp_arg(arguments(t)[1]))
                 push!(args, k == 1 ? w : mk(b0, :*, b0.lift(k), w))
             else
@@ -414,14 +432,14 @@ function integrate_log_radicals(f, x; build = nothing, lift = nothing, verify::B
         (isnode(w) && opname(operation(w)) === :* && length(arguments(w)) == 2) || return nothing
         a, b = arguments(w)
         k = string(b) == xk ? leaf_rational(a) : string(a) == xk ? leaf_rational(b) : nothing
-        k === nothing ? nothing : Q(k)
+        return k === nothing ? nothing : Q(k)
     end
     function back(t)
         k = isnode(t) ? expk(t) : nothing
         k === nothing || return isone(k) ? b0.x : mk(b0, :^, b0.x, b0.lift(k))
-        isnode(t) ? term_rebuild(b0, t, Any[back(a) for a in arguments(t)]) : (string(t) == xk ? lx : t)
+        return isnode(t) ? term_rebuild(b0, t, Any[back(a) for a in arguments(t)]) : (string(t) == xk ? lx : t)
     end
-    back(G)
+    return back(G)
 end
 
 # H4: ∫ c xˢ cos(bx), ∫ c xˢ sin(bx) for s ∉ ℤ rational (x > 0), by the series termwise:
@@ -439,8 +457,10 @@ function Base.show(io::IO, g::TrigPowerTerm)
     fr(r) = isone(denominator(r)) ? string(numerator(r)) : "$(numerator(r))/$(denominator(r))"
     e = g.s + (g.issin ? 2 : 1)
     a = e / 2
-    print(io, string(g.c) == "1" ? "" : "($(g.c))*", (g.issin && !isone(g.b)) ? "($(fr(g.b)))*" : "", g.var, "^(", fr(e), ")/(", fr(e),
-          ")*₁F₂(", fr(a), "; ", g.issin ? "3/2" : "1/2", ", ", fr(a + 1), "; -", fr(g.b^2 / 4), "*", g.var, "^2)")
+    return print(
+        io, string(g.c) == "1" ? "" : "($(g.c))*", (g.issin && !isone(g.b)) ? "($(fr(g.b)))*" : "", g.var, "^(", fr(e), ")/(", fr(e),
+        ")*₁F₂(", fr(a), "; ", g.issin ? "3/2" : "1/2", ", ", fr(a + 1), "; -", fr(g.b^2 / 4), "*", g.var, "^2)"
+    )
 end
 function trigpower_value(g::TrigPowerTerm, a::Number)
     c = term_value(g.c, g.var, a)
@@ -449,7 +469,7 @@ function trigpower_value(g::TrigPowerTerm, a::Number)
     b = Float64(g.b)
     z = -b^2 * x^2 / 4
     v = x^e / e * pFq((e / 2,), (g.issin ? 1.5 : 0.5, e / 2 + 1), z)
-    c * (g.issin ? b * v : v)
+    return c * (g.issin ? b * v : v)
 end
 rs_value(g::TrigPowerTerm, xk::String, a) = trigpower_value(g, a)
 rs_value_continuous(g::TrigPowerTerm, xk::String, a::Real) = trigpower_value(g, a)
@@ -499,7 +519,7 @@ function try_trig_power(f, x; build = nothing, lift = nothing, verify::Bool = tr
         F = risch_integrate(length(rest) == 1 ? rest[1] : mk(b0, :+, rest...), x; build = build, lift = lift, verify = verify)
         F isa IntegralWithRootSums ? (append!(nums, F.rootsums); E = mk(b0, :+, E, F.elementary)) : (E = mk(b0, :+, E, F))
     end
-    isempty(nums) ? E : IntegralWithRootSums(E, nums, xk)
+    return isempty(nums) ? E : IntegralWithRootSums(E, nums, xk)
 end
 # factors of a product: constants (cs), x^s (sq), sin/cos(b x) with b ∈ ℚ (trig); false if another factor
 function trig_factors!(t, xk, sign, cs, sq, trig, ssym)
@@ -525,12 +545,16 @@ function trig_factors!(t, xk, sign, cs, sq, trig, ssym)
         return true
     end
     if n in (:sin, :cos) && length(args) == 1 && sign == 1
-        u = try parse_rational(args[1], xk) catch; nothing end
+        u = try
+            parse_rational(args[1], xk)
+        catch
+            nothing
+        end
         (u !== nothing && isone(u.den) && degree(u.num) == 1 && iszero(u.num.c[1])) || return false
         push!(trig, (n === :sin, u.num.c[2]))
         return true
     end
-    false
+    return false
 end
 
 # Q eᵛ with the exponentials of each summand of Q merged into eᵛ: (x - 1)eˣ e^(-x²) as x e^(x - x²) - e^(x - x²),
@@ -552,7 +576,7 @@ function times_exp(b0::Builder, Q, ex)
         E = mk(b0, :exp, length(args) == 1 ? v : mk(b0, :+, args...))
         push!(ts, isempty(rest) ? E : mk(b0, :*, rest..., E))
     end
-    length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
 end
 
 # Q as λ e + R, with e = erf(u) and λ free of x (nothing for a part that is zero)
@@ -565,8 +589,8 @@ function erf_multiple(b0::Builder, Q, e, xk::String)
         (isnode(t) && opname(operation(t)) === en && length(arguments(t)) == 1) || return false
         v = arguments(t)[1]
         ev = numeric_evaluator(xk, v, eu)
-        try
-            all(x0 -> isapprox(ev(v, x0), ev(eu, x0); rtol = 1e-12), (0.37, 1.21))
+        return try
+            all(x0 -> isapprox(ev(v, x0), ev(eu, x0); rtol = 1.0e-12), (0.37, 1.21))
         catch
             false
         end
@@ -587,7 +611,7 @@ function erf_multiple(b0::Builder, Q, e, xk::String)
     end
     sm(v) = isempty(v) ? nothing : length(v) == 1 ? v[1] : mk(b0, :+, v...)
     isempty(λs) && return nothing, Q
-    sm(λs), sm(Rs)
+    return sm(λs), sm(Rs)
 end
 
 # ∫ c·erf(ax + b) = c (x + b/a) erf(ax + b) + c e^(-(ax+b)²)/(a√π); erfi: c (x + b/a) erfi(ax + b) - c e^((ax+b)²)/(a√π)
@@ -602,7 +626,7 @@ function try_erf(f, x; build = nothing, lift = nothing, verify::Bool = true)
     # (by parts twice at most: ∫ Q e^(-u²) can be ∫ erf(v) e^(-w²) again, and then the first integral, SymPy #19846)
     ERF_DEPTH[] >= 2 && return nothing
     ERF_DEPTH[] += 1
-    try
+    return try
         try_erf_parts(f, x, haserf; build = build, lift = lift, verify = verify)
     finally
         ERF_DEPTH[] -= 1
@@ -613,8 +637,10 @@ end
 # x Ei(log x) - Ei(2 log x), the logarithmic integral; SymPy #7000). A sum of such terms (one Ei factor each) and terms free
 # of Ei; nothing when Ei occurs otherwise or a part is refused. Shares step ER's depth (by parts twice at most).
 # (also Si, Ci, Shi, Chi: F(g)′ = g′ h(g)/g, h = exp, sin, cos, sinh, cosh; ∫ Ci(x) = x Ci(x) - sin x, SymPy #5741)
-const EB_FUNS = Dict(:expinti => :exp, :Ei => :exp, :sinint => :sin, :Si => :sin, :cosint => :cos, :Ci => :cos,
-                     :sinhint => :sinh, :Shi => :sinh, :coshint => :cosh, :Chi => :cosh)
+const EB_FUNS = Dict(
+    :expinti => :exp, :Ei => :exp, :sinint => :sin, :Si => :sin, :cosint => :cos, :Ci => :cos,
+    :sinhint => :sinh, :Shi => :sinh, :coshint => :cosh, :Chi => :cosh
+)
 function try_ei(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     hasei(t) = isnode(t) && (haskey(EB_FUNS, opname(operation(t))) || any(hasei, arguments(t)))
@@ -623,7 +649,7 @@ function try_ei(f, x; build = nothing, lift = nothing, verify::Bool = true)
     xk = string(x)
     b0 = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     ERF_DEPTH[] += 1
-    try
+    return try
         terms, rest = Any[], Any[]
         for (t, sg) in gamma_summands(f)
             if !hasei(t)
@@ -641,8 +667,10 @@ function try_ei(f, x; build = nothing, lift = nothing, verify::Bool = true)
             others = [u for u in facs if u !== e]
             cs = [u for u in others if !depends_on(u, xk)]
             xs = [u for u in others if depends_on(u, xk)]
-            Qt = isempty(xs) ? b0.x : risch_integrate(length(xs) == 1 ? xs[1] : mk(b0, :*, xs...), x;
-                                                       build = build, lift = lift, verify = verify)
+            Qt = isempty(xs) ? b0.x : risch_integrate(
+                    length(xs) == 1 ? xs[1] : mk(b0, :*, xs...), x;
+                    build = build, lift = lift, verify = verify
+                )
             Qt isa IntegralWithRootSums && return nothing
             dg = term_deriv(b0, g, xk)
             dg === nothing && return nothing
@@ -694,7 +722,7 @@ function erf_gaussian_mismatch(xs, u, isf::Bool, xk::String, b0::Builder)
     quad(w) == 2 || return false
     u2 = mk(b0, :^, u, b0.lift(2))
     d = quad(isf ? mk(b0, :+, w, u2) : mk(b0, :+, w, mk(b0, :*, b0.lift(-1), u2)))
-    d > 0                                              # (d = 0: a constant multiple, erf(u)²/2; -1: undecided)
+    return d > 0                                              # (d = 0: a constant multiple, erf(u)²/2; -1: undecided)
 end
 
 function try_erf_parts(f, x, haserf; build = nothing, lift = nothing, verify::Bool = true)
@@ -734,8 +762,11 @@ function try_erf_parts(f, x, haserf; build = nothing, lift = nothing, verify::Bo
         ex = mk(b0, :exp, isf ? mk(b0, :*, b0.lift(-1), mk(b0, :^, u, b0.lift(2))) : mk(b0, :^, u, b0.lift(2)))
         if !isempty(xs)
             # (f this one summand: another one with erf(u) could combine with it)
-            (nsum == 1 && erf_gaussian_mismatch(xs, u, isf, xk, b0)) && throw(NotElementary(
-                "∫ erf(u) e^w with w quadratic, e^w not a constant times erf(u)′: no elementary antiderivative (over K(erf u))"))
+            (nsum == 1 && erf_gaussian_mismatch(xs, u, isf, xk, b0)) && throw(
+                NotElementary(
+                    "∫ erf(u) e^w with w quadratic, e^w not a constant times erf(u)′: no elementary antiderivative (over K(erf u))"
+                )
+            )
             A = length(xs) == 1 ? xs[1] : mk(b0, :*, xs...)
             tt = try
                 Qt = risch_integrate(A, x; build = build, lift = lift, verify = verify)
@@ -774,7 +805,7 @@ function try_erf_parts(f, x, haserf; build = nothing, lift = nothing, verify::Bo
     # the parts are checked as integrals of what they were given, not the sum as an integral of f: an integrand
     # built wrongly for the second integral (exp(x + ℯ) for SymJ's ℯ^x, SymPy #27586) passed. Checked numerically
     (verify && !numeric_antiderivative(f, G, xk)) && throw(RischError("internal check failed: erf by parts"))
-    G
+    return G
 end
 
 # step UR: exponentials of polynomials in 1/x (SymPy #5376: ∫ e^(1/x²) = x e^(1/x²) - √π erfi(1/x)), not elementary in x,
@@ -786,8 +817,10 @@ function integrate_reciprocal_exp(f, x; build = nothing, lift = nothing, verify:
     args = Any[]
     # (and sin, cos, sinh, cosh of polynomials in 1/x: cos(a + b/x²)/x⁴, sample 1575, Fresnel integrals in u)
     trig_arg(t) = (opname(operation(t)) in (:sin, :cos, :sinh, :cosh) && length(arguments(t)) == 1) ? arguments(t)[1] : nothing
-    walk(t) = isnode(t) ? ((w = exp_arg(t); w === nothing && (w = trig_arg(t)); w !== nothing && depends_on(w, xk) && push!(args, w));
-                           foreach(walk, arguments(t))) : nothing
+    walk(t) = isnode(t) ? (
+            (w = exp_arg(t); w === nothing && (w = trig_arg(t)); w !== nothing && depends_on(w, xk) && push!(args, w));
+            foreach(walk, arguments(t))
+        ) : nothing
     walk(f)
     isempty(args) && return nothing
     for w in args
@@ -813,7 +846,7 @@ function integrate_reciprocal_exp(f, x; build = nothing, lift = nothing, verify:
         return nothing
     end
     G isa IntegralWithRootSums && return nothing
-    tidy_terms(b0, subst_answer(G, sub, b0), xk)            # (1/(1/x) as x)
+    return tidy_terms(b0, subst_answer(G, sub, b0), xk)            # (1/(1/x) as x)
 end
 
 # step SN: ∫ A·F(u) not elementary, F ∈ {erf, erfi, Ei, Si, Ci, Shi, Chi}, A ∈ C(x), u ∈ C(x) not constant, when ∫ A is not
@@ -938,7 +971,7 @@ function integrate_exp_x2_inv_x2(f, x; build = nothing, lift = nothing, verify::
     K = Any[e == 1 ? t : mk(bd, :^, t, bd.lift(e)) for (i, (t, e)) in enumerate(fs) if i != ie[1]]
     iszero(c) || push!(K, mk(bd, :exp, lq(c)))
     pref = mk(bd, :/, mk(bd, :sqrt, bd.lift(π)), one_(A) ? bd.lift(4) : mk(bd, :*, bd.lift(4), sA))
-    mk(bd, :*, K..., pref, mk(bd, :+, t1, t2))
+    return mk(bd, :*, K..., pref, mk(bd, :+, t1, t2))
 end
 
 # step EN: the generalized exponential integral Ei(n, z) = Eₙ(z) = ∫₁^∞ e^(-z t)/tⁿ dt (Rubi's ExpIntegralE) for an
@@ -962,13 +995,17 @@ function rewrite_ei_order(f, x, build, lift)
         end
         # Eₙ(z) = (-z)ⁿ⁻¹/(n-1)! (-Ei(-z)) + e^(-z)/(n-1)! Σ_{k=0}^{n-2} (n-k-2)! (-z)ᵏ, as a sum
         c = 1 // factorial(big(n - 1))
-        ts = Any[mk(bd, :*, bd.lift(-c * (-1)^(n - 1)), n == 1 ? mk(bd, :Ei, neg(z)) :
-                    mk(bd, :*, mk(bd, :^, z, bd.lift(n - 1)), mk(bd, :Ei, neg(z))))]
-        for k in 0:n-2
+        ts = Any[
+            mk(
+                bd, :*, bd.lift(-c * (-1)^(n - 1)), n == 1 ? mk(bd, :Ei, neg(z)) :
+                    mk(bd, :*, mk(bd, :^, z, bd.lift(n - 1)), mk(bd, :Ei, neg(z)))
+            ),
+        ]
+        for k in 0:(n - 2)
             ck = c * factorial(big(n - k - 2)) * (-1)^k
             push!(ts, mk(bd, :*, bd.lift(ck), k == 0 ? ez : mk(bd, :*, mk(bd, :^, z, bd.lift(k)), ez)))
         end
-        length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     # a product with a sum factor that has Ei, distributed (x (e^(-z) + z Ei(-z)) is refused as a product)
     issum(t) = safe_iscall(t) && opname(operation(t)) === :+
@@ -982,7 +1019,7 @@ function rewrite_ei_order(f, x, build, lift)
                 return mk(bd, :+, (dist(mk(bd, :*, s, rest...)) for s in arguments(args[j]))...)
             end
         end
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
     function rw(t)
         safe_iscall(t) && !isempty(arguments(t)) || return t
@@ -994,8 +1031,8 @@ function rewrite_ei_order(f, x, build, lift)
                 return En(Int(n), args[2])
             end
         end
-        all(i -> args[i] === arguments(t)[i], eachindex(args)) ? t : term_rebuild(bd, t, args)
+        return all(i -> args[i] === arguments(t)[i], eachindex(args)) ? t : term_rebuild(bd, t, args)
     end
     g = rw(f)
-    found[] ? dist(g) : nothing
+    return found[] ? dist(g) : nothing
 end

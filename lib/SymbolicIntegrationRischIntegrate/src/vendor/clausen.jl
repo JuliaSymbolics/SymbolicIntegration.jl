@@ -27,7 +27,7 @@ part of Liₙ(e^{iφ})), with Cl₁(φ) = -log|2 sin(φ/2)|. Then Cl′_{n+1} = 
 RischIntegrate uses it in answers such as ∫ x³ tan x dx; see also [`clausen2`](@ref).
 """
 clausen(n::Integer, φ::Real) = n == 1 ? -log(abs(2 * sin(φ / 2))) :
-                               (z = PolyLog.li(n, cis(φ)); isodd(n) ? real(z) : imag(z))
+    (z = PolyLog.li(n, cis(φ)); isodd(n) ? real(z) : imag(z))
 """
     clausen2(φ)
 
@@ -58,24 +58,24 @@ repolylog(n::Real, ρ::Real, φ::Real) = repolylog(Int(n), ρ, φ)
 impolylog(n::Real, ρ::Real, φ::Real) = impolylog(Int(n), ρ, φ)
 # (the numeric check of an answer evaluates in ComplexF64, `numeric_evaluator`: real arguments with a zero
 # imaginary part as real; else a DomainError, as for these real functions)
-real_args(f, vs...) = all(v -> abs(imag(v)) <= 1e-12 * max(1.0, abs(v)), vs) ? f(map(real, vs)...) :
-                      throw(DomainError(vs, "$(nameof(f)): the arguments are not real"))
+real_args(f, vs...) = all(v -> abs(imag(v)) <= 1.0e-12 * max(1.0, abs(v)), vs) ? f(map(real, vs)...) :
+    throw(DomainError(vs, "$(nameof(f)): the arguments are not real"))
 # (Real or Complex only: a symbolic Number, SymEngine's Basic, builds the term)
-const RealOrComplex = Union{Real,Complex}
+const RealOrComplex = Union{Real, Complex}
 clausen(n::RealOrComplex, φ::RealOrComplex) = real_args(clausen, n, φ)
 repolylog(n::RealOrComplex, ρ::RealOrComplex, φ::RealOrComplex) = real_args(repolylog, n, ρ, φ)
 impolylog(n::RealOrComplex, ρ::RealOrComplex, φ::RealOrComplex) = real_args(impolylog, n, ρ, φ)
 OPS[:ReLi] = repolylog
 OPS[:ImLi] = impolylog
 
-const CK = Dict{Tuple{Int,Q},Q}                         # Σ q πʲ log L, keyed (j, L) (L = 1: q πʲ)
+const CK = Dict{Tuple{Int, Q}, Q}                         # Σ q πʲ log L, keyed (j, L) (L = 1: q πʲ)
 addck!(d::CK, key, q) = (iszero(q) || (d[key] = get(d, key, Q(0)) + q); d)
 
 # an iterated antiderivative: Re V + Σ c Cl_m(kx - β) + Σ Re(d Li_m(ρ e^(i(kx - β)))) + Σ_d P[d+1] x^d, u = e^(iβ)
 struct ClausenSum
     V::Any
-    cl::Dict{Tuple{Int,QI},Q}                           # (m, u) => c
-    li::Dict{Tuple{Int,Q,QI},QI}                        # (m, ρ, u) => d
+    cl::Dict{Tuple{Int, QI}, Q}                           # (m, u) => c
+    li::Dict{Tuple{Int, Q, QI}, QI}                        # (m, ρ, u) => d
     P::Vector{CK}
 end
 
@@ -85,7 +85,7 @@ function try_x_trig(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     g = x_trig(f, x, build, lift, verify, false)
     h = x_trig(f, x, build, lift, verify, true)         # nothing unless f is a function of θ^g, g > 1
-    (g === nothing || (h !== nothing && length(string(h)) < length(string(g)))) ? h : g
+    return (g === nothing || (h !== nothing && length(string(h)) < length(string(g)))) ? h : g
 end
 
 # in_power: integrate a function of θ^g in y = g x (the shorter answer is kept: ∫ x tan x in cos 2x)
@@ -101,7 +101,11 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
     C = ctype(T)
     (C === QI && length(T.levels) == 1 && T.levels[1].kind === :exp && levelof(T, el) == 1) || return nothing
     # (the answer is the real part: a real integrand only, not x/(1 + (2 + (1 + 2i) tan x)²), step CI)
-    kinds = try sigma_kinds(T) catch e; e isa RischNotImplemented ? nothing : rethrow() end
+    kinds = try
+        sigma_kinds(T)
+    catch e
+        e isa RischNotImplemented ? nothing : rethrow()
+    end
     (kinds !== nothing && tconj(T, kinds, el, 1) == el) || return nothing
     a = T.levels[1].arg
     (isone(a.den) && degree(a.num) == 1 && iszero(a.num.c[1])) || return nothing
@@ -153,7 +157,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
             rethrow()
         end
         (isempty(res.atans) && isempty(res.quads)) || return nothing
-        res
+        return res
     end
     # Σ Re(c log W) into the Clausen and Li terms (m = 1) and the polynomial of G; false if a root has |r| ∉ ℚ
     function add_logs!(G::ClausenSum, logs)
@@ -167,7 +171,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
             Wp = UPoly{C}(C[w / dW for w in Wc])
             cr, ci = c.re, c.im
             rest = Wp                                   # roots with multiplicity
-            roots = Tuple{QI,Int}[]
+            roots = Tuple{QI, Int}[]
             while degree(rest) > 0
                 rs = constant_roots(rest)
                 isempty(rs) && return false
@@ -216,13 +220,13 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
                 addck!(G.P[2], (0, Q(1)), -ci * m * k / 2)
             end
         end
-        true
+        return true
     end
     # G₁, …, G_n for R
     function antiderivatives(R, n)
         res = int_el(R)
         res === nothing && return nothing
-        G = ClausenSum(re(res.v), Dict{Tuple{Int,QI},Q}(), Dict{Tuple{Int,Q,QI},QI}(), [CK(), CK()])
+        G = ClausenSum(re(res.v), Dict{Tuple{Int, QI}, Q}(), Dict{Tuple{Int, Q, QI}, QI}(), [CK(), CK()])
         add_logs!(G, res.logs) || return nothing
         Gs = [G]
         for _ in 2:n
@@ -231,8 +235,8 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
                 push!(P, CK(key => q / d for (key, q) in cd))
             end
             push!(P, CK())
-            cl = Dict{Tuple{Int,QI},Q}(((m + 1, u) => (isodd(m) ? c : -c) / k) for ((m, u), c) in G.cl)
-            lis = Dict{Tuple{Int,Q,QI},QI}(((m + 1, ρ, u) => QI(d.im / k, -d.re / k)) for ((m, ρ, u), d) in G.li)
+            cl = Dict{Tuple{Int, QI}, Q}(((m + 1, u) => (isodd(m) ? c : -c) / k) for ((m, u), c) in G.cl)
+            lis = Dict{Tuple{Int, Q, QI}, QI}(((m + 1, ρ, u) => QI(d.im / k, -d.re / k)) for ((m, ρ, u), d) in G.li)
             V = zero(G.V)
             Gn = ClausenSum(V, cl, lis, P)
             if !iszero(G.V)
@@ -244,13 +248,13 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
             G = Gn
             push!(Gs, G)
         end
-        Gs
+        return Gs
     end
     # ∫ Σ_p xᵖ R_p = Σ_p Σ_j (-1)ʲ p!/(p-j)! x^(p-j) G^(p)_{j+1}, collected: rational parts with their powers
     # of x, the Clausen terms with polynomial multipliers, one polynomial
-    Vts = Tuple{Q,Int,Any}[]
-    CLs = Dict{Tuple{Int,QI},Vector{Q}}()
-    LIs = Dict{Tuple{Symbol,Int,Q,QI},Vector{Q}}()      # (:re or :im, m, ρ, u): Re(d L) = dr Re L - di Im L
+    Vts = Tuple{Q, Int, Any}[]
+    CLs = Dict{Tuple{Int, QI}, Vector{Q}}()
+    LIs = Dict{Tuple{Symbol, Int, Q, QI}, Vector{Q}}()      # (:re or :im, m, ρ, u): Re(d L) = dr Re L - di Im L
     Ps = CK[]
     for p in 1:MAX_X_POWER
         all(iszero, Rc[p + 1]) && continue
@@ -266,7 +270,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
                 while length(M) <= xp
                     push!(M, Q(0))
                 end
-                M[xp + 1] += coef * c
+                return M[xp + 1] += coef * c
             end
             for (key, c) in G.cl
                 addM!(CLs, key, c)
@@ -297,7 +301,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
         nz = findall(!iszero, M)
         isempty(nz) && return nothing
         length(nz) == 1 && return sc(M[nz[1]], times_x(t, nz[1] - 1))
-        mk(bd, :*, poly_term(bd, UPoly{Q}(M)), t)
+        return mk(bd, :*, poly_term(bd, UPoly{Q}(M)), t)
     end
     function ck_term(d::CK)
         ts = Any[]
@@ -312,7 +316,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
             b = length(fs) == 1 ? fs[1] : mk(bd, :*, fs...)
             push!(ts, sc(q, b))
         end
-        isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     terms = Any[]
     for (coef, xp, V) in Vts
@@ -325,7 +329,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
         iszero(a) || push!(ts, cterm(bd, a))
         iszero(b) || push!(ts, isone(b) ? ckx : mk(bd, :*, cterm(bd, b), ckx))
         iszero(c) || push!(ts, isone(c) ? skx : mk(bd, :*, cterm(bd, c), skx))
-        length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     # φ = kx - β, u = e^(iβ): β = ψπ on an axis, else atan(im/re) (+ π for re < 0)
     function phi_term(u::QI)
@@ -336,7 +340,7 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
         end
         ts = Any[kxt, mk(bd, :*, bd.lift(-1), mk(bd, :atan, cterm(bd, u.im / u.re)))]
         u.re < 0 && push!(ts, mk(bd, :*, bd.lift(-1), πt))
-        mk(bd, :+, ts...)
+        return mk(bd, :+, ts...)
     end
     # cos φ = re cos kx + im sin kx, sin φ = re sin kx - im cos kx
     for key in sort!(collect(keys(CLs)); by = string)
@@ -379,12 +383,12 @@ function x_trig(f, x, build, lift, verify::Bool, in_power::Bool)
         FS isa IntegralWithRootSums && return nothing
         F = mk(bd, :+, F, FS)
     end
-    F
+    return F
 end
 
 # arg(z)/π for z on an axis of ℚ(i) (0, 1, 1/2, -1/2), else nothing
 function axis_arg(z::QI)
     iszero(z.im) && return z.re > 0 ? Q(0) : Q(1)
     iszero(z.re) && return z.im > 0 ? Q(1, 2) : Q(-1, 2)
-    nothing
+    return nothing
 end

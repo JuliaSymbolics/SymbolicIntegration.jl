@@ -9,8 +9,11 @@
 # ---------------------------------------------------------------------------
 function integrate_two_radicals(f, xk::String, groups, b0::Builder, verify::Bool, cfix = nothing, pmap = nothing)
     linear(u) = isone(u.den) && degree(u.num) == 1
-    all(g -> g[3] == 2 && linear(g[1]), groups) || throw(RischNotImplemented(
-        "radicals of two different radicands: only square roots of two linear polynomials are supported"))
+    all(g -> g[3] == 2 && linear(g[1]), groups) || throw(
+        RischNotImplemented(
+            "radicals of two different radicands: only square roots of two linear polynomials are supported"
+        )
+    )
     cands = Any[]
     for (g1, g2) in (groups, reverse(groups))
         u1, t1, _ = g1
@@ -30,15 +33,18 @@ function integrate_two_radicals(f, xk::String, groups, b0::Builder, verify::Bool
             radval = function (ue, e)
                 k = 2 * e
                 isone(denominator(k)) || throw(RischError("radical exponent not a multiple of 1/2"))
-                ue == u1 ? φ2^Int(numerator(k)) :
-                ue == u2 ? ψ2^Int(numerator(k)) : throw(RischError("unexpected radicand"))
+                return ue == u1 ? φ2^Int(numerator(k)) :
+                    ue == u2 ? ψ2^Int(numerator(k)) : throw(RischError("unexpected radicand"))
             end
             push!(cands, (S, φ, radval, tterm, real_pos(Any[φ2, ψ2])))   # √u₁, √u₂ > 0 (EL)
         end
     end
-    isempty(cands) && throw(RischNotImplemented(
-        "√($(groups[1][2])) and √($(groups[2][2])) are never real at the same point"))
-    try_substitutions(f, xk, cands, b0, verify, cfix, pmap)
+    isempty(cands) && throw(
+        RischNotImplemented(
+            "√($(groups[1][2])) and √($(groups[2][2])) are never real at the same point"
+        )
+    )
+    return try_substitutions(f, xk, cands, b0, verify, cfix, pmap)
 end
 
 # Step EQ: f = p + q y over the conic y² = a, a ∈ ℚ[x] of degree 2, before the Euler substitution. The
@@ -74,7 +80,7 @@ function integrate_conic_hermite(f, x, xk::String, u::Frac{UPoly{Q}}, uterm, b0:
     iszero(g) || push!(Fs, isone(g) ? y : mk(b0, :*, frac_term(b0, g), y))
     W = frac(P) + frac(R, D)
     iszero(W) || push!(Fs, risch_integrate(mk(b0, :/, frac_term(b0, W), y), x; build = build, lift = lift, verify = verify))
-    add_answers(b0, Fs, xk)
+    return add_answers(b0, Fs, xk)
 end
 
 # Euler substitutions for R = √(A x² + B x + C): (S, φ, ψ, t-term) with x = φ(t), R = ψ(t),
@@ -150,17 +156,17 @@ function euler_substitution(A::Q, B::Q, C::Q, b::Builder, uterm; pref::Int = 1, 
         any(c -> c[1] === Q, cands) && break
         y0 = rat_sqrt(Qv(x0))
         y0 === nothing ? push!(cands, euler_point(qs_field(Qv(x0))..., A, B, x0, b, uterm, R)) :
-                         push!(cands, euler_point(Q, y0, A, B, x0, b, uterm, R))
+            push!(cands, euler_point(Q, y0, A, B, x0, b, uterm, R))
     end
     isempty(cands) && throw(RischNotImplemented("√($uterm): the radicand is never positive: no real square root"))
-    unique(c -> c[1], cands)                            # one candidate per constant field
+    return unique(c -> c[1], cands)                            # one candidate per constant field
 end
 
 # S = ℚ(i)(√d) and √v ∈ S for v ∈ ℚ₊ not a square (v = σ² d, d squarefree)
 function qs_field(v::Q)
     σ, d = sqfree_split(numerator(v) * denominator(v))
-    S = QSB{Int(d),QI}
-    S, S(zero(QI), QI(Q(σ) // Q(denominator(v)), Q(0)))
+    S = QSB{Int(d), QI}
+    return S, S(zero(QI), QI(Q(σ) // Q(denominator(v)), Q(0)))
 end
 
 # Euler substitution through the point (x₀, y₀) of R² = Q(x) (y₀ ∈ S, y₀ > 0):
@@ -175,5 +181,5 @@ function euler_point(::Type{S}, y0::S, A::Q, B::Q, x0::Q, b::Builder, uterm, R =
     φ = kS(c(x0)) + h
     ψ = kS(y0) + t * h
     xr = iszero(x0) ? b.x : mk(b, :+, b.x, cterm(b, -x0))
-    S, φ, ψ, mk(b, :/, mk(b, :+, R, cterm(b, -y0)), xr)
+    return S, φ, ψ, mk(b, :/, mk(b, :+, R, cterm(b, -y0)), xr)
 end

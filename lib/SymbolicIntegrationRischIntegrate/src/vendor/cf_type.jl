@@ -3,9 +3,9 @@
 struct CF{B}
     lev::Int
     val::B
-    f::Union{Nothing,Frac{UPoly{CF{B}}}}
+    f::Union{Nothing, Frac{UPoly{CF{B}}}}
 end
 
 const CFFrac{B} = Frac{UPoly{CF{B}}}
-const TField = Union{Frac,CF}                   # (dispatch: a constant field with generators, either kind)
+const TField = Union{Frac, CF}                   # (dispatch: a constant field with generators, either kind)
 CF{B}(v::B) where {B} = CF{B}(0, v, nothing)

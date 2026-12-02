@@ -26,7 +26,7 @@ function try_const_scaling(f, x; build = nothing, lift = nothing, verify::Bool =
                 isone(dd) || push!(ds, dd)
             end
         end
-        foreach(walk, args)
+        return foreach(walk, args)
     end
     walk(f)
     unique!(ds)
@@ -51,21 +51,25 @@ function try_const_scaling(f, x; build = nothing, lift = nothing, verify::Bool =
         r = subst_answer(G, bk, bd)
         r === nothing || return r
     end
-    nothing
+    return nothing
 end
 
 # f(σy)·σ in the normal form (as a term in x standing for y), or nothing when a radicand is not κ·(over ℚ)
 function const_scaled(f, xk::String, d::Int, σ::Q, bd::Builder)
     S = QS{d}
-    atoms = Dict{String,Any}()                          # atom key ↦ term (x-dependent radicals, functions)
+    atoms = Dict{String, Any}()                          # atom key ↦ term (x-dependent radicals, functions)
     consts = Set{String}()                              # keys of constant atoms (d^(1/4))
-    P = Dict{Vector{Tuple{String,Int}},S}
-    sconst(c) = P(Tuple{String,Int}[] => c)
-    addp(a, b) = (r = copy(a); for (k, c) in b; r[k] = get(r, k, zero(S)) + c; end; filter!(kv -> !iszero(kv[2]), r); r)
+    P = Dict{Vector{Tuple{String, Int}}, S}
+    sconst(c) = P(Tuple{String, Int}[] => c)
+    addp(a, b) = (
+        r = copy(a); for (k, c) in b
+            r[k] = get(r, k, zero(S)) + c
+        end; filter!(kv -> !iszero(kv[2]), r); r
+    )
     function mulp(a, b)
         r = P()
         for (k1, c1) in a, (k2, c2) in b
-            m = Dict{String,Int}()
+            m = Dict{String, Int}()
             for (s, e) in Iterators.flatten((k1, k2))
                 m[s] = get(m, s, 0) + e
             end
@@ -73,11 +77,11 @@ function const_scaled(f, xk::String, d::Int, σ::Q, bd::Builder)
             r[k] = get(r, k, zero(S)) + c1 * c2
         end
         filter!(kv -> !iszero(kv[2]), r)
-        r
+        return r
     end
     atom(key, t) = (atoms[key] = t; P([(key, 1)] => one(S)))
     qsqrt(c::Q) = (c > 0 && (sp = sqfree_split(numerator(c) * denominator(c)); sp[2] == 1 || sp[2] == d)) ?
-                  qs_sqrt(S(c, Q(0))) : nothing
+        qs_sqrt(S(c, Q(0))) : nothing
     function norm(t)
         if !safe_iscall(t) || isempty(arguments(t))
             string(t) == xk && return P([(xk, 1)] => S(σ, Q(0)))
@@ -194,7 +198,7 @@ function const_scaled(f, xk::String, d::Int, σ::Q, bd::Builder)
         ps = Any[norm(a) for a in args]
         any(isnothing, ps) && return nothing
         ft = term_rebuild(bd, t, Any[to_term(p) for p in ps])
-        atom(string(ft), ft)
+        return atom(string(ft), ft)
     end
     function to_term(p)
         isempty(p) && return bd.lift(0)
@@ -209,11 +213,11 @@ function const_scaled(f, xk::String, d::Int, σ::Q, bd::Builder)
             isone(c) || pushfirst!(fs, cterm(bd, c))     # one flat product (step IT sees d^(1/4))
             push!(ts, isempty(fs) ? cterm(bd, c) : length(fs) == 1 ? fs[1] : mk(bd, :*, fs...))
         end
-        length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     F = norm(f)
     F === nothing && return nothing
-    to_term(mulp(F, sconst(S(σ, Q(0)))))
+    return to_term(mulp(F, sconst(S(σ, Q(0)))))
 end
 
 # step CB: a rational function over B(√d) whose log part has residues of degree > 2 there (RootSums are over ℚ and
@@ -243,5 +247,5 @@ function integrate_sqrt_basis_split(el::Frac{UPoly{C}}, bd::Builder, verify::Boo
         push!(ans, G)
     end
     isempty(ans) && return nothing
-    length(ans) == 1 ? ans[1] : add_answers(bd, ans, string(bd.x))
+    return length(ans) == 1 ? ans[1] : add_answers(bd, ans, string(bd.x))
 end

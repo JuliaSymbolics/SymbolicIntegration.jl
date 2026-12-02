@@ -20,14 +20,14 @@
 θscale_poly(p::UPoly{C}, c::C) where {C} = UPoly{C}(C[p.c[k] * field_pow(c, k - 1) for k in eachindex(p.c)])
 function θinv(R::Frac{UPoly{C}}, c::C) where {C}       # R(c/θ)
     θ = xpoly(C)
-    frac(θinv_poly(R.num, c) * θ^degree(R.den), θinv_poly(R.den, c) * θ^degree(R.num))
+    return frac(θinv_poly(R.num, c) * θ^degree(R.den), θinv_poly(R.den, c) * θ^degree(R.num))
 end
 θscale(R::Frac{UPoly{C}}, c::C) where {C} = frac(θscale_poly(R.num, c), θscale_poly(R.den, c))
 # R(c/θ) == σ R and R(cθ) == R, as cross products (no gcd: the gcds of `frac` over a constant field with seven
 # parameters took minutes, sample 3:473)
 function θinv_is(R::Frac{UPoly{C}}, c::C, σ::Int) where {C}
     θ = xpoly(C)
-    θinv_poly(R.num, c) * θ^degree(R.den) * R.den == scale(cfromQ(C, Q(σ)), R.num * θinv_poly(R.den, c) * θ^degree(R.num))
+    return θinv_poly(R.num, c) * θ^degree(R.den) * R.den == scale(cfromQ(C, Q(σ)), R.num * θinv_poly(R.den, c) * θ^degree(R.num))
 end
 θscale_is(R::Frac{UPoly{C}}, c::C) where {C} = θscale_poly(R.num, c) * R.den == R.num * θscale_poly(R.den, c)
 
@@ -44,20 +44,20 @@ function sym_laurent_to_s(M::UPoly{C}, sh::Int) where {C}
         out = out + scale(2 * a(j), Tc)
         Tm, Tc = Tc, scale(cfromQ(C, Q(2)), xpoly(C)) * Tc - Tm
     end
-    out
+    return out
 end
 # h(θ) with h(1/θ) = h(θ) as a rational function of s = (θ + 1/θ)/2
 function sym_to_s(h::Frac{UPoly{C}}) where {C}
     Dr = θinv_poly(h.den, one(C))
     P = sym_laurent_to_s(h.num * Dr, degree(h.den))
     Qd = sym_laurent_to_s(h.den * Dr, degree(h.den))
-    (P === nothing || Qd === nothing) ? nothing : frac(P, Qd)
+    return (P === nothing || Qd === nothing) ? nothing : frac(P, Qd)
 end
 # R(θ) = R̃(θ²): g(s) = R̃((1 + is)/(1 - is))/(1 + s²)
 function tan_to_s(R::Frac{UPoly{C}}) where {C}
     N, D = R.num, R.den
     par(p) = all(k -> iszero(p.c[k]) || iseven(k - 1), eachindex(p.c)) ? 0 :
-             all(k -> iszero(p.c[k]) || isodd(k - 1), eachindex(p.c)) ? 1 : nothing
+        all(k -> iszero(p.c[k]) || isodd(k - 1), eachindex(p.c)) ? 1 : nothing
     pn, pd = par(N), par(D)
     (pn === nothing || pn != pd) && return nothing
     half(p) = [p.c[k] for k in (1 + pn):2:length(p.c)]   # coefficients of ζ^0, ζ^1, … in p/θ^pn
@@ -67,14 +67,14 @@ function tan_to_s(R::Frac{UPoly{C}}) where {C}
     P = UPoly{C}
     ap, am = P(C[one(C), I]), P(C[one(C), -I])
     hom(cs) = sum(scale(cs[k + 1], ap^k * am^(n - k)) for k in 0:(length(cs) - 1))
-    frac(hom(nc), hom(dc) * P(C[one(C), zero(C), one(C)]))
+    return frac(hom(nc), hom(dc) * P(C[one(C), zero(C), one(C)]))
 end
 
 # x-jump coefficient of an atan argument p(s) at s = ±∞ (Σ c σ for odd degree), as a real sign
 function atan_infinity_sign(p::Frac, sg = c -> Int(real_sign(c)))
     d = degree(p.num) - degree(p.den)
     (d > 0 && isodd(d)) || return 0
-    sg(lc(p.num) / lc(p.den))                           # nothing: undecided (a parameter, step SY)
+    return sg(lc(p.num) / lc(p.den))                           # nothing: undecided (a parameter, step SY)
 end
 
 function bioche(f, x; build = nothing, lift = nothing)
@@ -195,7 +195,7 @@ function bioche(f, x; build = nothing, lift = nothing)
         (r === nothing || r isa IntegralWithRootSums || HALF_ANGLE_FORMS[] > 0) || return r
     end
     # each log argument has constant sign on the range: log(-w) where it is negative (at s = 0)
-    logs = Tuple{RC,UPoly{RC}}[]
+    logs = Tuple{RC, UPoly{RC}}[]
     for (c, w) in res.logs
         if realpoles                                     # (step TP) a log argument with real roots: (c/2) log w²
             nw = real_root_count(w, nothing, nothing, sg)
@@ -247,8 +247,14 @@ function bioche(f, x; build = nothing, lift = nothing)
             if kind === :half                            # jumps of the atans at u = π (not of the step PQ terms)
                 corr = tan_jump_terms(bd, bs, res, sg)
                 corr === nothing && return nothing
-                isempty(corr) || (E = mk(bd, :+, E, mk(bd, :*, length(corr) == 1 ? corr[1] : mk(bd, :+, corr...),
-                                                       mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut)))))))
+                isempty(corr) || (
+                    E = mk(
+                        bd, :+, E, mk(
+                            bd, :*, length(corr) == 1 ? corr[1] : mk(bd, :+, corr...),
+                            mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut))))
+                        )
+                    )
+                )
             end
             return with_rootsums(bd, E, rss)
         end
@@ -284,8 +290,12 @@ function bioche(f, x; build = nothing, lift = nothing)
         parts = Any[to_term(bs, res)]
         corr = tan_jump_terms(bd, bs, res, sg)
         corr === nothing && return nothing
-        isempty(corr) || push!(parts, mk(bd, :*, length(corr) == 1 ? corr[1] : mk(bd, :+, corr...),
-                                         mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut))))))
+        isempty(corr) || push!(
+            parts, mk(
+                bd, :*, length(corr) == 1 ? corr[1] : mk(bd, :+, corr...),
+                mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut))))
+            )
+        )
         iszero(clc) || push!(parts, mk(bd, :*, cterm(bs, -clc / cfromQ(RC, Q(2))), mk(bd, :log, mk(bd, :^, cos_t, bd.lift(2)))))
         return IntegralWithRootSums(length(parts) == 1 ? parts[1] : mk(bd, :+, parts...), trs, xk)
     end
@@ -296,7 +306,7 @@ function bioche(f, x; build = nothing, lift = nothing)
     corr === nothing && return nothing
     isempty(corr) && return term
     cc = length(corr) == 1 ? corr[1] : mk(bd, :+, corr...)
-    mk(bd, :+, term, mk(bd, :*, cc, mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut))))))
+    return mk(bd, :+, term, mk(bd, :*, cc, mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, mk(bd, :tan, ut))))))
 end
 
 # the jumps of G(tan u) where tan u = ±∞: coefficient terms J with correction J·(u - atan(tan u))
@@ -327,7 +337,7 @@ function tan_jump_terms(bd::Builder, bs::Builder, res::RationalIntegral, sg = c 
             end
         end
     end
-    corr
+    return corr
 end
 
 # step TW: R(θ) with θ = (1 + is)/(1 - is), times 2/(1 + s²), as an element of C(s)
@@ -339,7 +349,7 @@ function half_to_s(R::Frac{UPoly{C}}) where {C}
     dn, dd = degree(R.num), degree(R.den)
     N, Dn = hom(R.num), hom(R.den)                      # R(θ) = N/Dn · b^(dd - dn)
     N, Dn = dd >= dn ? (N * b^(dd - dn), Dn) : (N, Dn * b^(dn - dd))
-    frac(scale(cfromQ(C, Q(2)), N), Dn * P(C[one(C), zero(C), one(C)]))
+    return frac(scale(cfromQ(C, Q(2)), N), Dn * P(C[one(C), zero(C), one(C)]))
 end
 
 # step TQ2: ∫ g(s) ds (s = tan u, u = k x) by the full route in Expr (g's parameters as symbols), s = tan u put back,
@@ -352,7 +362,7 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
     sk = "s_tan"
     bx = Builder(expr_build, identity, Symbol(sk), T.consts)
     pt(p) = isempty(p.c) ? 0 : mk(bx, :+, (iszero(c) ? 0 : mk(bx, :*, cterm(bx, c), mk(bx, :^, Symbol(sk), j - 1)) for (j, c) in enumerate(p.c))...)
-    leaves = Dict{String,Any}()
+    leaves = Dict{String, Any}()
     toexpr(t) = safe_iscall(t) && !isempty(arguments(t)) ?
         Expr(:call, opname(operation(t)), (toexpr(a) for a in arguments(t))...) :
         (t isa Symbol || t isa Number) ? t : (s = term_to_expr(t); s isa Symbol && (leaves[string(s)] = t); s)
@@ -372,10 +382,10 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
     # a = 0.8 makes p complex: 1/(a + cos u) by s = tan(u/2), half)
     # (the parameters: the symbols of G other than s, as Expr leaves; `leaves` only holds the user's non-Symbol leaves)
     syms!(acc, t) = t isa Symbol ? (t in (Symbol(sk), :π, :pi, :ℯ, :im) || push!(acc, string(t)); acc) :
-                    t isa Expr ? (foreach(a -> syms!(acc, a), t.head === :call ? t.args[2:end] : t.args); acc) : acc
+        t isa Expr ? (foreach(a -> syms!(acc, a), t.head === :call ? t.args[2:end] : t.args); acc) : acc
     names = sort!(unique([syms!(String[], G); [string(l) for l in keys(leaves)]]))
     function evat(vals)
-        function e(t, s0)
+        return function e(t, s0)
             if t isa Expr && t.head === :call
                 return op_function(t)((e(a, s0) for a in t.args[2:end])...)
             end
@@ -399,7 +409,7 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
         j === nothing && return Any[t]
         rest = Any[fs[i] for i in eachindex(fs) if i != j]
         prod(u) = (u isa Expr && u.head === :call && u.args[1] === :*) ? u.args[2:end] : Any[u]
-        Any[w for v in flat(fs[j]) for w in flat(Expr(:call, :*, rest..., prod(v)...))]
+        return Any[w for v in flat(fs[j]) for w in flat(Expr(:call, :*, rest..., prod(v)...))]
     end
     terms = flat(G)
     J = Any[]
@@ -417,20 +427,22 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
         vp, vm = nothing, nothing
         # (increasing values, then decreasing ones: 1/(a + b cos u) has √(a² - b²) when the oracle says a > b)
         n = length(names)
-        for vals in ([0.5 + 0.3j for j in 1:n], [2.0 + 1.7j for j in 1:n], [5.0 + 3.1j for j in 1:n],
-                     [0.5 + 0.3(n + 1 - j) for j in 1:n], [2.0 + 1.7(n + 1 - j) for j in 1:n], [5.0 + 3.1(n + 1 - j) for j in 1:n])
+        for vals in (
+                [0.5 + 0.3j for j in 1:n], [2.0 + 1.7j for j in 1:n], [5.0 + 3.1j for j in 1:n],
+                [0.5 + 0.3(n + 1 - j) for j in 1:n], [2.0 + 1.7(n + 1 - j) for j in 1:n], [5.0 + 3.1(n + 1 - j) for j in 1:n],
+            )
             a, b = try
                 e = evat(vals)
-                e(p, 1e8), e(p, -1e8)
+                e(p, 1.0e8), e(p, -1.0e8)
             catch
                 continue
             end
-            (abs(imag(a)) <= 1e-8 * abs(a) && abs(imag(b)) <= 1e-8 * abs(b)) || continue
+            (abs(imag(a)) <= 1.0e-8 * abs(a) && abs(imag(b)) <= 1.0e-8 * abs(b)) || continue
             vp, vm = real(a), real(b)
             break
         end
         vp === nothing && return nothing
-        (abs(vp) > 1e4 && abs(vm) > 1e4) || return nothing
+        (abs(vp) > 1.0e4 && abs(vm) > 1.0e4) || return nothing
         σ = (Int(sign(vp)) - Int(sign(vm))) // 2
         σ == 0 || push!(J, σ == 1 ? (isempty(c) ? 1 : length(c) == 1 ? c[1] : Expr(:call, :*, c...)) : Expr(:call, :*, σ, c...))
     end
@@ -441,10 +453,10 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
     function back(ex)
         ex === Symbol(sk) && return st
         ex isa Symbol && return haskey(leaves, string(ex)) ? leaves[string(ex)] : ex === :ℯ ? mk(bd, :exp, bd.lift(1)) :
-                                ex in (:π, :pi) ? bd.lift(π) : ex
+            ex in (:π, :pi) ? bd.lift(π) : ex
         ex isa Number && return ex isa Rational ? cterm(bd, Q(ex)) : bd.lift(ex)
         (ex isa Expr && ex.head === :call) || return ex
-        bd.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
+        return bd.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
     end
     H = back(G)
     if !isempty(J)
@@ -452,7 +464,7 @@ function bioche_tan_full(f, x, gq, k, T; build = nothing, lift = nothing, half::
         H = mk(bd, :+, H, mk(bd, :*, K, mk(bd, :+, ut, mk(bd, :*, bd.lift(-1), mk(bd, :atan, st)))))
     end
     numeric_antiderivative(f, H, xk) || return nothing
-    H
+    return H
 end
 
 # step LP: parameters that are only linear coefficients, f = f₀ + A f₁ (A free of f₀, f₁; recursively in B, C, …), split
@@ -463,9 +475,9 @@ end
 function integrate_linear_params(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
-    params = Dict{String,Any}()
+    params = Dict{String, Any}()
     function gather(t)
-        if safe_iscall(t) && !isempty(arguments(t))
+        return if safe_iscall(t) && !isempty(arguments(t))
             foreach(gather, arguments(t))
         elseif has_param_not_i(t, xk)
             params[string(t)] = t
@@ -505,7 +517,7 @@ function integrate_linear_params(f, x; build = nothing, lift = nothing, verify::
             d(c) = c === nothing ? nothing : mk(bd, :/, c, as[2])
             return (d(r[1]), d(r[2]))
         end
-        :fail
+        return :fail
     end
     # [(coefficient: a product of parameters or nothing for 1, part)]
     function lsplit(g, ps)
@@ -520,7 +532,7 @@ function integrate_linear_params(f, x; build = nothing, lift = nothing, verify::
                 push!(out, (c === nothing ? p : mk(bd, :*, p, c), h))
             end
         end
-        out
+        return out
     end
     parts = lsplit(f, sort!(collect_keys(params)))
     length(parts) > 1 || return nothing
@@ -536,6 +548,6 @@ function integrate_linear_params(f, x; build = nothing, lift = nothing, verify::
         F isa IntegralWithRootSums && return nothing
         push!(terms, c === nothing ? F : mk(bd, :*, c, F))
     end
-    length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
+    return length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
 end
 collect_keys(d::Dict) = collect(keys(d))

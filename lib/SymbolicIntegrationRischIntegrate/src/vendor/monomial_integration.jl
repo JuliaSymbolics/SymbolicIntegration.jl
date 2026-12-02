@@ -16,8 +16,8 @@
 # ---------------------------------------------------------------------------
 struct ElemIntegral{C}
     v::Any                              # rational part, element of Kᵢ
-    logs::Vector{Tuple{C,Any}}          # (c, w):  c * log(w),  c ∈ C
-    atans::Vector{Tuple{C,Any}}         # (c, u):  c * atan(u), u ∈ C(x) (base level only)
+    logs::Vector{Tuple{C, Any}}          # (c, w):  c * log(w),  c ∈ C
+    atans::Vector{Tuple{C, Any}}         # (c, u):  c * atan(u), u ∈ C(x) (base level only)
     quads::Vector{Any}                  # TowerQuadLog / TowerQuadAtan (C = ℚ only)
 end
 ElemIntegral(v, logs, atans) = ElemIntegral(v, logs, atans, Any[])
@@ -51,7 +51,7 @@ struct ExtQuadPair
     a::Any                 # ∈ ℚ(i)(√d)
     W::Any                 # monic in θ, element of T2 at the level it was found
 end
-galois_d(c::QSB{d,B}) where {d,B} = QSB{d,B}(c.a, -c.b)
+galois_d(c::QSB{d, B}) where {d, B} = QSB{d, B}(c.a, -c.b)
 qs_down(c::QSB) = iszero(c.b) ? c.a :
     throw(RischError("a constant of ℚ(i)(√d) that should lie in ℚ(i) does not"))
 ext_corr(q::ExtQuadPair) = qs_down(q.a + galois_d(q.a)) * degree(q.W.num)   # 2α·deg W
@@ -71,7 +71,7 @@ function qi_split_sqrt(Δ::QI)
         s = qi_sqrt(Δ / QI(Q(d), Q(0)))
         s === nothing || return Int(d), s
     end
-    nothing
+    return nothing
 end
 
 # the pair of roots of the quadratic `rest` ∈ ℚ(i)[z] as an ExtQuadPair (and its exp correction
@@ -84,7 +84,7 @@ function ext_quad_terms(T::Tower, i::Int, A::UPoly, D::UPoly, dD::UPoly, rest::U
     dd, s = sp
     half = inv(QI(Q(2), Q(0)))
     α, β = -p1 * half, s * half
-    S = QSB{dd,QI}
+    S = QSB{dd, QI}
     φ(c) = S(c, zero(QI))
     T2 = change_constants(T, S, φ)
     K2 = T2.Ts[i]
@@ -92,7 +92,7 @@ function ext_quad_terms(T::Tower, i::Int, A::UPoly, D::UPoly, dD::UPoly, rest::U
     a = S(α, β)
     W = gcd(up(D), up(A) - scale(lconst(T2, a, i - 1), up(dD)))
     degree(W) > 0 || return nothing
-    ExtQuadPair(T2, a, frac(W))
+    return ExtQuadPair(T2, a, frac(W))
 end
 
 # the Stage 5a terms of a rational integral, as tower terms (U, V, u ∈ K₀ = ℚ(x))
@@ -124,8 +124,11 @@ function tower_quad_terms(T::Tower, i::Int, A::UPoly, D::UPoly, dD::UPoly, rest:
     S = QS{dd}
     φ(c) = cfromQ(S, c)                               # ℚ -> ℚ(√d)
     σ(c) = S(c.a, -c.b)                               # √d -> -√d
-    ψ(c) = iszero(c.b) ? c.a : throw(RischError(      # back to ℚ, on σ-invariant elements
-        "splitting a quadratic-residue gcd: a σ-invariant coefficient is not rational"))
+    ψ(c) = iszero(c.b) ? c.a : throw(
+            RischError(      # back to ℚ, on σ-invariant elements
+                "splitting a quadratic-residue gcd: a σ-invariant coefficient is not rational"
+            )
+        )
     T2 = change_constants(T, S, φ)
     K, K2 = T.Ts[i], T2.Ts[i]
     up(p) = UPoly{K2}(K2[change_constants(T, T2, c, φ) for c in p.c])
@@ -144,7 +147,7 @@ function tower_quad_terms(T::Tower, i::Int, A::UPoly, D::UPoly, dD::UPoly, rest:
         push!(Vc, change_constants(T2, T, (w - wσ) * inv2r, ψ))
     end
     U, V = UPoly{K}(Uc), UPoly{K}(Vc)
-    logs = Tuple{Q,Any}[]
+    logs = Tuple{Q, Any}[]
     quads = Any[]
     iszero(α) || push!(logs, (α, U * U - dd * (V * V)))
     if !iszero(V)
@@ -158,7 +161,7 @@ function tower_quad_terms(T::Tower, i::Int, A::UPoly, D::UPoly, dD::UPoly, rest:
             end
         end
     end
-    logs, quads
+    return logs, quads
 end
 
 # R(z) = res_θ(D, A - z·dD) ∈ K[z] (formal degree of A - z·dD: n = max(deg A, deg dD)) by evaluation
@@ -169,10 +172,10 @@ end
 # Over K = B(t₁, …, tₖ), K a rational function field, a constant multiple of R (callers need only its roots):
 # D, A, dD scaled into the ring B[t₁, …, tₖ] once, fraction-free resultants there (step FR) and no
 # division by the scale factors, whose gcds over K would cost more than the resultants.
-function residue_resultant(D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}) where {K<:TField}
+function residue_resultant(D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}) where {K <: TField}
     m, n = integral_multiplier(K, D.c), integral_multiplier(K, [A.c; dD.c])
     sc(p, c) = UPoly{K}(K[a * c for a in p.c])
-    residue_resultant(sc(D, m), sc(A, n), sc(dD, n), ff_resultant)
+    return residue_resultant(sc(D, m), sc(A, n), sc(dD, n), ff_resultant)
 end
 function residue_resultant(D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}, res = resultant) where {K}
     n = max(length(A.c), length(dD.c))
@@ -188,7 +191,7 @@ function residue_resultant(D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}, res = resulta
         push!(zs, z)
         push!(vs, res(D, B))
     end
-    interpolate(zs, vs)
+    return interpolate(zs, vs)
 end
 
 # the polynomial over K through the points (zs[k], vs[k]) (Newton divided differences)
@@ -201,7 +204,7 @@ function interpolate(zs::Vector{K}, vs::Vector{K}) where {K}
     for m in (length(zs) - 1):-1:1
         R = R * UPoly{K}(K[-zs[m], one(K)]) + UPoly{K}(K[c[m]])
     end
-    R
+    return R
 end
 
 # R(z) = res_θ(D, A - z δD) must have constant roots. Returns (logs, quads): logs are
@@ -242,7 +245,7 @@ function tower_tfree_factor(T::Tower{C}, i::Int, D::UPoly) where {C}
     (0 < degree(G) < degree(D)) || return nothing
     K = T.Ts[i]
     GL = UPoly{K}(K[map_constants(cands[1][1], T, c, lift_top(C), i - 1) for c in G.c])
-    iszero(rem(D, GL)) ? monic(GL) : nothing
+    return iszero(rem(D, GL)) ? monic(GL) : nothing
 end
 
 function residue_logs(T::Tower, i::Int, A::UPoly, D::UPoly)
@@ -261,24 +264,33 @@ function residue_logs(T::Tower, i::Int, A::UPoly, D::UPoly)
     K = T.Ts[i]
     dD = Dp(T, i, D)
     CT0 = ctype(T)
-    is_tfield(CT0) && ngens(CT0, D) > MAX_ROOTSUM_GENS && degree(D) > 2 && throw(RischNotImplemented(
-        "residues of a denominator of degree $(degree(D)) over more than $MAX_ROOTSUM_GENS symbolic constants"))
+    is_tfield(CT0) && ngens(CT0, D) > MAX_ROOTSUM_GENS && degree(D) > 2 && throw(
+        RischNotImplemented(
+            "residues of a denominator of degree $(degree(D)) over more than $MAX_ROOTSUM_GENS symbolic constants"
+        )
+    )
     # (over exactly MAX_ROOTSUM_GENS parameters, a high degree: the resultant takes minutes, step RB;
     # sample 1018: x⁶/((a + b x² + c x⁴) √(d + e x²)))
-    is_tfield(CT0) && ngens(CT0, D) >= MAX_ROOTSUM_GENS && degree(D) > MAX_RESIDUE_DEGREE4 && throw(RischNotImplemented(
-        "residues of a denominator of degree $(degree(D)) over $(ngens(CT0, D)) symbolic constants"))
+    is_tfield(CT0) && ngens(CT0, D) >= MAX_ROOTSUM_GENS && degree(D) > MAX_RESIDUE_DEGREE4 && throw(
+        RischNotImplemented(
+            "residues of a denominator of degree $(degree(D)) over $(ngens(CT0, D)) symbolic constants"
+        )
+    )
     Rz = residue_resultant(D, A, dD)
     iszero(Rz) && throw(RischError("zero resultant in the residue computation"))
     CT = ctype(T)
-    out = Tuple{CT,Any}[]
+    out = Tuple{CT, Any}[]
     quads = Any[]
     degree(Rz) <= 0 && return out, quads
     Rm = monic(Rz)
     qc = CT[]
     for c in Rm.c
         v = dconst_value(T, c)
-        v === nothing && throw(NotElementary(
-            "the residues of the integrand are not constants (residue criterion)"))
+        v === nothing && throw(
+            NotElementary(
+                "the residues of the integrand are not constants (residue criterion)"
+            )
+        )
         push!(qc, v)
     end
     Rq = UPoly{CT}(qc)
@@ -327,10 +339,13 @@ function residue_logs(T::Tower, i::Int, A::UPoly, D::UPoly)
         append!(quads, tower_root_sums(T, i, A, D, dD, rest))
         rest = one(rest)
     end
-    degree(rest) > 0 && throw(RischNotImplemented(
-        "the residues are algebraic constants of degree ≥ 2 over the constant field $CT " *
-        "(RootSum inside towers is implemented over ℚ and ℚ(i) only)"))
-    out, quads
+    degree(rest) > 0 && throw(
+        RischNotImplemented(
+            "the residues are algebraic constants of degree ≥ 2 over the constant field $CT " *
+                "(RootSum inside towers is implemented over ℚ and ℚ(i) only)"
+        )
+    )
+    return out, quads
 end
 
 # log(w) as an element of K_j (w ∈ K_j) up to a constant, when w'/w is a ℚ-combination of the log
@@ -342,8 +357,10 @@ function log_element(T::Tower, j::Int, w)
     K = T.Ts[j + 1]
     idx = [l for l in 1:j if T.levels[l].kind in (:exp, :log)]
     isempty(idx) && return nothing
-    basis = K[T.levels[l].kind === :exp ? liftto(T, D(T, l - 1, T.levels[l].arg), j) :
-                                          liftto(T, T.levels[l].dtheta.c[1], j) for l in idx]
+    basis = K[
+        T.levels[l].kind === :exp ? liftto(T, D(T, l - 1, T.levels[l].arg), j) :
+            liftto(T, T.levels[l].dtheta.c[1], j) for l in idx
+    ]
     r = solve_relation(T, D(T, j, w) / w, basis)
     r === nothing && return nothing
     q = reduce(lcm, denominator.(r); init = big(1))
@@ -362,7 +379,7 @@ function log_element(T::Tower, j::Int, w)
             res = res + lq(T, ρ, j) * liftto(T, theta(T, l), j)
         end
     end
-    dconst_value(T, R) === nothing ? nothing : res
+    return dconst_value(T, R) === nothing ? nothing : res
 end
 
 # ∫ p, p ∈ K[θ], θ = log(u): returns (q ∈ K[θ], logs (c, w ∈ K), atans, quads) with
@@ -380,8 +397,11 @@ function integrate_log_poly(T::Tower, i::Int, p::UPoly)
         # quadratic-irrational or ExtQuadPair term carries residues outside C, which b' (residues 0)
         # and c u'/u (residues in C) cannot produce; a SpecialTerm means ∫ lc(p) is not elementary.
         # At an atan level (step TA) the atan terms are what c θ' is made of, so they join the target.
-        ((isatan || isempty(r.atans)) && isempty(r.quads)) || throw(NotElementary(
-            "the integral of the coefficient of log^$n needs logarithms with residues outside the constant field"))
+        ((isatan || isempty(r.atans)) && isempty(r.quads)) || throw(
+            NotElementary(
+                "the integral of the coefficient of log^$n needs logarithms with residues outside the constant field"
+            )
+        )
         tgt = zero(K)                                   # Σ cⱼ wⱼ'/wⱼ, must equal c·u'/u
         rv = r.v
         for (cj, wj) in r.logs
@@ -419,8 +439,11 @@ function integrate_log_poly(T::Tower, i::Int, p::UPoly)
                     cv2 = iszero(tgt2) ? zero(ctype(T)) : dconst_value(T, tgt2 / Lθ)
                     cb = cv2 === nothing ? nothing : (cv2, rv2 - rv)
                 end
-                cb === nothing && throw(NotElementary(
-                    "the integral of the coefficient of log^$n involves logarithms other than log(u)"))
+                cb === nothing && throw(
+                    NotElementary(
+                        "the integral of the coefficient of log^$n involves logarithms other than log(u)"
+                    )
+                )
                 cv, bv = cb
                 rv = rv + bv
             end
@@ -434,8 +457,8 @@ function integrate_log_poly(T::Tower, i::Int, p::UPoly)
         p = p - Dp(T, i, qn)
         degree(p) < n || throw(RischError("polynomial reduction did not lower the degree"))
     end
-    logs = Tuple{ctype(T),Any}[]
-    atans = Tuple{ctype(T),Any}[]
+    logs = Tuple{ctype(T), Any}[]
+    atans = Tuple{ctype(T), Any}[]
     quads = Any[]
     if !iszero(p)
         r0 = integrate_el(T, i - 1, p.c[1])
@@ -444,7 +467,7 @@ function integrate_log_poly(T::Tower, i::Int, p::UPoly)
         append!(atans, r0.atans)
         append!(quads, r0.quads)
     end
-    q, logs, atans, quads
+    return q, logs, atans, quads
 end
 
 # c ∈ C and b ∈ K with tgt = c·L + b' (tgt, L log derivatives in K = Kⱼ), or nothing: the candidates for
@@ -462,30 +485,35 @@ function log_ratio_match(T::Tower, j::Int, tgt, L)
         end
         (isempty(rr.logs) && isempty(rr.atans) && isempty(rr.quads)) && return (c, rr.v)
     end
-    nothing
+    return nothing
 end
 
 function integrate_el(T::Tower, i::Int, f)::ElemIntegral
     if i == 0
         res = integrate_rational(f)
-        isempty(res.unresolved) || ctype(T) === Q || ctype(T) === QI || rational_tfield(ctype(T)) || throw(RischNotImplemented(
-            "the logarithmic part has residues of degree > 2 over the constant field $(ctype(T))"))
+        isempty(res.unresolved) || ctype(T) === Q || ctype(T) === QI || rational_tfield(ctype(T)) || throw(
+            RischNotImplemented(
+                "the logarithmic part has residues of degree > 2 over the constant field $(ctype(T))"
+            )
+        )
         quads = Any[tower_quad(q) for q in res.quads]
         for (rest, R, Dd) in res.unresolved, rs in root_sums(rest, R, Dd, "x")    # step RT
             push!(quads, BaseRootSum(rs, rootsum_derivative(rs)))
         end
-        return ElemIntegral(res.rational,
-                            Tuple{ctype(T),Any}[(c, frac(w)) for (c, w) in res.logs],
-                            Tuple{ctype(T),Any}[(c, u) for (c, u) in res.atans], quads)
+        return ElemIntegral(
+            res.rational,
+            Tuple{ctype(T), Any}[(c, frac(w)) for (c, w) in res.logs],
+            Tuple{ctype(T), Any}[(c, u) for (c, u) in res.atans], quads
+        )
     end
     lv = T.levels[i]
     K = T.Ts[i]
     P = UPoly{K}
     F = T.Ts[i + 1]
-    iszero(f) && return ElemIntegral(zero(F), Tuple{ctype(T),Any}[], Tuple{ctype(T),Any}[])
+    iszero(f) && return ElemIntegral(zero(F), Tuple{ctype(T), Any}[], Tuple{ctype(T), Any}[])
     δ(p) = Dp(T, i, p)
     A, Dn = f.num, f.den
-    laurent = Dict{Int,K}()
+    laurent = Dict{Int, K}()
     addl!(j::Int, α) = (laurent[j] = get(laurent, j, zero(K)) + α)
     θ = xpoly(K)
     if lv.kind === :exp
@@ -505,8 +533,8 @@ function integrate_el(T::Tower, i::Int, f)::ElemIntegral
     for (k, α) in enumerate(Qp.c)
         addl!(k - 1, α)
     end
-    logs = Tuple{ctype(T),Any}[]
-    atans = Tuple{ctype(T),Any}[]
+    logs = Tuple{ctype(T), Any}[]
+    atans = Tuple{ctype(T), Any}[]
     quads = Any[]
     corr = zero(ctype(T))
     if !iszero(R)
@@ -518,7 +546,7 @@ function integrate_el(T::Tower, i::Int, f)::ElemIntegral
                 px = exp_polylog(T, i, R, Dsf)
                 px === nothing && rethrow()
                 addl!(0, px[2])
-                Tuple{ctype(T),Any}[], Any[px[1]]
+                Tuple{ctype(T), Any}[], Any[px[1]]
             else
                 (e isa NotElementary && lv.kind === :log) || rethrow()
                 sp = special_log(T, i, R, Dsf)
@@ -527,7 +555,7 @@ function integrate_el(T::Tower, i::Int, f)::ElemIntegral
                     sps === nothing && rethrow()
                     sps
                 else
-                    Tuple{ctype(T),Any}[], Any[sp]         # li-type: c·e^p·Ei(k·log(u) + k·b) (Step 8a)
+                    Tuple{ctype(T), Any}[], Any[sp]         # li-type: c·e^p·Ei(k·log(u) + k·b) (Step 8a)
                 end
             end
         end
@@ -574,9 +602,12 @@ function integrate_el(T::Tower, i::Int, f)::ElemIntegral
             y = rde(T, i - 1, fj, α)
             if y === nothing                            # not elementary; try Ei / erf (Step 8a)
                 sp = special_exp(T, i, j, α)
-                sp === nothing && throw(NotElementary(
-                    "the Risch differential equation y' + $j·u'·y = a has no solution in the coefficient field, " *
-                    "so the coefficient of exp(u)^$j has no elementary integral"))
+                sp === nothing && throw(
+                    NotElementary(
+                        "the Risch differential equation y' + $j·u'·y = a has no solution in the coefficient field, " *
+                            "so the coefficient of exp(u)^$j has no elementary integral"
+                    )
+                )
                 y = sp[1]
                 append!(quads, sp[2])
             end
@@ -600,7 +631,7 @@ function integrate_el(T::Tower, i::Int, f)::ElemIntegral
         end
         iszero(corr) || (v = v - lconst(T, corr, i) * liftto(T, lv.arg, i))
     end
-    ElemIntegral(v, logs, atans, quads)
+    return ElemIntegral(v, logs, atans, quads)
 end
 
 # d/dx of the antiderivative, computed in the tower, must equal the integrand
@@ -611,7 +642,7 @@ function check_tower(T::Tower, L::Int, res::ElemIntegral, f)
         r = check_tower_images(T, L, res, f)
         r === nothing || return r
     end
-    check_tower_exact(T, L, res, f)
+    return check_tower_exact(T, L, res, f)
 end
 
 # step CK: the check with the parameters t₁, …, tₖ of the constants replaced by numbers (two points of `cimage`).
@@ -624,10 +655,12 @@ end
 # 50 s each (a first call of sin(a + log(c xⁿ) √(-1/(4n²)))² went from 18 s to 116 s, and CI from 25 to 90+ min)
 struct ImageUndefined <: Exception end
 Base.@nospecializeinfer function check_tower_images(@nospecialize(T::Tower), L::Int, @nospecialize(res::ElemIntegral), @nospecialize(f))
-    all(q -> q isa SpecialTerm || q isa BaseTerms || q isa TowerRootSum || q isa BaseRootSum || q isa TowerRealForm ||
-             q isa DilogTerm || q isa DilogPairTerm || q isa DilogQuadTerm || q isa DilogGroup || q isa DilogConjTerm ||
-             q isa ExpPolylogTerm,
-        res.quads) || return nothing
+    all(
+        q -> q isa SpecialTerm || q isa BaseTerms || q isa TowerRootSum || q isa BaseRootSum || q isa TowerRealForm ||
+            q isa DilogTerm || q isa DilogPairTerm || q isa DilogQuadTerm || q isa DilogGroup || q isa DilogConjTerm ||
+            q isa ExpPolylogTerm,
+        res.quads
+    ) || return nothing
     B = fbase(ctype(T))
     for k in (0, 1)
         φ(c) = (v = cimage(c, k); v === nothing ? throw(ImageUndefined()) : convert(B, v))
@@ -694,8 +727,8 @@ function check_tower_exact(T::Tower, L::Int, res::ElemIntegral, f)
             den = q.inverted ? e + u * u : one(u) + e * u * u
             tot = tot + lq(T, q.c * q.e, L) * D(T, L, u) / den
         elseif q isa SpecialTerm || q isa BaseTerms || q isa TowerRootSum || q isa BaseRootSum ||
-               q isa TowerRealForm || q isa DilogTerm || q isa DilogPairTerm || q isa DilogQuadTerm || q isa DilogGroup ||
-               q isa DilogConjTerm || q isa ExpPolylogTerm
+                q isa TowerRealForm || q isa DilogTerm || q isa DilogPairTerm || q isa DilogQuadTerm || q isa DilogGroup ||
+                q isa DilogConjTerm || q isa ExpPolylogTerm
             # stored exact derivatives (8a, T1, RT, RF)
             tot = tot + liftto(T, q.deriv, L)
         elseif q isa ExtQuadPair    # a W'/W + σ_d(a W'/W), computed over ℚ(i)(√d), read back in T
@@ -708,7 +741,7 @@ function check_tower_exact(T::Tower, L::Int, res::ElemIntegral, f)
             throw(RischError("unknown term $(typeof(q))"))
         end
     end
-    tot == f
+    return tot == f
 end
 
 function to_term(b::Builder, T::Tower, res::ElemIntegral)
@@ -779,5 +812,5 @@ function to_term(b::Builder, T::Tower, res::ElemIntegral)
         end
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

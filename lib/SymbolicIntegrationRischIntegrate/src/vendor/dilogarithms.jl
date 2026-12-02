@@ -44,7 +44,7 @@ struct DilogQuadTerm
     c::Any
     deriv::Any
 end
-qconj(x::QSB{D,B}) where {D,B} = QSB{D,B}(x.a, -x.b)
+qconj(x::QSB{D, B}) where {D, B} = QSB{D, B}(x.a, -x.b)
 
 # Step LF: θ = log u with u = l ∏ (x - rⱼ)^eⱼ (rⱼ ∈ ℚ, more than one factor, l put into a factor with eⱼ = ±1; log(t² - 1)
 # after t = √(1 + x), log((t² - 1)/(2t)) after the Euler substitution for √(x² + 1)): θ = Σ eⱼ log(x - rⱼ) where every x - rⱼ > 0, and each pole gives the terms above for each
@@ -78,7 +78,7 @@ end
 function dilog_factors(u::Frac{UPoly{C}}) where {C}
     (isone(u.den) && degree(u.num) == 1) && return [(u.num.c[2], u.num.c[1], 1)]
     C === Q || return nothing
-    out = Tuple{Any,Any,Int}[]
+    out = Tuple{Any, Any, Int}[]
     dd = nothing
     for (P0, sgn) in ((u.num, 1), (u.den, -1)), (g, m) in squarefree(monic(P0))
         degree(g) == 0 && continue
@@ -109,7 +109,7 @@ function dilog_factors(u::Frac{UPoly{C}}) where {C}
     if dd !== nothing                                   # all over ℚ(√d)
         S = QS{Int(dd)}
         toS(v) = v isa Q ? S(v, Q(0)) : v
-        out = Tuple{Any,Any,Int}[(toS(a), toS(b), e) for (a, b, e) in out]
+        out = Tuple{Any, Any, Int}[(toS(a), toS(b), e) for (a, b, e) in out]
     end
     # the leading coefficient l into a factor with exponent ±1: l (x - r) = l x - l r, (x - r)⁻¹/l = (l x - l r)⁻¹
     l = lc(u.num) / lc(u.den)
@@ -119,7 +119,7 @@ function dilog_factors(u::Frac{UPoly{C}}) where {C}
         a, b, e = out[j]
         out[j] = (a * l, b * l, e)
     end
-    out
+    return out
 end
 
 function dilog_split(T::Tower, i::Int, p::UPoly)
@@ -141,7 +141,7 @@ function dilog_split(T::Tower, i::Int, p::UPoly)
         any(isnothing, ts) && return
         simple = simple + rs
         dv = liftto(T, rs, 1) * θ
-        push!(terms, single ? ts[1](dv) : DilogGroup(Any[t(nothing) for t in ts], dv))
+        return push!(terms, single ? ts[1](dv) : DilogGroup(Any[t(nothing) for t in ts], dv))
     end
     # a pole c of order μ ≥ 2: the parts cⱼ/(x - c)ʲ, j ≥ 2, by parts, θ cⱼ/(x - c)ʲ = (Eⱼ θ)′ - Eⱼ θ′ with
     # Eⱼ = -cⱼ/((j - 1)(x - c)^(j-1)): Eⱼ θ joins the answer (`extra`), -Eⱼ θ′ the rational coefficient (`rat0`)
@@ -181,9 +181,11 @@ function dilog_split(T::Tower, i::Int, p::UPoly)
         end
         iszero(ρ) && continue
         # K = a c + b = 0, log(a s)/s: elementary for one factor (the normal algorithm), ½ log²(a s) in a group
-        add!((a, b, e) -> (a isa ConjFactor || (single && iszero(a * conv(c) + b))) ? nothing :
-                          (dv -> DilogTerm(conv(e * ρ), a, b, conv(c), dv)),
-             frac(UPoly{C}(C[ρ]), lin))
+        add!(
+            (a, b, e) -> (a isa ConjFactor || (single && iszero(a * conv(c) + b))) ? nothing :
+                (dv -> DilogTerm(conv(e * ρ), a, b, conv(c), dv)),
+            frac(UPoly{C}(C[ρ]), lin)
+        )
     end
     # pairs of poles c, c̄ = cr ± i ci: with r over ℚ the roots in ℚ(i) (the log's a, b may have parameters); over
     # ℚ(a, …) the quadratic factors of D1 with -Δ a square (atan(x - a): poles a ± i)
@@ -191,11 +193,13 @@ function dilog_split(T::Tower, i::Int, p::UPoly)
     function add_pair!(cr, ci, ρr, ρi)
         num_ = UPoly{C}(C[-two * (ρr * cr + ρi * ci), two * ρr])    # ρ/(x - c) + ρ̄/(x - c̄)
         den_ = UPoly{C}(C[cr * cr + ci * ci, -two * cr, one(C)])
-        add!((a, b, e) -> facS ? nothing :           # (complex poles with irrational log factors: not handled)
-                          a isa ConjFactor ?                # the pole is a root of the factor itself (step DC)
-                          ((C === Q && a.α == cr && a.b2 == ci * ci) ? (dv -> DilogConjTerm(QS{-1}(ρr, ρi), ci, a, e, dv)) : nothing) :
-                          (dv -> DilogPairTerm(cfromQ(C, Q(e)) * ρr, cfromQ(C, Q(e)) * ρi, a, b, cr, ci, dv)),
-             frac(num_, den_))
+        return add!(
+            (a, b, e) -> facS ? nothing :           # (complex poles with irrational log factors: not handled)
+                a isa ConjFactor ?                # the pole is a root of the factor itself (step DC)
+                ((C === Q && a.α == cr && a.b2 == ci * ci) ? (dv -> DilogConjTerm(QS{-1}(ρr, ρi), ci, a, e, dv)) : nothing) :
+                (dv -> DilogPairTerm(cfromQ(C, Q(e)) * ρr, cfromQ(C, Q(e)) * ρi, a, b, cr, ci, dv)),
+            frac(num_, den_)
+        )
     end
     rq(c) = C === Q ? c : crational(c)
     if all(c -> rq(c) !== nothing, D1.c) && all(c -> rq(c) !== nothing, r.num.c)
@@ -247,8 +251,10 @@ function dilog_split(T::Tower, i::Int, p::UPoly)
             γ = peval(toS(r.num), rt) / peval(toS(deriv(D1)), rt)
             iszero(γ) && continue
             num_ = UPoly{Q}(Q[-2 * (γ * qconj(rt)).a, 2γ.a])
-            add!((a, b, e) -> (a isa ConjFactor && a.α == -B0 / 2 && a.b2 == -Δ / 4) ?
-                              (dv -> DilogConjTerm(γ, sc, a, e, dv)) : nothing, frac(num_, g))
+            add!(
+                (a, b, e) -> (a isa ConjFactor && a.α == -B0 / 2 && a.b2 == -Δ / 4) ?
+                    (dv -> DilogConjTerm(γ, sc, a, e, dv)) : nothing, frac(num_, g)
+            )
         end
     end
     if C === Q
@@ -268,13 +274,15 @@ function dilog_split(T::Tower, i::Int, p::UPoly)
             ρc, cc = qconj(ρ), qconj(rt)
             num_ = UPoly{Q}(Q[-(ρ * cc + ρc * rt).a, (ρ + ρc).a])
             toSd(v) = v isa QSB ? v : Sd(v, Q(0))
-            add!((a, b, e) -> ((facS && !(a isa Sd)) || a isa ConjFactor) ? nothing :     # (factors over another ℚ(√d′))
-                              (dv -> DilogQuadTerm(Sd(Q(e), Q(0)) * ρ, toSd(a), toSd(b), rt, dv)), frac(num_, g))
+            add!(
+                (a, b, e) -> ((facS && !(a isa Sd)) || a isa ConjFactor) ? nothing :     # (factors over another ℚ(√d′))
+                    (dv -> DilogQuadTerm(Sd(Q(e), Q(0)) * ρ, toSd(a), toSd(b), rt, dv)), frac(num_, g)
+            )
         end
     end
     (isempty(terms) && iszero(extra)) && return nothing
     P = typeof(p)
-    (P(eltype(p.c)[p.c[1] + liftto(T, rat0, i - 1), r - simple]), terms, P(eltype(p.c)[zero(eltype(p.c)), liftto(T, extra, i - 1)]))
+    return (P(eltype(p.c)[p.c[1] + liftto(T, rat0, i - 1), r - simple]), terms, P(eltype(p.c)[zero(eltype(p.c)), liftto(T, extra, i - 1)]))
 end
 
 # the sign of a constant when it is proven (a rational, or the caller's oracle), else nothing
@@ -305,14 +313,18 @@ function dilog_term(b::Builder, q::DilogTerm)
     if Kpos
         L = li(mk(b, :*, cterm(b, -q.a / K), st))
         core = isone(K) ? mk(b, :*, b.lift(-1), L) :           # log K · ½ log(s²) - Li₂(-a s/K)
-               mk(b, :+, mk(b, :*, cterm(b, Q(1) // 2), mk(b, :log, cterm(b, K)), mk(b, :log, mk(b, :^, st, b.lift(2)))),
-                  mk(b, :*, b.lift(-1), L))
+            mk(
+                b, :+, mk(b, :*, cterm(b, Q(1) // 2), mk(b, :log, cterm(b, K)), mk(b, :log, mk(b, :^, st, b.lift(2)))),
+                mk(b, :*, b.lift(-1), L)
+            )
     else
         as = isone(q.a) ? st : mk(b, :*, cterm(b, q.a), st)
-        core = mk(b, :+, mk(b, :*, cterm(b, Q(1) // 2), mk(b, :^, mk(b, :log, as), b.lift(2))),
-                  li(mk(b, :/, cterm(b, -K), as)))
+        core = mk(
+            b, :+, mk(b, :*, cterm(b, Q(1) // 2), mk(b, :^, mk(b, :log, as), b.lift(2))),
+            li(mk(b, :/, cterm(b, -K), as))
+        )
     end
-    isone(q.ρ) ? core : mk(b, :*, cterm(b, q.ρ), core)
+    return isone(q.ρ) ? core : mk(b, :*, cterm(b, q.ρ), core)
 end
 
 qs_float(x::QS{D}) where {D} = Float64(x.a) + Float64(x.b) * sqrt(Float64(D))
@@ -339,8 +351,10 @@ function dilog_conj_term(b::Builder, q::DilogConjTerm)
     mΦ = mk(b, :*, b.lift(-1), Φ)
     sq(t) = mk(b, :^, t, b.lift(2))
     neg(t) = mk(b, :*, b.lift(-1), t)
-    ReS = mk(b, :+, half(mk(b, :+, sq(A), neg(sq(Θ)))), mk(b, :*, A, Bw), mk(b, :*, Θ, Φ),
-             mk(b, :ReLi, b.lift(2), ρ, mΦ))
+    ReS = mk(
+        b, :+, half(mk(b, :+, sq(A), neg(sq(Θ)))), mk(b, :*, A, Bw), mk(b, :*, Θ, Φ),
+        mk(b, :ReLi, b.lift(2), ρ, mΦ)
+    )
     ImS = mk(b, :+, mk(b, :*, A, Θ), mk(b, :*, A, Φ), neg(mk(b, :*, Θ, Bw)), mk(b, :ImLi, b.lift(2), ρ, mΦ))
     γr = q.γ.a * q.e
     γi_q = q.γ.b * q.e / q.s                            # Im γ = γ.b √|D| = (γ.b/s) β
@@ -348,11 +362,13 @@ function dilog_conj_term(b::Builder, q::DilogConjTerm)
     sc(c, t) = isone(c) ? t : mk(b, :*, cterm(b, c), t)
     iszero(γr) || push!(ts, sc(2γr, ReS))
     iszero(γi_q) || push!(ts, m === nothing ? mk(b, :*, cterm(b, -2γi_q), βt, ImS) : sc(-2γi_q * m, ImS))
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 dilog_quad_term(b::Builder, q::DilogQuadTerm) =
-    mk(b, :+, dilog_term(b, DilogTerm(q.ρ, q.a, q.b, q.c, nothing)),
-              dilog_term(b, DilogTerm(qconj(q.ρ), q.a, q.b, qconj(q.c), nothing)))
+    mk(
+    b, :+, dilog_term(b, DilogTerm(q.ρ, q.a, q.b, q.c, nothing)),
+    dilog_term(b, DilogTerm(qconj(q.ρ), q.a, q.b, qconj(q.c), nothing))
+)
 
 function dilog_pair_term(b::Builder, q::DilogPairTerm)
     C = typeof(q.a)
@@ -385,9 +401,9 @@ function dilog_pair_term(b::Builder, q::DilogPairTerm)
     sKi = Kir !== nothing ? Int(sign(Kir)) : proven_sign(Ki, b.consts)
     # -sgn(Ki) π/2; sgn(Ki) = Ki/√(Ki²) when not proven (exact for every real Ki: sample 2418, acot(c + d coth))
     hp = sKi !== nothing ? mk(b, :*, cterm(b, Q(-sKi, 2)), b.lift(π)) :
-         mk(b, :*, cterm(b, Q(-1, 2)), mk(b, :/, cterm(b, Ki), mk(b, :sqrt, mk(b, :^, cterm(b, Ki), b.lift(2)))), b.lift(π))
+        mk(b, :*, cterm(b, Q(-1, 2)), mk(b, :/, cterm(b, Ki), mk(b, :sqrt, mk(b, :^, cterm(b, Ki), b.lift(2)))), b.lift(π))
     φt = iszero(Kr) ? hp : mk(b, :+, mk(b, :atan, cterm(b, Kr / Ki)), hp)
     iszero(ρr) || push!(ts, sc(cfromQ(C, Q(2)) * ρr, mk(b, :ReLi, b.lift(2), ρt, φt)))
     iszero(ρi) || push!(ts, sc(cfromQ(C, Q(-2)) * ρi, mk(b, :ImLi, b.lift(2), ρt, φt)))
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

@@ -65,7 +65,7 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
             isempty(args) && return t
             rp = radical_parts(t)
             (rp !== nothing && string(rp[2]) == string(ut0)) && return mk(b1, :^, vt, b1.lift(-rp[1]))
-            b1.build(op_function(t), (recip(a) for a in args)...)
+            return b1.build(op_function(t), (recip(a) for a in args)...)
         end
         return try
             risch_integrate(recip(f), x; build = b1.build, lift = b1.lift, verify = verify)
@@ -86,7 +86,7 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
         # else √(∓D/A) as an opaque constant (`(:sqrt, r)`), the sign positive at the parameter values
         function quad_form(sg, s)
             sg == 1 && return (s, h, D, frac(QX(Q[1, 0, 1])))
-            pos(D) ? (s, h, D, frac(QX(Q[1, 0, -1]))) : (s, h, -D, frac(QX(Q[-1, 0, 1])))
+            return pos(D) ? (s, h, D, frac(QX(Q[1, 0, -1]))) : (s, h, -D, frac(QX(Q[-1, 0, 1])))
         end
         for sg in (-1, 1)
             s = csqrt(sg == -1 ? -D / A : D / A)
@@ -117,8 +117,8 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
         κ0 = co(N, 2) / co(Dn, 2)
         neg = csqrt(κ0) === nothing && (csqrt(-κ0) !== nothing || !pos(κ0))
         sh = neg ?
-             (xD - xN, xN, -κ0, frac(QX(Q[0, 1]), QX(Q[1, -1]))) :
-             (xD - xN, xN, κ0, frac(QX(Q[0, 1]), QX(Q[-1, 1])))
+            (xD - xN, xN, -κ0, frac(QX(Q[0, 1]), QX(Q[1, -1]))) :
+            (xD - xN, xN, κ0, frac(QX(Q[0, 1]), QX(Q[-1, 1])))
     elseif isone(Dn) && degree(N) == 1                  # n₁x + n₀ = u with s = 1/n₁: κ = 1
         sh = (inv(co(N, 2)), -co(N, 1) / co(N, 2), one(C), frac(QX(Q[0, 1])))
     end
@@ -155,11 +155,11 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
     function κpow(e)                                    # κ^e as a term
         k = 2 * e
         # κ^(k/2) = |σ|^k: for odd k, |σ| = √(σ²) (the sign of σ depends on the order of the parameters)
-        κe = if σ !== nothing && isone(denominator(k))
+        return κe = if σ !== nothing && isone(denominator(k))
             kk = Int(numerator(k))
             sr = crational(σ)
             aσ = sr !== nothing ? cterm(b0, abs(sr)) : iseven(kk) ? cterm(b0, σ) :
-                 mk(b0, :sqrt, mk(b0, :^, cterm(b0, σ), b0.lift(2)))
+                mk(b0, :sqrt, mk(b0, :^, cterm(b0, σ), b0.lift(2)))
             kk == 1 ? aσ : mk(b0, :^, aσ, b0.lift(kk))
         elseif isone(denominator(k))
             # (√κ as in s = √(D/A), not κ^(1/2): the two would be independent constants of the tower, and
@@ -182,7 +182,7 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
     end
     function radval(e)                                  # κ^e R(x)^e as a term
         Re = isone(e * 2) ? mk(b0, :sqrt, Rt) : mk(b0, :^, Rt, b0.lift(e))
-        isone(κ) ? Re : mk(b0, :*, κpow(e), Re)         # (κ = 1: no factor 1^e)
+        return isone(κ) ? Re : mk(b0, :*, κpow(e), Re)         # (κ = 1: no factor 1^e)
     end
     sone = !(s isa Tuple) && isone(s)
     sx = sone ? b0.x : mk(b0, :*, st, b0.x)
@@ -193,7 +193,7 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
         isempty(args) && return t
         rp = radical_parts(t)
         (rp !== nothing && string(rp[2]) == string(ut0)) && return radval(rp[1])
-        b0.build(op_function(t), (walk(a) for a in args)...)
+        return b0.build(op_function(t), (walk(a) for a in args)...)
     end
     g = mk(b0, :*, walk(f), st)                         # f(s x + h) · s
     # the factors free of x out (√κ and s, also inside a denominator: x²/((1 + 2x²)√(c + d x²)) gives
@@ -218,9 +218,11 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
         G2 === nothing && (PR_ROOTSUM[] = true)
         G2 === nothing || (G = G2)
     end
-    cg === nothing || (G = G isa IntegralWithRootSums ?
-        IntegralWithRootSums(mk(b0, :*, cg, G.elementary), Any[ScaledRootSum(cg, rs) for rs in G.rootsums], G.var) :
-        mk(b0, :*, cg, G))
+    cg === nothing || (
+        G = G isa IntegralWithRootSums ?
+            IntegralWithRootSums(mk(b0, :*, cg, G.elementary), Any[ScaledRootSum(cg, rs) for rs in G.rootsums], G.var) :
+            mk(b0, :*, cg, G)
+    )
     xh = iszero(h) ? b0.x : mk(b0, :+, b0.x, mk(b0, :*, b0.lift(-1), ht))
     back = sone ? xh : mk(b0, :/, xh, st)               # x ↦ (x - h)/s
     # the answer's radicals R(u)^e as the integrand's own u₀^e/κ^e (u₀ = κ R(u)): then G is an antiderivative by an
@@ -253,9 +255,9 @@ function integrate_param_radicals(f, x, rads; build = nothing, lift = nothing, v
                 return opname(operation(t)) === :asin ? at : mk(b0, :*, b0.lift(-1), at)    # (acos v = π/2 - asin v)
             end
         end
-        b0.build(op_function(t), (walk_back(a) for a in args)...)
+        return b0.build(op_function(t), (walk_back(a) for a in args)...)
     end
-    G isa IntegralWithRootSums ? subst_answer(G, walk_back, b0) : walk_back(G)
+    return G isa IntegralWithRootSums ? subst_answer(G, walk_back, b0) : walk_back(G)
 end
 
 # ---------------------------------------------------------------------------
@@ -277,7 +279,7 @@ function cterm_complex(b::Builder, c, gens)
     r, s = (c + σ) / two, (c - σ) / (two * cimag(C))
     iszero(s) && return cterm(b, r)
     it = isone(s) ? b.lift(im) : mk(b, :*, cterm(b, s), b.lift(im))
-    iszero(r) ? it : mk(b, :+, cterm(b, r), it)
+    return iszero(r) ? it : mk(b, :+, cterm(b, r), it)
 end
 
 # a fraction over ℚ(i)(…) as a term, its coefficients through cterm_complex (frac_term writes real ones only)
@@ -292,9 +294,9 @@ function frac_term_complex(b::Builder, f::Frac{UPoly{C}}, gens) where {C}
             ct = cterm_complex(b, c, gens)
             push!(ts, mon === nothing ? ct : isone(c) ? mon : mk(b, :*, ct, mon))
         end
-        isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+        return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
     end
-    isone(f.den) ? cpoly(f.num) : mk(b, :/, cpoly(f.num), cpoly(f.den))
+    return isone(f.den) ? cpoly(f.num) : mk(b, :/, cpoly(f.num), cpoly(f.den))
 end
 
 function real_radicand_retry(f, x, ut0, T, el; build = nothing, lift = nothing, verify::Bool = true)
@@ -313,9 +315,9 @@ function real_radicand_retry(f, x, ut0, T, el; build = nothing, lift = nothing, 
         if rp !== nothing && string(rp[2]) == us
             return rp[1] == Q(1) // 2 ? mk(b0, :sqrt, ur) : mk(b0, :^, ur, cterm(b0, rp[1]))
         end
-        b0.build(op_function(t), (walk(a) for a in args)...)
+        return b0.build(op_function(t), (walk(a) for a in args)...)
     end
-    try
+    return try
         risch_integrate(walk(f), x; build = b0.build, lift = b0.lift, verify = verify)
     catch e
         (e isa RischNotImplemented || e isa NotElementary) || rethrow()
@@ -341,7 +343,7 @@ function complex_rational_parts(g, xk::String, b0::Builder)
     two = cfromQ(C, Q(2))
     re, imp = (el + σel) * kc(inv(two)), (el - σel) * kc(inv(two * cimag(C)))
     b = Builder(b0.build, b0.lift, b0.x, T.consts)
-    (iszero(re) ? nothing : frac_term(b, re)), (iszero(imp) ? nothing : frac_term(b, imp))
+    return (iszero(re) ? nothing : frac_term(b, re)), (iszero(imp) ? nothing : frac_term(b, imp))
 end
 
 function integrate_complex_linear_radicals(f, x, rads, T, el; build = nothing, lift = nothing, verify::Bool = true)
@@ -411,7 +413,7 @@ function integrate_complex_linear_radicals(f, x, rads, T, el; build = nothing, l
         end
         as = Any[walk(a) for a in args]
         any(isnothing, as) && return nothing
-        b0.build(op_function(t), as...)
+        return b0.build(op_function(t), as...)
     end
     g = walk(f)
     g === nothing && return nothing
@@ -422,19 +424,21 @@ function integrate_complex_linear_radicals(f, x, rads, T, el; build = nothing, l
     G0 = n == 2 && has_param_not_i(g, xk) ? integrate_even_binomials(g, xk, b0) : nothing
     parts = G0 === nothing ? complex_rational_parts(g, xk, b0) : nothing
     G = G0 !== nothing ? G0 : try
-        if parts === nothing
-            risch_integrate(g, x; build = b0.build, lift = b0.lift, verify = verify)
+            if parts === nothing
+                risch_integrate(g, x; build = b0.build, lift = b0.lift, verify = verify)
         else
-            gr, gi = parts
-            Gs = Any[risch_integrate(h, x; build = b0.build, lift = b0.lift, verify = verify) for h in (gr, gi) if h !== nothing]
-            any(F -> F isa IntegralWithRootSums, Gs) && return nothing
-            Gi = gi === nothing ? nothing : isone(length(Gs)) ? Gs[1] : Gs[2]
-            Gi === nothing ? Gs[1] : (gr === nothing ? mk(b0, :*, b0.lift(im), Gi) :
-                                      mk(b0, :+, Gs[1], mk(b0, :*, b0.lift(im), Gi)))
+                gr, gi = parts
+                Gs = Any[risch_integrate(h, x; build = b0.build, lift = b0.lift, verify = verify) for h in (gr, gi) if h !== nothing]
+                any(F -> F isa IntegralWithRootSums, Gs) && return nothing
+                Gi = gi === nothing ? nothing : isone(length(Gs)) ? Gs[1] : Gs[2]
+                Gi === nothing ? Gs[1] : (
+                    gr === nothing ? mk(b0, :*, b0.lift(im), Gi) :
+                    mk(b0, :+, Gs[1], mk(b0, :*, b0.lift(im), Gi))
+                )
         end
     catch e
-        (e isa RischNotImplemented || e isa NotElementary) || rethrow()
-        return nothing
+            (e isa RischNotImplemented || e isa NotElementary) || rethrow()
+            return nothing
     end
     (G isa IntegralWithRootSums || has_special(G)) && return nothing
     root = n == 2 ? mk(b0, :sqrt, ut0) : mk(b0, :^, ut0, cterm(b0, Q(1) // n))
@@ -442,9 +446,9 @@ function integrate_complex_linear_radicals(f, x, rads, T, el; build = nothing, l
         safe_iscall(t) || return string(t) == xk ? root : t
         args = arguments(t)
         isempty(args) && return t
-        b0.build(op_function(t), (walk_back(a) for a in args)...)
+        return b0.build(op_function(t), (walk_back(a) for a in args)...)
     end
-    walk_back(G)
+    return walk_back(G)
 end
 
 # a parameter in t other than i (has_param counts the imaginary unit)
@@ -453,7 +457,7 @@ has_param_not_i(t, xk::String) = is_imag_unit(t) ? false :
 
 # a symbol other than the integration variable (a parameter) in t
 has_param(t, xk::String) = safe_iscall(t) && !isempty(arguments(t)) ? any(a -> has_param(a, xk), arguments(t)) :
-                           (string(t) != xk && leaf_rational(t) === nothing && !is_e_const(t) && !(string(t) in ("pi", "π")))
+    (string(t) != xk && leaf_rational(t) === nothing && !is_e_const(t) && !(string(t) in ("pi", "π")))
 
 # step SO: the caller's sign oracle, the `sign` keyword of `risch_integrate`. Called with a parameter
 # expression (a term built like the answer), it returns +1, -1, 0 or nothing (undecided). Every decision
@@ -465,9 +469,9 @@ struct SignOracle
     build::Any
     lift::Any
     x::Any
-    cache::Dict{Any,Union{Int,Nothing}}
+    cache::Dict{Any, Union{Int, Nothing}}
 end
-const SIGN_ORACLE = Base.ScopedValues.ScopedValue{Union{Nothing,SignOracle}}(nothing)
+const SIGN_ORACLE = Base.ScopedValues.ScopedValue{Union{Nothing, SignOracle}}(nothing)
 # the oracle's 0 for an expression that is not identically 0: a special case of the parameters. Not a
 # RischNotImplemented, which other methods catch to try theirs (that do not ask); `risch_integrate` turns
 # it into one.
@@ -476,7 +480,7 @@ struct SignOracleZero <: Exception
 end
 
 function oracle_ask(o::SignOracle, key, t)
-    get!(o.cache, key) do
+    return get!(o.cache, key) do
         s = o.f(t)
         s === nothing && return nothing
         s in (-1, 0, 1) || throw(ArgumentError("the sign oracle returned $s for $t: +1, -1, 0 or nothing expected"))
@@ -497,7 +501,7 @@ function oracle_sign(c, consts)
     end
     s = oracle_ask(o, (c, consts), t)
     s == 0 && throw(SignOracleZero("the sign oracle says $t = 0: a special case of the parameters"))
-    s
+    return s
 end
 # the oracle's sign of a term t in the parameters (built like the answer), or nothing (no oracle, undecided)
 function term_oracle_sign(t)
@@ -505,7 +509,7 @@ function term_oracle_sign(t)
     o === nothing && return nothing
     s = oracle_ask(o, string(t), t)
     s == 0 && throw(SignOracleZero("the sign oracle says $t = 0: a special case of the parameters"))
-    s
+    return s
 end
 # step SO, log arguments: with an oracle, each c·log(w) of the answer (a summand, w depending on x) becomes
 # log(-w) where the oracle says w < 0 (on the caller's domain, assumptions about x included): the same
@@ -519,7 +523,7 @@ function oracle_real_logs(t, bd::Builder, xk::String, o::SignOracle)
     sub(a) = oracle_real_logs(a, bd, xk, o)
     function rebuild(f, new)
         all(((a, b),) -> a === b, zip(args, new)) && return t
-        f(new...)
+        return f(new...)
     end
     if n === :+
         return rebuild((as...) -> mk(bd, :+, as...), Any[sub(a) for a in args])
@@ -534,7 +538,7 @@ function oracle_real_logs(t, bd::Builder, xk::String, o::SignOracle)
     elseif n === :log && length(args) == 1 && depends_on(args[1], xk)
         oracle_ask(o, string(args[1]), args[1]) == -1 && return mk(bd, :log, neg_term(bd, args[1]))
     end
-    t
+    return t
 end
 # -w as a term: the sign taken into a numerator, the terms of a sum or a rational factor
 function neg_term(bd::Builder, w)
@@ -549,7 +553,7 @@ function neg_term(bd::Builder, w)
     elseif (r = leaf_rational(w)) !== nothing
         return cterm(bd, -Q(r))
     end
-    mk(bd, :*, bd.lift(-1), w)
+    return mk(bd, :*, bd.lift(-1), w)
 end
 # the sign of the parameter g itself: -1 when the oracle says g < 0, else +1
 function oracle_sym_sign(g::ConstGen)
@@ -557,7 +561,7 @@ function oracle_sym_sign(g::ConstGen)
     o === nothing && return 1
     s = oracle_ask(o, string(g.term), g.term)
     s == 0 && throw(SignOracleZero("the sign oracle says $(g.term) = 0: a special case of the parameters"))
-    s == -1 ? -1 : 1
+    return s == -1 ? -1 : 1
 end
 
 # the value of a parameter constant with the k-th parameter (alphabetically) set to ±k (the sign from the
@@ -575,9 +579,9 @@ function param_value(c, consts)
         k === nothing || return float(sgs[k] * (k + sh))
         r = leaf_rational(e)
         r === nothing && throw(RischError("no value for $e"))
-        float(r)
+        return float(r)
     end
-    try
+    return try
         ct = cterm(eb, c)
         v = ev(ct, 0)
         # a nonzero c that vanishes there (b - 1, b² - 1 at b = 1: (1 + (b² - 1) cos²t)^(3/2), SymPy audit
@@ -597,7 +601,7 @@ function param_sign(c, consts)
     s = oracle_sign(c, consts)
     s === nothing || return s
     v = param_value(c, consts)
-    v === nothing ? nothing : Int(sign(v))
+    return v === nothing ? nothing : Int(sign(v))
 end
 
 # step PS: f ∈ ℚ(a, …)(x) homogeneous in x and a parameter a: f(a u)·a = aᵏ g(u) with g ∈ ℚ(u)
@@ -632,7 +636,7 @@ function integrate_param_scaled(f, x; build = nothing, lift = nothing, verify::B
                 m === nothing ? (m = e) : (m == e || return nothing)
                 push!(qs, r)
             end
-            m, QX(qs)
+            return m, QX(qs)
         end
         sn, sd = scaled(el.num), scaled(el.den)
         (sn === nothing || sd === nothing) && continue
@@ -646,12 +650,12 @@ function integrate_param_scaled(f, x; build = nothing, lift = nothing, verify::B
             safe_iscall(t) || return string(t) == xk ? back : t
             args = arguments(t)
             isempty(args) && return t
-            b0.build(op_function(t), (walk_back(a) for a in args)...)
+            return b0.build(op_function(t), (walk_back(a) for a in args)...)
         end
         Gx = walk_back(G)
         return iszero(k) ? Gx : mk(b0, :*, isone(k) ? at : mk(b0, :^, at, b0.lift(k)), Gx)
     end
-    nothing
+    return nothing
 end
 
 # an n-th root of c in C = ℚ or ℚ(t₁, …) (c > 0 in ℚ when n is even), or nothing
@@ -660,7 +664,7 @@ function cnthroot(c::Frac{<:UPoly}, n::Int)
     a = pnthroot(c.num, n)
     a === nothing && return nothing
     b = pnthroot(c.den, n)
-    b === nothing ? nothing : frac(a, b)
+    return b === nothing ? nothing : frac(a, b)
 end
 function pnthroot(p::UPoly{B}, n::Int) where {B}
     iszero(p) && return nothing
@@ -671,7 +675,7 @@ function pnthroot(p::UPoly{B}, n::Int) where {B}
         e % n == 0 || return nothing
         r = r * a^(e ÷ n)
     end
-    r^n == p ? r : nothing
+    return r^n == p ? r : nothing
 end
 
 # step BN: f ∈ C(x) (C = ℚ or ℚ(a, …)) with denominator λ xʲ (xⁿ + c)ᵏ, n ≥ 3, whose residues need a RootSum
@@ -707,7 +711,11 @@ function integrate_binomial_scaled(f, x; build = nothing, lift = nothing, verify
     # Qf(u - s) free of u^(n-1); step BN in u, then u = x + s (once: the shifted Qf is not shifted again)
     if !iszero(Qf.c[n]) && !BN_SHIFTED[]
         sh = Qf.c[n] / (cfromQ(C, Q(n)) * Qf.c[n + 1])
-        comp(p) = (y = UPoly{C}([-sh, one(C)]); acc = zero(UPoly{C}); for a in reverse(p.c) acc = acc * y + UPoly{C}([a]) end; acc)
+        comp(p) = (
+            y = UPoly{C}([-sh, one(C)]); acc = zero(UPoly{C}); for a in reverse(p.c)
+                acc = acc * y + UPoly{C}([a])
+            end; acc
+        )
         Qs = comp(Qf)
         iszero(Qs.c[n]) || return nothing
         all(iszero, Qs.c[2:(n - 1)]) || (n == 4 && iszero(Qs.c[2])) || return nothing
@@ -751,7 +759,7 @@ function integrate_binomial_scaled(f, x; build = nothing, lift = nothing, verify
         q, m = fldmod(i + 1 - j, n)
         coef = Ni * r^(q - k) / lcD
         num, den = i >= j ? (QX([l == i - j ? Q(1) : Q(0) for l in 0:(i - j)]), Q0) :
-                            (one(QX), QX([l == j - i ? Q(1) : Q(0) for l in 0:(j - i)]) * Q0)
+            (one(QX), QX([l == j - i ? Q(1) : Q(0) for l in 0:(j - i)]) * Q0)
         G = risch_integrate(frac_term(bd, frac(num, den)), x; build = build, lift = lift, verify = verify)
         G isa IntegralWithRootSums && return nothing
         push!(terms, m == 0 ? mk(bd, :*, cterm(bd, coef), G) : mk(bd, :*, cterm(bd, coef), ρpow(m), G))
@@ -760,7 +768,7 @@ function integrate_binomial_scaled(f, x; build = nothing, lift = nothing, verify
     tot = length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
     back = mk(bd, :/, bd.x, ρpow(1))
     bk(t) = isnode(t) ? term_rebuild(bd, t, Any[bk(a) for a in arguments(t)]) : (string(t) == xk ? back : t)
-    bk(tot)
+    return bk(tot)
 end
 
 # step PB: a binomial radicand with parameters, A + B xⁿ (n ≥ 3), where A = α t or B = β t for a parameter t
@@ -803,7 +811,7 @@ function integrate_param_binomial(f, x, rads; build = nothing, lift = nothing, v
         g = T.consts[m[2][1][1]]
         g.kind === :sym || return nothing
         has_leaf(cterm(bd, other), string(g.term)) && return nothing
-        (m[1], g.term)
+        return (m[1], g.term)
     end
     case, αt = :A, single(A, B)
     αt === nothing && ((case, αt) = (:B, single(B, A)))
@@ -814,16 +822,16 @@ function integrate_param_binomial(f, x, rads; build = nothing, lift = nothing, v
     pw(b, e) = isone(e) ? b : mk(bd, :^, b, q(e))
     # t in the integrand in u: A = α t = σ B sⁿ, or B = β t = σ A s⁻ⁿ (s printed as t)
     tsub = case === :A ? mk(bd, :*, q(σ // α), cterm(bd, B), pw(t, n)) :
-                         mk(bd, :*, q(σ // α), cterm(bd, A), pw(t, -n))
+        mk(bd, :*, q(σ // α), cterm(bd, A), pw(t, -n))
     # |K|^e (sgn K R(u))^e
     Ru = case === :A ? QX([i == 0 ? Q(σ) : i == n ? Q(1) : Q(0) for i in 0:n]) :
-                       QX([i == 0 ? Q(1) : i == n ? Q(σ) : Q(0) for i in 0:n])
+        QX([i == 0 ? Q(1) : i == n ? Q(σ) : Q(0) for i in 0:n])
     sK = case === :A ? sB : sA
     Rt = poly_term(bd, sK == 1 ? Ru : -Ru)
     function radval(e)
         Ke = case === :A ? mk(bd, :*, pw(cterm(bd, sB == 1 ? B : -B), e), pw(t, n * e)) :
-                           pw(cterm(bd, sA == 1 ? A : -A), e)
-        mk(bd, :*, Ke, isone(2e) ? mk(bd, :sqrt, Rt) : pw(Rt, e))
+            pw(cterm(bd, sA == 1 ? A : -A), e)
+        return mk(bd, :*, Ke, isone(2e) ? mk(bd, :sqrt, Rt) : pw(Rt, e))
     end
     xs = mk(bd, :*, t, bd.x)
     function walk(t0)
@@ -836,10 +844,10 @@ function integrate_param_binomial(f, x, rads; build = nothing, lift = nothing, v
         (rp !== nothing && string(rp[2]) == string(ut0)) && return radval(rp[1])
         args = arguments(t0)
         if opname(operation(t0)) === :^ && length(args) == 2 && string(args[1]) == xk &&
-           (m = leaf_rational(args[2]); m !== nothing)
+                (m = leaf_rational(args[2]); m !== nothing)
             return mk(bd, :*, pw(t, m), pw(bd.x, m))   # (s u)ᵐ = sᵐ uᵐ, s > 0
         end
-        term_rebuild(bd, t0, Any[walk(a) for a in args])
+        return term_rebuild(bd, t0, Any[walk(a) for a in args])
     end
     g = mk(bd, :*, t, walk(f))
     G = try
@@ -858,9 +866,9 @@ function integrate_param_binomial(f, x, rads; build = nothing, lift = nothing, v
             string(t0) == tk && return sback
             return t0
         end
-        term_rebuild(bd, t0, Any[back(a) for a in arguments(t0)])
+        return term_rebuild(bd, t0, Any[back(a) for a in arguments(t0)])
     end
-    back(G)
+    return back(G)
 end
 
 # step PS for radicals: x = p u with p a parameter, a radicand homogeneous in (x, p), U(p u) = p^m U₀(u) with U₀
@@ -870,9 +878,9 @@ function integrate_scaled_radicals(g, x; build = nothing, lift = nothing, verify
     @nospecialize g x
     xk = string(x)
     bd = Builder(build === nothing ? auto_build(g, x) : build, lift === nothing ? auto_lift(g, x) : lift, x)
-    ps = Dict{String,Any}()
+    ps = Dict{String, Any}()
     collect_params(t) = isnode(t) ? foreach(collect_params, arguments(t)) :
-                        (has_param(t, xk) && (ps[string(t)] = t))
+        (has_param(t, xk) && (ps[string(t)] = t))
     collect_params(g)
     for (pk, p) in ps
         px = mk(bd, :*, p, bd.x)
@@ -906,7 +914,7 @@ function integrate_scaled_radicals(g, x; build = nothing, lift = nothing, verify
                 iszero(me) && return r0
                 return mk(bd, :*, isone(me) ? p : mk(bd, :^, p, bd.lift(me)), r0)
             end
-            term_rebuild(bd, t, Any[rw(a) for a in arguments(t)])
+            return term_rebuild(bd, t, Any[rw(a) for a in arguments(t)])
         end
         h = mk(bd, :*, rw(g), p)
         ok[] || continue
@@ -930,7 +938,7 @@ function integrate_scaled_radicals(g, x; build = nothing, lift = nothing, verify
                     end
                 end
             end
-            term_rebuild(bd, t, Any[norm(a) for a in arguments(t)])
+            return term_rebuild(bd, t, Any[norm(a) for a in arguments(t)])
         end
         h = norm(h)
         # the factors of the product, those free of x in front (step IT takes them out of the integral)
@@ -948,10 +956,10 @@ function integrate_scaled_radicals(g, x; build = nothing, lift = nothing, verify
         end
         H isa IntegralWithRootSums && continue
         back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) :
-                  (string(t) == xk ? mk(bd, :/, bd.x, p) : t)
+            (string(t) == xk ? mk(bd, :/, bd.x, p) : t)
         return back(H)
     end
-    nothing
+    return nothing
 end
 
 # the coefficients of q as r_i p^m with one m (p the j-th generator): (m, ∑ r_i xⁱ), else nothing
@@ -967,7 +975,7 @@ function hom_in(q, j::Int)
         m === nothing ? (m = mm) : (m == mm || return nothing)
         push!(qs, r)
     end
-    (m === nothing ? 0 : m), QX(qs)
+    return (m === nothing ? 0 : m), QX(qs)
 end
 
 # ---------------------------------------------------------------------------
@@ -1025,8 +1033,10 @@ function integrate_param_linear(f, x; build = nothing, lift = nothing, verify::B
         iszero(ni) && continue
         coef = ni * r^(i ÷ 2) / (lcD * κ^k)             # × s^(i mod 2) × s (dx = s du)
         coef = isodd(i) ? coef * r : coef
-        G = risch_integrate(frac_term(bd, frac(QX([j == i ? Q(1) : Q(0) for j in 0:i]), Q0^k)), x;
-                            build = build, lift = lift, verify = verify)
+        G = risch_integrate(
+            frac_term(bd, frac(QX([j == i ? Q(1) : Q(0) for j in 0:i]), Q0^k)), x;
+            build = build, lift = lift, verify = verify
+        )
         G isa IntegralWithRootSums && return nothing
         ct = cterm(bd, coef)
         push!(terms, isodd(i) ? mk(bd, :*, ct, G) : mk(bd, :*, ct, st, G))
@@ -1036,7 +1046,7 @@ function integrate_param_linear(f, x; build = nothing, lift = nothing, verify::B
     xh = iszero(h) ? bd.x : mk(bd, :+, bd.x, cterm(bd, -h))
     back = (s isa Tuple || !isone(s)) ? mk(bd, :/, xh, st) : xh
     bk(t) = isnode(t) ? term_rebuild(bd, t, Any[bk(a) for a in arguments(t)]) : (string(t) == xk ? back : t)
-    bk(tot)
+    return bk(tot)
 end
 
 # ---------------------------------------------------------------------------
@@ -1071,7 +1081,7 @@ function integrate_param_repeated(f, x, rads; build = nothing, lift = nothing, v
                 S *= a^(m ÷ n)
                 W *= a^(m % n)
             end
-            S, W
+            return S, W
         end
         SN, WN = split_n(el.num)
         SD, WD = split_n(el.den)
@@ -1111,7 +1121,7 @@ function integrate_param_repeated(f, x, rads; build = nothing, lift = nothing, v
                     mk(b0, :*, st, sg == 1 ? wroot : mk(b0, :*, b0.lift(-1), wroot))
                 return k == 1 ? y : mk(b0, :^, y, b0.lift(k))
             end
-            term_rebuild(b0, t, Any[rewrite(a, sg) for a in args])
+            return term_rebuild(b0, t, Any[rewrite(a, sg) for a in args])
         end
         integ(g) = try
             risch_integrate(g, x; build = b0.build, lift = b0.lift, verify = verify)
@@ -1127,10 +1137,12 @@ function integrate_param_repeated(f, x, rads; build = nothing, lift = nothing, v
         Fm = integ(rewrite(f, -1))
         (Fm === nothing || Fm isa IntegralWithRootSums) && continue
         half = b0.lift(Q(1, 2))
-        return mk(b0, :+, mk(b0, :*, half, mk(b0, :+, Fp, Fm)),
-                  mk(b0, :*, half, σ, mk(b0, :+, Fp, mk(b0, :*, b0.lift(-1), Fm))))
+        return mk(
+            b0, :+, mk(b0, :*, half, mk(b0, :+, Fp, Fm)),
+            mk(b0, :*, half, σ, mk(b0, :+, Fp, mk(b0, :*, b0.lift(-1), Fm)))
+        )
     end
-    nothing
+    return nothing
 end
 
 # ---------------------------------------------------------------------------
@@ -1195,8 +1207,10 @@ function rewrite_two_linear(f, x, rads; build = nothing, lift = nothing, params:
         ok
     end
     if σone
-        ismult(t) = (o = opname(operation(t)); o === :* || o === :/ || radical_parts(t) !== nothing ||
-                     (o === :^ && (p = leaf_rational(arguments(t)[2]); p !== nothing && isone(denominator(p)))))
+        ismult(t) = (
+            o = opname(operation(t)); o === :* || o === :/ || radical_parts(t) !== nothing ||
+                (o === :^ && (p = leaf_rational(arguments(t)[2]); p !== nothing && isone(denominator(p))))
+        )
         function rw(t)
             (safe_iscall(t) && !isempty(arguments(t))) || return t
             ismult(t) || return term_rebuild(b0, t, Any[rw(a) for a in arguments(t)])
@@ -1217,7 +1231,7 @@ function rewrite_two_linear(f, x, rads; build = nothing, lift = nothing, params:
                 push!(fs, pw(v, E[1]), pw(L2, E[2] - E[1]))
             end
             fs = Any[t for t in fs if t !== nothing]
-            isempty(fs) ? b0.lift(1) : length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
+            return isempty(fs) ? b0.lift(1) : length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
         end
         g1 = try
             rw(f)
@@ -1246,7 +1260,7 @@ function rewrite_two_linear(f, x, rads; build = nothing, lift = nothing, params:
     g = isempty(fs) ? b0.lift(1) : length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
     olds = Any[t for t in olds if t !== nothing]
     prodt(ts) = length(ts) == 1 ? ts[1] : mk(b0, :*, ts...)
-    (g, mk(b0, :/, prodt(olds), prodt(news)))
+    return (g, mk(b0, :/, prodt(olds), prodt(news)))
 end
 
 # Step PQ: u^e, e half an odd integer, u = L₁ L₂ (a product term of two factors linear in x over ℚ(i)(…), step RM's
@@ -1260,11 +1274,15 @@ function integrate_complex_split_quadratic(f, x, rads, ut0; build = nothing, lif
     (denominator(e) == 2 && all(((ei, _),) -> denominator(ei) == 2, rads)) || return nothing
     (isnode(ut0) && opname(operation(ut0)) === :* && length(arguments(ut0)) == 2) || return nothing
     L1, L2 = arguments(ut0)
-    lin(L) = (el = radicand_element(L, xk); el === nothing ? (try
-                 T, l = build_tower(L, xk); isempty(T.levels) && isone(l.den) && degree(l.num) == 1
-             catch err
-                 (err isa RischNotImplemented || err isa RischError) || rethrow(); false
-             end) : (isone(el.den) && degree(el.num) == 1))
+    lin(L) = (
+        el = radicand_element(L, xk); el === nothing ? (
+                try
+                    T, l = build_tower(L, xk); isempty(T.levels) && isone(l.den) && degree(l.num) == 1
+            catch err
+                    (err isa RischNotImplemented || err isa RischError) || rethrow(); false
+            end
+            ) : (isone(el.den) && degree(el.num) == 1)
+    )
     (lin(L1) && lin(L2)) || return nothing
     # the factor with i first (L₂/L₁ = (c + d t)/(a + i a t), as Rubi's answers)
     has_imag_unit(L2) && !has_imag_unit(L1) && ((L1, L2) = (L2, L1))
@@ -1294,7 +1312,7 @@ function integrate_complex_split_quadratic(f, x, rads, ut0; build = nothing, lif
             p = mk(bd, :*, mk(bd, :^, L1, bd.lift(2ek)), mk(bd, :^, ratio, bd.lift(ek)))
             return κ === nothing ? p : mk(bd, :*, mk(bd, :^, κ, bd.lift(-ek)), p)
         end
-        isnode(t) ? term_rebuild(bd, t, Any[rw(a) for a in arguments(t)]) : t
+        return isnode(t) ? term_rebuild(bd, t, Any[rw(a) for a in arguments(t)]) : t
     end
     g = rw(f)
     G = try
@@ -1308,7 +1326,7 @@ function integrate_complex_split_quadratic(f, x, rads, ut0; build = nothing, lif
     den = mk(bd, :*, L1, mk(bd, :^, ratio, bd.lift(h)))
     κ === nothing || (den = mk(bd, :*, mk(bd, :^, κ, bd.lift(-h)), den))
     σ = mk(bd, :/, mk(bd, :^, ut0, bd.lift(h)), den)
-    mk(bd, :*, σ, G)
+    return mk(bd, :*, σ, G)
 end
 
 # step EB: ∫ g du for a rational g = N(u²)/E(u²) over ℚ(i)(parameters) whose E(w) splits into linear factors
@@ -1333,7 +1351,7 @@ function integrate_even_binomials(g, xk::String, b0::Builder)
     (even(N) && even(D) && degree(D) >= 2) || return nothing
     half(p) = P(C[p.c[i] for i in 1:2:length(p.c)])
     Nw, Dw = half(N), half(D)
-    roots = Tuple{C,Int}[]
+    roots = Tuple{C, Int}[]
     for (F, m) in squarefree(Dw)
         if degree(F) == 1
             push!(roots, (-F.c[1] / F.c[2], m))
@@ -1354,14 +1372,14 @@ function integrate_even_binomials(g, xk::String, b0::Builder)
     for (k, c) in enumerate(q.c)                          # ∫ c u^(2k-2) du
         R = R + frac(P([zeros(C, 2k - 1); c / cQ(2k - 1)]))
     end
-    logs = Tuple{C,C}[]                                    # (λ, α): λ I₁(α)
+    logs = Tuple{C, C}[]                                    # (λ, α): λ I₁(α)
     lin(α) = P(C[α, one(C)])
     function shift(p, α)                                   # p(α + h)
         acc = zero(P)
         for c in reverse(p.c)
             acc = acc * lin(α) + kp(c)
         end
-        acc
+        return acc
     end
     for (α, m) in roots
         H = Dm
@@ -1412,7 +1430,7 @@ function integrate_even_binomials(g, xk::String, b0::Builder)
             mon = k == 1 ? nothing : k == 2 ? u : mk(b, :^, u, b.lift(k - 1))
             push!(ts, mon === nothing ? ct(c) : isone(c) ? mon : mk(b, :*, ct(c), mon))
         end
-        length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+        return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
     end
     iszero(R) || push!(parts, isone(R.den) ? cpoly(R.num) : mk(b, :/, cpoly(R.num), cpoly(R.den)))
     for (λ, α) in logs
@@ -1421,7 +1439,7 @@ function integrate_even_binomials(g, xk::String, b0::Builder)
         push!(parts, mk(b, :*, mk(b, :/, ct(λ / cQ(2)), sα), L))
     end
     isempty(parts) && return nothing
-    length(parts) == 1 ? parts[1] : mk(b, :+, parts...)
+    return length(parts) == 1 ? parts[1] : mk(b, :+, parts...)
 end
 
 # step SF: a RootSum left for a rational f whose denominator has two or more squarefree factors F_i^(k_i): the
@@ -1470,7 +1488,7 @@ function integrate_squarefree_split(f, x; build = nothing, lift = nothing, verif
         push!(Fs, G)
     end
     isempty(Fs) && return nothing
-    length(Fs) == 1 ? Fs[1] : mk(b, :+, Fs...)
+    return length(Fs) == 1 ? Fs[1] : mk(b, :+, Fs...)
 end
 
 # step RI: one radical factor u^e of f (f = h·u^e, h free of u), u = c W² over the parameter field with c = r² (a² + 2ab x² +
@@ -1518,7 +1536,7 @@ function integrate_radical_index_halved(f, x, rads; build = nothing, lift = noth
     end
     G isa IntegralWithRootSums && return nothing
     σ = mk(bd, :/, pw(ut, e), pw(v, 2e))
-    mk(bd, :*, σ, G)
+    return mk(bd, :*, σ, G)
 end
 
 # step RP: f = h u^e, one radicand u (a polynomial in x), h rational in x with two or more coprime factors of its
@@ -1526,8 +1544,10 @@ end
 # partial fractions of h over those factors, each times u^e integrated alone (√(a + b x + c x²)/((d + e x)(f + g x)³),
 # sample 917: over 120 s, and refused with residues over the 7 parameters for (d + e x)(f + g x); each piece 0.5 s).
 # Nothing when the shape differs or a piece is refused or has a RootSum.
-function integrate_radical_partial_fractions(f, x, rads; build = nothing, lift = nothing, verify::Bool = true,
-                                            any_params::Bool = false)
+function integrate_radical_partial_fractions(
+        f, x, rads; build = nothing, lift = nothing, verify::Bool = true,
+        any_params::Bool = false
+    )
     @nospecialize f x
     xk = string(x)
     isempty(rads) && return nothing
@@ -1543,7 +1563,7 @@ function integrate_radical_partial_fractions(f, x, rads; build = nothing, lift =
     length(ir) == 1 || return nothing
     t, k = fs[ir[1]]
     radf = k == 1 ? t : mk(bd, :^, t, bd.lift(k))
-    dens = Dict{String,Tuple{Any,Int}}()
+    dens = Dict{String, Tuple{Any, Int}}()
     nums = Any[]
     for (i, (s, m)) in enumerate(fs)
         i == ir[1] && continue
@@ -1578,7 +1598,7 @@ function integrate_radical_partial_fractions(f, x, rads; build = nothing, lift =
         push!(fac, (s, e1.num, m))
     end
     Pis = Any[monic(F)^m for (_, F, m) in fac]
-    for i in eachindex(Pis), j in i+1:length(Pis)
+    for i in eachindex(Pis), j in (i + 1):length(Pis)
         _, _, g = gcdex(Pis[i], Pis[j])
         degree(g) == 0 || return nothing
     end
@@ -1625,7 +1645,7 @@ function integrate_radical_partial_fractions(f, x, rads; build = nothing, lift =
         push!(Fs, c === nothing ? G : mk(bd, :*, c, G))
     end
     isempty(Fs) && return nothing
-    length(Fs) == 1 ? Fs[1] : mk(bd, :+, Fs...)
+    return length(Fs) == 1 ? Fs[1] : mk(bd, :+, Fs...)
 end
 
 # step EP: f = h·u^E, one quadratic radicand u = a(x) over a parameter field, h rational in x (free of u), E half an odd
@@ -1707,5 +1727,5 @@ function integrate_param_conic_hermite(f, x, ut0, b0::Builder; build, lift, veri
         Gw isa IntegralWithRootSums && return nothing
         push!(Fs, Gw)
     end
-    add_answers(b, Fs, xk)
+    return add_answers(b, Fs, xk)
 end

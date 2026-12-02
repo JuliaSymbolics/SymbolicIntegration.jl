@@ -8,7 +8,7 @@ function to_real(c::Frac{UPoly{B}}) where {B}
     RB = real_ctype(B)
     n, d = [to_real(a) for a in c.num.c], [to_real(a) for a in c.den.c]
     (any(isnothing, n) || any(isnothing, d)) && return nothing
-    Frac{UPoly{RB}}(UPoly{RB}(RB[n...]), UPoly{RB}(RB[d...]))
+    return Frac{UPoly{RB}}(UPoly{RB}(RB[n...]), UPoly{RB}(RB[d...]))
 end
 to_complex(::Type{Frac{UPoly{B}}}, r::Frac) where {B} =
     Frac{UPoly{B}}(UPoly{B}(B[to_complex(B, a) for a in r.num.c]), UPoly{B}(B[to_complex(B, a) for a in r.den.c]))
@@ -21,7 +21,7 @@ function cbig(c::Frac{UPoly{B}}, gens) where {B}
     g = gens[cdepth(typeof(c))]
     t = g.kind === :exp ? exp(BigFloat(g.arg)) : log(BigFloat(g.arg))
     pe(p) = foldr((a, acc) -> acc * t + cbig(a, gens), p.c; init = BigFloat(0))
-    pe(c.num) / pe(c.den)
+    return pe(c.num) / pe(c.den)
 end
 csign(c::Q, gens) = Int(sign(c))
 function csign(c, gens)
@@ -30,7 +30,7 @@ function csign(c, gens)
     r === nothing || return Int(sign(r))
     any(g -> g.kind in (:sym, :symlog), gens) && return oracle_sign(c, gens)   # a parameter: the oracle's sign (step SO), if any
     v = setprecision(() -> cbig(c, gens), BigFloat, 256)
-    abs(v) < big(10)^-40 ? nothing : Int(sign(v))
+    return abs(v) < big(10)^-40 ? nothing : Int(sign(v))
 end
 
 # number of distinct real roots of p ∈ R[s] in [a, b] (a = nothing: -∞, b = nothing: +∞), Sturm;
@@ -50,12 +50,12 @@ function real_root_count(p::UPoly{R}, a, b, sg = c -> Int(sign(c))) where {R}
     function changes(vals)
         any(isnothing, vals) && return nothing
         v = filter(!iszero, vals)
-        count(k -> v[k] != v[k + 1], 1:(length(v) - 1))
+        return count(k -> v[k] != v[k + 1], 1:(length(v) - 1))
     end
     va = changes([a === nothing ? sgninf(q, -1) : sgn(q, a) for q in seq])
     vb = changes([b === nothing ? sgninf(q, 1) : sgn(q, b) for q in seq])
     (va === nothing || vb === nothing) && return nothing
-    va - vb + ((a !== nothing && iszero(at(p, a))) ? 1 : 0)     # roots in (a, b], plus a
+    return va - vb + ((a !== nothing && iszero(at(p, a))) ? 1 : 0)     # roots in (a, b], plus a
 end
 
 # the signs w takes on {t ∈ ℝ : φ(t) > 0 for all φ ∈ pos}, exactly: one rational point in each
@@ -69,7 +69,7 @@ function signs_on(pos, w::UPoly{R}) where {R}
     for s in cell_points(prod(Ps; init = one(UPoly{R})) * w)
         all(P -> sg(at(P, s)) > 0, Ps) && push!(S, sg(at(w, s)))
     end
-    S
+    return S
 end
 
 # a rational bound for |c|
@@ -85,7 +85,7 @@ function cell_points(p::UPoly{R}) where {R}
     at(s) = peval(p, cfromQ(R, s))
     B = 1 + maximum(abs_bound(c) for c in p.c) / abs_bound_low(lc(p))   # Cauchy: real roots in (-B, B)
     cnt(a, b) = real_root_count(p, a, b, sg) - (iszero(at(a)) ? 1 : 0)   # roots in (a, b]
-    ivs = Tuple{Q,Q}[]
+    ivs = Tuple{Q, Q}[]
     stack = [(-B, B)]
     while !isempty(stack)
         a, b = pop!(stack)
@@ -113,7 +113,7 @@ function cell_points(p::UPoly{R}) where {R}
         end
     end
     push!(pts, B + 1)
-    pts
+    return pts
 end
 
 # a positive rational lower bound for |c|, c ≠ 0 (exact for ℚ; a + b√d by refining √d)
@@ -128,4 +128,5 @@ function abs_bound_low(c::QS{d}) where {d}
         m = (lo + hi) / 2
         m * m <= d ? (lo = m) : (hi = m)
     end
+    return
 end

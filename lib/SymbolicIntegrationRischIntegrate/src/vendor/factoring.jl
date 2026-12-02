@@ -2,7 +2,7 @@
 # Small helpers: integer factoring, rational roots, Gaussian rationals
 # ---------------------------------------------------------------------------
 function factorint(n::BigInt)
-    f = Pair{BigInt,Int}[]
+    f = Pair{BigInt, Int}[]
     p = big(2)
     while p * p <= n && p < 1_000_000
         k = 0
@@ -14,7 +14,7 @@ function factorint(n::BigInt)
         p += (p == 2 ? 1 : 2)
     end
     n > 1 && push!(f, n => 1)
-    f
+    return f
 end
 
 function divisors(n::BigInt)
@@ -22,7 +22,7 @@ function divisors(n::BigInt)
     for (p, k) in factorint(n)
         ds = BigInt[d * p^e for d in ds for e in 0:k]
     end
-    ds
+    return ds
 end
 
 # distinct rational roots of p, by the big prime method of factor_Q restricted to linear factors:
@@ -61,7 +61,7 @@ function rational_roots(p::UPoly{Q})
         r = Q(s) // Q(F[end])
         iszero(peval(q, r)) && push!(roots, r)
     end
-    roots
+    return roots
 end
 
 # distinct roots in the constant field C of a polynomial over C. Contract: the result may be
@@ -69,20 +69,27 @@ end
 # roots found and treats a leftover factor of positive degree as "not handled"
 # (RischNotImplemented / `unresolved`), never as "no roots". For ℚ the result is complete.
 constant_roots(p::UPoly{Q}) = rational_roots(p)
-constant_roots(p::UPoly) = throw(RischNotImplemented(
-    "root finding in this constant field is not implemented"))
+constant_roots(p::UPoly) = throw(
+    RischNotImplemented(
+        "root finding in this constant field is not implemented"
+    )
+)
 
 function rat_sqrt(a::Q)
     a < 0 && return nothing
     n, d = isqrt(numerator(a)), isqrt(denominator(a))
-    (n^2 == numerator(a) && d^2 == denominator(a)) ? Q(n) // Q(d) : nothing
+    return (n^2 == numerator(a) && d^2 == denominator(a)) ? Q(n) // Q(d) : nothing
 end
 
 # the rational m-th root of a (m odd), or nothing
 function rat_root(a::Q, m::Int)
-    iroot(n::BigInt) = (r = round(BigInt, BigFloat(abs(n))^(1 / m)); for c in (r - 1, r, r + 1); c^m == abs(n) && return sign(n) * c; end; nothing)
+    iroot(n::BigInt) = (
+        r = round(BigInt, BigFloat(abs(n))^(1 / m)); for c in (r - 1, r, r + 1)
+            c^m == abs(n) && return sign(n) * c
+        end; nothing
+    )
     n, d = iroot(numerator(a)), iroot(denominator(a))
-    (n === nothing || d === nothing) ? nothing : Q(n) // Q(d)
+    return (n === nothing || d === nothing) ? nothing : Q(n) // Q(d)
 end
 
 # step RP: a radicand u = c·w^m (m odd, c = r^m with r ∈ ℚ, m maximal) as (r·w, m): then
@@ -102,7 +109,7 @@ function radicand_power(u::Frac{UPoly{Q}})
         Wd = prod((p^(k ÷ m) for (p, k) in sd); init = one(P))
         return (frac(scale(r, W), Wd), m)
     end
-    (u, 1)
+    return (u, 1)
 end
 
 # --- factorisation in ℚ[z] (residue polynomials) ------------------------------------
@@ -119,17 +126,21 @@ function fp_norm(a::Vector{BigInt}, p::BigInt)
     while !isempty(b) && iszero(b[end])
         pop!(b)
     end
-    b
+    return b
 end
-fp_sub(a, b, p) = fp_norm(BigInt[(i <= length(a) ? a[i] : big(0)) - (i <= length(b) ? b[i] : big(0))
-                                 for i in 1:max(length(a), length(b))], p)
+fp_sub(a, b, p) = fp_norm(
+    BigInt[
+        (i <= length(a) ? a[i] : big(0)) - (i <= length(b) ? b[i] : big(0))
+            for i in 1:max(length(a), length(b))
+    ], p
+)
 function fp_mul(a, b, p)
     (isempty(a) || isempty(b)) && return BigInt[]
     c = zeros(BigInt, length(a) + length(b) - 1)
     for i in eachindex(a), j in eachindex(b)
         c[i + j - 1] += a[i] * b[j]
     end
-    fp_norm(c, p)
+    return fp_norm(c, p)
 end
 function fp_divrem(a, b, p)
     q = zeros(BigInt, max(length(a) - length(b) + 1, 0))
@@ -144,14 +155,14 @@ function fp_divrem(a, b, p)
         end
         a = fp_norm(a, p)
     end
-    fp_norm(q, p), a
+    return fp_norm(q, p), a
 end
 fp_monic(a, p) = isempty(a) ? a : fp_norm(a .* invmod(a[end], p), p)
 function fp_gcd(a, b, p)
     while !isempty(b)
         a, b = b, fp_divrem(a, b, p)[2]
     end
-    fp_monic(a, p)
+    return fp_monic(a, p)
 end
 function fp_powmod(a, e::BigInt, f, p)
     r = BigInt[1]
@@ -161,7 +172,7 @@ function fp_powmod(a, e::BigInt, f, p)
         e >>= 1
         e > 0 && (a = fp_divrem(fp_mul(a, a, p), f, p)[2])
     end
-    r
+    return r
 end
 
 function is_probable_prime(n::BigInt)
@@ -188,13 +199,13 @@ function is_probable_prime(n::BigInt)
         end
         composite && return false
     end
-    true
+    return true
 end
 
 # distinct-degree factorisation of a monic squarefree f: [(g, d)], g the product of the
 # irreducible factors of degree d
 function fp_ddf(f, p)
-    out = Tuple{Vector{BigInt},Int}[]
+    out = Tuple{Vector{BigInt}, Int}[]
     xp = BigInt[0, 1]
     w = xp
     d = 0
@@ -209,7 +220,7 @@ function fp_ddf(f, p)
         end
     end
     length(f) > 1 && push!(out, (f, length(f) - 1))
-    out
+    return out
 end
 
 # equal-degree splitting (p odd) of a monic g whose irreducible factors all have degree d;
@@ -230,6 +241,7 @@ function fp_edf(g, d::Int, p, seed::Ref{BigInt})
         1 < length(c) < length(g) &&
             return vcat(fp_edf(c, d, p, seed), fp_edf(fp_divrem(g, c, p)[1], d, p, seed))
     end
+    return
 end
 
 combos(r::UnitRange{Int}, k::Int) =
@@ -283,5 +295,5 @@ function factor_Q(f::UPoly{Q})
         end
     end
     push!(out, monic(UPoly{Q}(Q.(F))))
-    out
+    return out
 end

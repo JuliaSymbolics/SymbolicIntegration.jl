@@ -57,7 +57,7 @@ function try_log_powers(f, x; build = nothing, lift = nothing, verify::Bool = tr
     end
     G === nothing && return nothing
     (verify && !numeric_antiderivative(f, G, xk; pz = true)) && return nothing
-    G
+    return G
 end
 
 function log_powers_answer(b::Builder, T::Tower, s, α, β, x, build, lift, verify)
@@ -101,7 +101,7 @@ function log_powers_answer(b::Builder, T::Tower, s, α, β, x, build, lift, veri
         F0 isa IntegralWithRootSums && throw(RischNotImplemented("step LG: a RootSum"))
         push!(ts, F0)
     end
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 cfromQ_frac(C, k) = frac(UPoly{C}(C[cfromQ(C, Q(k))]))
@@ -119,7 +119,7 @@ function lg_simple_poles!(ts, b::Builder, T::Tower, R::UPoly{C}, Dsf::UPoly{C}, 
             c = k * (isodd(l) ? -1 : 1) * factorial(k - 1) ÷ factorial(k - 1 - l)
             push!(parts, mul(mul(b.lift(c), θpow(k - 1 - l)), mk(b, :polylog, b.lift(l + 2), z)))
         end
-        push!(ts, mul(ρt, length(parts) == 1 ? parts[1] : mk(b, :+, parts...)))
+        return push!(ts, mul(ρt, length(parts) == 1 ? parts[1] : mk(b, :+, parts...)))
     end
     rest = monic(Dsf)
     for c in constant_roots(Dsf)
@@ -146,7 +146,7 @@ function lg_simple_poles!(ts, b::Builder, T::Tower, R::UPoly{C}, Dsf::UPoly{C}, 
             ρt === nothing || add!(ρt, κt)              # (nothing: ρ ≡ 0 mod q)
         end
     end
-    true
+    return true
 end
 
 # at each root c of q (θ² + pθ + s, or θ⁴ + pθ² + s): the values Σ aⱼ cʲ, Σ bⱼ cʲ of two coefficient lists (terms)
@@ -162,7 +162,7 @@ function lg_root_values(b::Builder, q::UPoly{C}, as, bs) where {C}
             push!(out, (px_at(b, as, r, v), px_at(b, bs, r, v)))
         end
     end
-    out
+    return out
 end
 
 # v = (p x + q)/(r x + s) not linear (log(e ((a + b x)/(c + d x))ⁿ), samples 1216, 1218, 1230): with w = v, x playing w,
@@ -181,7 +181,7 @@ function log_powers_mobius(f, x, T::Tower, v, build, lift, verify)
     Xt = frac_term(bd, frac(P(C[q, -s]), den))
     Jt = frac_term(bd, frac(P(C[s * p - r * q]), den * den))
     sub(t) = (safe_iscall(t) && !isempty(arguments(t))) ? term_rebuild(bd, t, Any[sub(a) for a in arguments(t)]) :
-             string(t) == xk ? Xt : t
+        string(t) == xk ? Xt : t
     g = mk(bd, :*, sub(f), Jt)
     LG_MOBIUS[] = true
     G = try
@@ -195,10 +195,10 @@ function log_powers_mobius(f, x, T::Tower, v, build, lift, verify)
     (G === nothing || G isa IntegralWithRootSums) && return nothing
     vt = tower_to_term(bd, T, v)
     back(t) = (safe_iscall(t) && !isempty(arguments(t))) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) :
-              string(t) == xk ? vt : t
+        string(t) == xk ? vt : t
     Gb = back(G)
     (verify && !numeric_antiderivative(f, Gb, xk; pz = true)) && return nothing
-    Gb
+    return Gb
 end
 
 # log(e Uⁿ/Vⁿ) ↦ log(e (U/V)ⁿ) for a symbolic exponent n shared by several factors (equal where U, V > 0, the real
@@ -216,7 +216,7 @@ function combine_log_powers(f, x, xk::String, build, lift)
                 return push!(out, (args[1], args[2], sg))
             end
         end
-        push!(out, (t, nothing, sg))
+        return push!(out, (t, nothing, sg))
     end
     function rw(t)
         (safe_iscall(t) && !isempty(arguments(t))) || return t
@@ -224,7 +224,7 @@ function combine_log_powers(f, x, xk::String, build, lift)
         if opname(operation(t)) === :log && length(args) == 1
             fs = Any[]
             factors!(fs, args[1], 1)
-            groups = Dict{String,Vector{Any}}()
+            groups = Dict{String, Vector{Any}}()
             for fc in fs
                 fc[2] === nothing || push!(get!(groups, string(fc[2]), Any[]), fc)
             end
@@ -249,8 +249,8 @@ function combine_log_powers(f, x, xk::String, build, lift)
                 return mk(bd, :log, a)
             end
         end
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
     g = rw(f)
-    changed ? g : nothing
+    return changed ? g : nothing
 end

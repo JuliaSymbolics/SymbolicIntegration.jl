@@ -81,7 +81,7 @@ function exp_polylog(T::Tower, i::Int, R::UPoly, Dsf::UPoly)
     isempty(roots) && return nothing
     extra = peval(R, zero(K)) / peval(Dsf, zero(K))
     d = frac(R, Dsf) - frac(P(K[extra]))
-    ExpPolylogTerm(η, roots, d), extra
+    return ExpPolylogTerm(η, roots, d), extra
 end
 
 # the factors of rest ∈ C[θ] (monic, no roots in C) whose roots can be written: degree 2, or degree 4 in θ² only.
@@ -110,7 +110,7 @@ function px_factors(T::Tower, rest::UPoly{C}) where {C}
     H, r = divrem(rest, Gc)
     iszero(r) || return nothing
     a, b = px_factors(T, Gc), px_factors(T, monic(H))
-    (a === nothing || b === nothing) ? nothing : vcat(a, b)
+    return (a === nothing || b === nothing) ? nothing : vcat(a, b)
 end
 
 # the term: Σ_r Σ_j (-1)ʲ w_r⁽ʲ⁾ Li_{j+1}(θ/r)/η^(j+1), Li₁(z) = -log(1 - z)
@@ -124,12 +124,12 @@ function exp_polylog_out(b::Builder, T::Tower, q::ExpPolylogTerm)
     θt = theta_term(b, T, 1)
     xk = string(b.x)
     ηv = px_numeric(cterm(b, q.η), xk)
-    imagη = ηv !== nothing && abs(real(ηv)) <= 1e-12 * abs(ηv)
+    imagη = ηv !== nothing && abs(real(ηv)) <= 1.0e-12 * abs(ηv)
     ts = Any[]
     scaled(c, Wt) = isone(c) ? Wt : isone(-c) ? mk(b, :*, b.lift(-1), Wt) : mk(b, :*, cterm(b, c), Wt)
     for rt in q.roots, (Ws, ρt, Wint) in px_root_terms(b, T, rt)
         ρv = imagη ? px_numeric(ρt, xk) : nothing
-        if ρv !== nothing && abs(ρv) > 1 + 1e-9 && Wint !== nothing
+        if ρv !== nothing && abs(ρv) > 1 + 1.0e-9 && Wint !== nothing
             y = mk(b, :/, b.lift(1), mk(b, :*, ρt, θt))         # r/θ
             for (j, Wt) in enumerate(Ws)
                 Wt === nothing && continue
@@ -146,13 +146,13 @@ function exp_polylog_out(b::Builder, T::Tower, q::ExpPolylogTerm)
             push!(ts, mk(b, :*, scaled(c, Wt), px_li(b, j, z)))
         end
     end
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 # the numeric value of a constant term free of parameters (i allowed), else nothing
 function px_numeric(t, xk::String)
     has_param_not_i(t, xk) && return nothing
-    try
+    return try
         v = numeric_evaluator(xk, t)(t, 0.0)
         isfinite(v) ? v : nothing
     catch
@@ -165,18 +165,18 @@ function px_antideriv(w)
     degree(d) == 0 || return nothing
     C = eltype(n.c)
     cs = C[zero(C); [n.c[k] / cfromQ(C, Q(k)) for k in 1:length(n.c)]]
-    frac(typeof(n)(cs), d)
+    return frac(typeof(n)(cs), d)
 end
 
 px_li(b::Builder, n::Int, z) = n == 1 ? mk(b, :*, b.lift(-1), mk(b, :log, mk(b, :+, b.lift(1), mk(b, :*, b.lift(-1), z)))) :
-                               mk(b, :polylog, b.lift(n), z)
+    mk(b, :polylog, b.lift(n), z)
 # w, w′, w″, … up to the last nonzero (w a polynomial in x)
 function px_derivs(T::Tower, w)
     ws = Any[w]
     while !iszero(ws[end]) && length(ws) <= MAX_PX_DEGREE + 1
         push!(ws, D(T, 0, ws[end]))
     end
-    ws[1:end-1]
+    return ws[1:(end - 1)]
 end
 # terms with `nothing` for zero
 px_add(b::Builder, s, t) = s === nothing ? t : t === nothing ? s : mk(b, :+, s, t)
@@ -212,7 +212,7 @@ function px_root_terms(b::Builder, T::Tower, rt)
             push!(out, (Ws, px_at(b, Any[ct(c) for c in ρs], r, v), Wi))
         end
     end
-    out
+    return out
 end
 
 # step PX: the tower of f, one exp level over C(x), integrated with the polylog residues allowed; nothing unless
@@ -232,7 +232,7 @@ function try_exp_polylog(f, x; build = nothing, lift = nothing, verify::Bool = t
     (length(T.levels) == 1 && T.levels[1].kind === :exp && levelof(T, el) == 1) || return nothing
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x, T.consts)
     PX_ACTIVE[] = true
-    try
+    return try
         integrate_built(T, el, bd, verify)
     catch e
         (e isa NotElementary || e isa RischNotImplemented) || rethrow()
@@ -250,7 +250,7 @@ function px_sqrt(b::Builder, δ)
     if δq !== nothing && δq < 0
         rq = rat_sqrt(-δq)
         return rq === nothing ? mk(b, :*, b.lift(im), mk(b, :sqrt, cterm(b, -δq))) :
-               isone(rq) ? b.lift(im) : mk(b, :*, cterm(b, rq), b.lift(im))
+            isone(rq) ? b.lift(im) : mk(b, :*, cterm(b, rq), b.lift(im))
     end
-    mk(b, :sqrt, cterm(b, δ))
+    return mk(b, :sqrt, cterm(b, δ))
 end

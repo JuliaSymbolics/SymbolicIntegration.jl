@@ -34,7 +34,7 @@ function integrate_gaussian_symbolic(f, x; build = nothing, lift = nothing, veri
             p = length(as) == 2 ? leaf_rational(as[2]) : nothing
             (p !== nothing && isone(denominator(p)) && (0 <= p <= 12 || (-12 <= p < 0 && string(as[1]) == xk))) || return false
         end
-        all(walk, as)
+        return all(walk, as)
     end
     walk(f) || return nothing
     any(p -> depends_on(p, xk), parts) || return nothing
@@ -51,7 +51,7 @@ function integrate_gaussian_symbolic(f, x; build = nothing, lift = nothing, veri
             p = leaf_rational(as[2])
             return p !== nothing && isone(denominator(p)) && 0 <= p <= 4 && xpoly(as[1])
         end
-        false
+        return false
     end
     all(xpoly, parts) || return nothing
     T = try
@@ -61,11 +61,13 @@ function integrate_gaussian_symbolic(f, x; build = nothing, lift = nothing, veri
         return nothing
     end
     (isempty(T.levels) && is_complex_field(ctype(T))) || return nothing
-    try
+    return try
         gq_integrate(f, x, xk, T, ctype(T), bd0, build, lift, verify)
     catch err
-        (err isa RischNotImplemented || err isa RischError || err isa NotElementary || err isa NewConstants ||
-         err isa Restart || err isa NeedComplex || err isa DivideError) || rethrow()
+        (
+            err isa RischNotImplemented || err isa RischError || err isa NotElementary || err isa NewConstants ||
+                err isa Restart || err isa NeedComplex || err isa DivideError
+        ) || rethrow()
         nothing
     end
 end
@@ -83,11 +85,11 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
         el = parse_tower(t, T)
         (isempty(T.levels) && degree(el.den) == 0 && degree(el.num) <= 2) || return nothing
         d = el.den.c[1]
-        C[k <= length(el.num.c) ? el.num.c[k] / d : z for k in 1:3]
+        return C[k <= length(el.num.c) ? el.num.c[k] / d : z for k in 1:3]
     end
     # a term as Σ c xⁿ e^(α x² + β x + δ): a vector of ((n, α, β, δ), c)
-    Key = Tuple{Int,C,C,C}
-    V = Vector{Pair{Key,C}}
+    Key = Tuple{Int, C, C, C}
+    V = Vector{Pair{Key, C}}
     function addto!(v, k, c)
         iszero(c) && return v
         j = findfirst(p -> p.first == k, v)
@@ -97,7 +99,7 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
             s = v[j].second + c
             iszero(s) ? deleteat!(v, j) : (v[j] = k => s)
         end
-        v
+        return v
     end
     k0 = (0, z, z, z)
     function mul(a, b)
@@ -105,11 +107,11 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
         for (ka, ca) in a, (kb, cb) in b
             addto!(d, (ka[1] + kb[1], ka[2] + kb[2], ka[3] + kb[3], ka[4] + kb[4]), ca * cb)
         end
-        d
+        return d
     end
     function expo(cs, w = o)
         cs === nothing && return nothing
-        V([(0, w * cs[3], w * cs[2], w * cs[1]) => o])
+        return V([(0, w * cs[3], w * cs[2], w * cs[1]) => o])
     end
     function pr(t)
         if !depends_on(t, xk)
@@ -163,20 +165,24 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
             (p !== nothing && isone(denominator(p)) && 0 <= p <= 12) || return nothing
             return foldl(mul, fill(ps[1], Int(p)); init = V([k0 => o]))
         end
-        nothing
+        return nothing
     end
     d = pr(f)
     (d === nothing || isempty(d) || length(d) > 200 || all(p -> iszero(p.first[2]), d)) && return nothing
     # (numbers only: step GT)
-    all(p -> p.first[1] >= 0, d) && all(p -> all(c -> crational(re(c)) !== nothing && crational(im_(c)) !== nothing,
-                 (p.second, p.first[2], p.first[3], p.first[4])), d) && return nothing
+    all(p -> p.first[1] >= 0, d) && all(
+        p -> all(
+            c -> crational(re(c)) !== nothing && crational(im_(c)) !== nothing,
+            (p.second, p.first[2], p.first[3], p.first[4])
+        ), d
+    ) && return nothing
     # the integral: Σ c xᵏ e^L (elementary) + Σ c ∫ e^L
     el = V()
-    ef = Vector{Pair{Tuple{C,C,C},C}}()
+    ef = Vector{Pair{Tuple{C, C, C}, C}}()
     function addef!(k, c)
         iszero(c) && return
         j = findfirst(p -> p.first == k, ef)
-        j === nothing ? push!(ef, k => c) : (ef[j] = k => ef[j].second + c)
+        return j === nothing ? push!(ef, k => c) : (ef[j] = k => ef[j].second + c)
     end
     # xⁿ e^L, n < 0 even, L = α x² + δ: Iₙ = xⁿ⁺¹ e^L/(n + 1) - 2α/(n + 1) Iₙ₊₂ (by parts) down to I₀ (samples 2289, 2290:
     # 1/(a + b asin(c x))^(3/2) through step SQ); odd n ends at ∫ e^L/x, not elementary
@@ -223,7 +229,7 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
         a, b = re(c), im_(c)
         iszero(b) && return ct(a)
         bi = isone(b) ? I_ : mk(bd, :*, ct(b), I_)
-        iszero(a) ? bi : mk(bd, :+, ct(a), bi)
+        return iszero(a) ? bi : mk(bd, :+, ct(a), bi)
     end
     xpow(k) = k == 0 ? nothing : k == 1 ? X : mk(bd, :^, X, bd.lift(k))
     prodt(v) = (v = filter(!isnothing, v); isempty(v) ? bd.lift(1) : length(v) == 1 ? v[1] : mk(bd, :*, v...))
@@ -232,20 +238,22 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
         iszero(a) || push!(ts, prodt(Any[isone(a) ? nothing : ct(a), mk(bd, :^, X, bd.lift(2))]))
         iszero(b) || push!(ts, isone(b) ? X : mk(bd, :*, ct(b), X))
         iszero(c) || push!(ts, ct(c))
-        isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     # e^(Re κ) (cos Im κ + i sin Im κ) for a constant κ
     function eκ(κ)
         E, ϕ = lin(z, z, re(κ)), lin(z, z, im_(κ))
-        Any[E === nothing ? nothing : mk(bd, :exp, E),
-            ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ)))]
+        return Any[
+            E === nothing ? nothing : mk(bd, :exp, E),
+            ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ))),
+        ]
     end
     # the elementary part: (k, Re L, ±Im L, kind) => coefficient, the sign of Im L that of its first entry
-    basis = Vector{Pair{Tuple{Int,C,C,C,C,C,C,Symbol},C}}()
+    basis = Vector{Pair{Tuple{Int, C, C, C, C, C, C, Symbol}, C}}()
     function addb!(k, c)
         iszero(c) && return
         j = findfirst(p -> p.first == k, basis)
-        j === nothing ? push!(basis, k => c) : (basis[j] = k => basis[j].second + c)
+        return j === nothing ? push!(basis, k => c) : (basis[j] = k => basis[j].second + c)
     end
     for ((k, α, β, δ), c) in el
         R = (re(α), re(β), re(δ))
@@ -264,8 +272,14 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
         iszero(c) && continue
         L = lin(ra, rb, rd)
         φ = lin(ia, ib, id)
-        push!(terms, prodt(Any[isone(c) ? nothing : cnum(c), xpow(k), L === nothing ? nothing : mk(bd, :exp, L),
-                               φ === nothing ? nothing : mk(bd, kind, φ)]))
+        push!(
+            terms, prodt(
+                Any[
+                    isone(c) ? nothing : cnum(c), xpow(k), L === nothing ? nothing : mk(bd, :exp, L),
+                    φ === nothing ? nothing : mk(bd, kind, φ),
+                ]
+            )
+        )
     end
     sqπ = mk(bd, :sqrt, bd.lift(π))
     for ((α, β, δ), c) in ef
@@ -292,5 +306,5 @@ function gq_integrate(f, x, xk, T, ::Type{C}, bd0, build, lift, verify) where {C
     isempty(terms) && return nothing
     G = length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
     (verify && !numeric_antiderivative(f, G, xk)) && return nothing
-    G
+    return G
 end

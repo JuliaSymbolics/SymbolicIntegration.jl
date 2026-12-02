@@ -23,7 +23,7 @@ function tower_sqrt(T::Tower, j::Int, a)
     n = poly_sqrt(T, j, a.num)
     n === nothing && return nothing
     d = poly_sqrt(T, j, a.den)
-    d === nothing ? nothing : frac(n, d)
+    return d === nothing ? nothing : frac(n, d)
 end
 function poly_sqrt(T::Tower, j::Int, p::UPoly{K}) where {K}
     N = degree(p)
@@ -34,23 +34,23 @@ function poly_sqrt(T::Tower, j::Int, p::UPoly{K}) where {K}
     q = Vector{K}(undef, h + 1)
     q[h + 1] = t
     two_t = t + t
-    for k in h-1:-1:0                                   # the coefficient of θ^(h + k) in q²
+    for k in (h - 1):-1:0                                   # the coefficient of θ^(h + k) in q²
         acc = p.c[h + k + 1]
-        for i in k+1:h
+        for i in (k + 1):h
             jj = h + k - i
             (k < jj <= h) && (acc -= q[i + 1] * q[jj + 1])
         end
         q[k + 1] = acc / two_t
     end
     Q2 = UPoly{K}(q)
-    Q2 * Q2 == p ? Q2 : nothing
+    return Q2 * Q2 == p ? Q2 : nothing
 end
 
 # the logarithmic part of ∫ g y, y² = P, g, P ∈ K_m: (terms [(c, s)], g - Σ c (log((s + y)/(s - y)))'/y), or nothing
 function ry_logs(T::Tower, m::Int, P, g)
     K = T.Ts[m]
     ev(p, t0) = peval(p, t0)
-    terms = Tuple{Any,Any}[]
+    terms = Tuple{Any, Any}[]
     PP = P.num * P.den
     for (S, mult) in squarefree(g.den)
         mult == 1 || continue
@@ -74,7 +74,7 @@ function ry_logs(T::Tower, m::Int, P, g)
         g = g - cm * h
         push!(terms, (cm, sm))
     end
-    isempty(terms) ? nothing : (terms, g)
+    return isempty(terms) ? nothing : (terms, g)
 end
 
 function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -92,11 +92,11 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
     one_t = bd.lift(1)
     addto!(d, k, c) = (d[k] = haskey(d, k) ? mk(bd, :+, d[k], c) : c; d)
     function mul(a, b)
-        d = Dict{Int,Any}()
+        d = Dict{Int, Any}()
         for (i, c) in a, (j, e) in b
             addto!(d, i + j, mk(bd, :*, c, e))
         end
-        d
+        return d
     end
     # 1/(c₀ + c₁y) for a square root (yᵏ = P^q yʳ): its conjugate c₀ - c₁y over c₀² - c₁²P
     function inv_conj(dd)
@@ -109,26 +109,26 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
         end
         any(isnothing, cs) && return nothing
         den = mk(bd, :+, mk(bd, :^, cs[1], bd.lift(2)), mk(bd, :*, bd.lift(-1), mk(bd, :^, cs[2], bd.lift(2)), Pt))
-        Dict{Int,Any}(0 => mk(bd, :/, cs[1], den), 1 => mk(bd, :/, mk(bd, :*, bd.lift(-1), cs[2]), den))
+        return Dict{Int, Any}(0 => mk(bd, :/, cs[1], den), 1 => mk(bd, :/, mk(bd, :*, bd.lift(-1), cs[2]), den))
     end
     function dec(t)
-        occursin(Ps, string(t)) || return Dict{Int,Any}(0 => t)
+        occursin(Ps, string(t)) || return Dict{Int, Any}(0 => t)
         rp = radical_parts(t)
         if rp !== nothing && string(rp[2]) == Ps
             k = rp[1] * n
             isone(denominator(k)) || return nothing
-            return Dict{Int,Any}(Int(numerator(k)) => one_t)
+            return Dict{Int, Any}(Int(numerator(k)) => one_t)
         end
         safe_iscall(t) || return nothing
         op, args = opname(operation(t)), arguments(t)
         ds = Any[dec(a) for a in args]
         any(isnothing, ds) && return nothing
         if op === :+
-            d = Dict{Int,Any}()
+            d = Dict{Int, Any}()
             foreach(di -> foreach(((k, c),) -> addto!(d, k, c), di), ds)
             return d
         elseif op === :- && length(ds) == 1
-            return Dict{Int,Any}(k => mk(bd, :*, bd.lift(-1), c) for (k, c) in ds[1])
+            return Dict{Int, Any}(k => mk(bd, :*, bd.lift(-1), c) for (k, c) in ds[1])
         elseif op === :- && length(ds) == 2
             d = copy(ds[1])
             foreach(((k, c),) -> addto!(d, k, mk(bd, :*, bd.lift(-1), c)), ds[2])
@@ -138,7 +138,7 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
         elseif op === :/ && length(ds) == 2
             if length(ds[2]) == 1                            # a monomial a·yᵏ
                 (k, c), = ds[2]
-                return Dict{Int,Any}(j - k => mk(bd, :/, e, c) for (j, e) in ds[1])
+                return Dict{Int, Any}(j - k => mk(bd, :/, e, c) for (j, e) in ds[1])
             end
             r = inv_conj(ds[2])
             return r === nothing ? nothing : mul(ds[1], r)
@@ -148,7 +148,7 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
             p = Int(numerator(p))
             if length(ds[1]) == 1
                 (k, c), = ds[1]
-                return Dict{Int,Any}(k * p => mk(bd, :^, c, bd.lift(p)))
+                return Dict{Int, Any}(k * p => mk(bd, :^, c, bd.lift(p)))
             end
             b = ds[1]
             if p < 0                                         # (c₀ + c₁y)⁻ᵖ, as SymJ writes a quotient
@@ -159,12 +159,12 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
             (1 <= p <= 4) || return nothing
             return reduce(mul, fill(b, p))
         end
-        nothing
+        return nothing
     end
     d = dec(f)
     (d === nothing || all(k -> mod(k, n) == 0, keys(d))) && return nothing
     # yᵏ = P^q yʳ, k = q n + r
-    A = Dict{Int,Any}()
+    A = Dict{Int, Any}()
     for (k, c) in d
         q, r = fldmod(k, n)
         addto!(A, r, q == 0 ? c : mk(bd, :*, c, mk(bd, :^, Pt, bd.lift(q))))
@@ -205,8 +205,12 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
             y = mk(bc, :sqrt, Pt)
             for (c, s) in terms
                 st = tower_to_term(bc, T, s)
-                push!(parts, mk(bc, :*, tower_to_term(bc, T, c),
-                                mk(bc, :log, mk(bc, :/, mk(bc, :+, st, y), mk(bc, :+, st, mk(bc, :*, bc.lift(-1), y))))))
+                push!(
+                    parts, mk(
+                        bc, :*, tower_to_term(bc, T, c),
+                        mk(bc, :log, mk(bc, :/, mk(bc, :+, st, y), mk(bc, :+, st, mk(bc, :*, bc.lift(-1), y))))
+                    )
+                )
             end
             iszero(B) && continue
         end
@@ -228,5 +232,5 @@ function try_tower_radical(f, x; build = nothing, lift = nothing, verify::Bool =
         G === nothing && return nothing
         push!(parts, G)
     end
-    add_answers(bd, parts, xk)
+    return add_answers(bd, parts, xk)
 end

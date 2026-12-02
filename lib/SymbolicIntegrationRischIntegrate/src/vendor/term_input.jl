@@ -1,7 +1,11 @@
 # ---------------------------------------------------------------------------
 # TermInterface front end: term -> ℚ(x)
 # ---------------------------------------------------------------------------
-safe_iscall(t) = try iscall(t) === true catch; false end
+safe_iscall(t) = try
+    iscall(t) === true
+catch
+    false
+end
 
 # Numeric leaves of symbolic packages. Besides Julia numbers these include
 #  * callable constants (SimpleExpressions represents the `-1` in `x^2 - 1` as a
@@ -29,7 +33,7 @@ function leaf_rational(t)
         d = m.captures[2] === nothing ? big(1) : parse(BigInt, m.captures[2])
         return Q(n // d)
     end
-    occursin(r"^-?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$", s) ?
+    return occursin(r"^-?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$", s) ?
         rationalize(BigInt, parse(Float64, s)) : nothing
 end
 
@@ -39,20 +43,20 @@ function leaf_gaussian(t)
     t isa Complex && return (isfinite(real(t)) && isfinite(imag(t))) ? Complex(Q(rationalize(BigInt, real(t))), Q(rationalize(BigInt, imag(t)))) : nothing
     safe_iscall(t) && !isempty(arguments(t)) && return nothing
     s = replace(string(t), " " => "")
-    (startswith(s, "(") && endswith(s, ")")) && (s = s[2:end-1])
+    (startswith(s, "(") && endswith(s, ")")) && (s = s[2:(end - 1)])
     m = match(r"^(?:(-?\d+(?:/{1,2}\d+)?)([+-]))?(-?\d+(?:/{1,2}\d+)?)?\*?(?:im|I)$", s)
     m === nothing && return nothing
     rq(c) = (p = split(c, r"/{1,2}"); length(p) == 1 ? Q(parse(BigInt, p[1])) : Q(parse(BigInt, p[1]) // parse(BigInt, p[2])))
     re = m.captures[1] === nothing ? Q(0) : rq(m.captures[1])
     b = m.captures[3] === nothing ? Q(1) : m.captures[3] == "-" ? Q(-1) : rq(m.captures[3])
     m.captures[2] == "-" && (b = -b)
-    Complex(re, b)
+    return Complex(re, b)
 end
 
 const OP_ALIASES = Dict(:ln => :log, :// => :/)          # Giac.jl writes log as ln; Expr has 1//3 calls
 function opname(op)
     n = op isa Symbol ? op : (op isa Function ? nameof(op) : opname_other(op))
-    get(OP_ALIASES, n, n)
+    return get(OP_ALIASES, n, n)
 end
 # other callable operations (e.g. SymEngine's SymFunction("li2")): their name when they have one
 function opname_other(op)
@@ -61,14 +65,14 @@ function opname_other(op)
     catch
         nothing
     end
-    n isa Symbol ? n : Symbol(string(op))
+    return n isa Symbol ? n : Symbol(string(op))
 end
 
 # the integer value of a constant rational function, or nothing
 function const_int(f::CXF)
     (isone(f.den) && degree(f.num) <= 0) || return nothing
     c = isempty(f.num.c) ? Q(0) : f.num.c[1]
-    isone(denominator(c)) ? Int(numerator(c)) : nothing
+    return isone(denominator(c)) ? Int(numerator(c)) : nothing
 end
 
 const NONRATIONAL = (:exp, :log, :sin, :cos, :tan, :cot, :sec, :csc, :atan, :sinh, :cosh, :tanh, :coth, :sech, :csch, :abs, :sqrt, :cbrt)
@@ -78,9 +82,12 @@ function parse_rational(t, xk::String)::CXF
         args = arguments(t)
         if !isempty(args)
             n = opname(operation(t))
-            n in NONRATIONAL && throw(RischNotImplemented(
-                "`$n` is not a rational function; integrands with exp/log towers " *
-                "are planned for Stage 2/3 (see the roadmap in Risch.jl)"))
+            n in NONRATIONAL && throw(
+                RischNotImplemented(
+                    "`$n` is not a rational function; integrands with exp/log towers " *
+                        "are planned for Stage 2/3 (see the roadmap in Risch.jl)"
+                )
+            )
             a = CXF[parse_rational(u, xk) for u in args]
             if n === :+
                 return foldl(+, a; init = zero(CXF))
@@ -105,6 +112,10 @@ function parse_rational(t, xk::String)::CXF
     string(t) == xk && return frac(xpoly(Q))
     r = leaf_rational(t)
     r !== nothing && return kconst(r)
-    throw(RischNotImplemented("symbol `$t` is not the integration variable; " *
-                              "symbolic parameters are not supported yet"))
+    throw(
+        RischNotImplemented(
+            "symbol `$t` is not the integration variable; " *
+                "symbolic parameters are not supported yet"
+        )
+    )
 end

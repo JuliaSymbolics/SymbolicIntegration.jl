@@ -29,7 +29,7 @@ function unit_circle_radicand(f, x, rads, xk::String; build = nothing, lift = no
     b = a * β / (2α)                                    # u = a (x + β/(2α))
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     ut = poly_term(bd, UPoly{Q}(Q[b, a]))
-    Any[(:asin, ut, mk(bd, :asin, ut))], sK, rads[1][2]
+    return Any[(:asin, ut, mk(bd, :asin, ut))], sK, rads[1][2]
 end
 
 # step IH: the inverse hyperbolic functions as logarithms (Julia's definitions, real where the function is):
@@ -54,17 +54,21 @@ function rewrite_invhyp(f, x, build, lift)
         # (asinh 4 of a constant: log(4 + √17) needs a log over ℚ(√17), so it stays an opaque constant, step OC;
         # atanh, acoth of a constant are logs of constants of the field)
         if length(args) == 1 && invhyp_rewritable(n, args[1], string(x))
-            n === :asech && return mk(bd, :log, mk(bd, :/, mk(bd, :+, bd.lift(1), mk(bd, :sqrt, mk(bd, :+, bd.lift(1), neg(sq(args[1]))))),
-                                                   args[1]))
+            n === :asech && return mk(
+                bd, :log, mk(
+                    bd, :/, mk(bd, :+, bd.lift(1), mk(bd, :sqrt, mk(bd, :+, bd.lift(1), neg(sq(args[1]))))),
+                    args[1]
+                )
+            )
             u = n === :acsch ? mk(bd, :/, bd.lift(1), args[1]) : args[1]
             n === :atanh && return half(mk(bd, :log, mk(bd, :/, mk(bd, :+, bd.lift(1), u), mk(bd, :+, bd.lift(1), neg(u)))))
             n === :acoth && return half(mk(bd, :log, mk(bd, :/, mk(bd, :+, u, bd.lift(1)), mk(bd, :+, u, bd.lift(-1)))))
             n in (:asinh, :acsch) && return mk(bd, :log, mk(bd, :+, u, mk(bd, :sqrt, mk(bd, :+, sq(u), bd.lift(1)))))
             return mk(bd, :log, mk(bd, :+, u, mk(bd, :sqrt, mk(bd, :+, sq(u), bd.lift(-1)))))
         end
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
-    rw(f)
+    return rw(f)
 end
 
 # step XL: exp(c L(u)) with c ∈ ℚ as a product of powers, which the radical steps take (the tower refuses exp of a
@@ -100,7 +104,7 @@ function rewrite_exp_logs(f, x, build, lift; inline::Bool = false)
             end
             return (q, k)
         end
-        nothing
+        return nothing
     end
     function cl(t)
         safe_iscall(t) || return nothing
@@ -130,7 +134,7 @@ function rewrite_exp_logs(f, x, build, lift; inline::Bool = false)
             r = cl(a[1]); r === nothing && return nothing
             return (-r[1], r[2], r[3])
         end
-        nothing
+        return nothing
     end
     pw(b, e) = isone(e) ? b : mk(bd, :^, b, cterm(bd, e))
     function power(c, L, u)
@@ -142,7 +146,7 @@ function rewrite_exp_logs(f, x, build, lift; inline::Bool = false)
         if !isinteger(c)                    # one radicand, (1 + u)/(1 - u) > 0 (atanh), (u + 1)/(u - 1) > 0 (acoth)
             neg_u = mk(bd, :*, bd.lift(-1), u)
             r = L === :atanh ? mk(bd, :/, mk(bd, :+, one_t, u), mk(bd, :+, one_t, neg_u)) :
-                               mk(bd, :/, mk(bd, :+, u, one_t), mk(bd, :+, u, bd.lift(-1)))
+                mk(bd, :/, mk(bd, :+, u, one_t), mk(bd, :+, u, bd.lift(-1)))
             return pw(r, c / 2)
         end
         L === :acoth && (u = mk(bd, :/, one_t, u))
@@ -152,9 +156,9 @@ function rewrite_exp_logs(f, x, build, lift; inline::Bool = false)
         w = L === :atanh ? mk(bd, :+, one_t, mk(bd, :*, bd.lift(-1), u)) : p
         σ = mk(bd, :/, mk(bd, :sqrt, mk(bd, :^, w, bd.lift(2))), w)
         push!(odd, (string(σ), σ, cur_top[]))
-        inline ? mk(bd, :*, σ, r) : r
+        return inline ? mk(bd, :*, σ, r) : r
     end
-    odd = Tuple{String,Any,Bool}[]                      # (key, σ, the exp is a factor of f) of each odd power
+    odd = Tuple{String, Any, Bool}[]                      # (key, σ, the exp is a factor of f) of each odd power
     # (any integer power of such a factor: σ⁻¹ = σ, exp(n L)⁻¹ in the denominator, (c - c/(a x))^(9/2)/exp(atanh(a x)))
     tops = Any[t for (t, e) in product_factors!(Any[], f, 1) if isinteger(e) && exp_arg(t) !== nothing]
     cur_top = Ref(false)
@@ -178,23 +182,23 @@ function rewrite_exp_logs(f, x, build, lift; inline::Bool = false)
                 return length(fs) == 1 ? fs[1] : mk(bd, :*, fs...)
             end
         end
-        all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
+        return all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
     end
     g = walk(f)
     changed || return nothing
     isempty(odd) && return (g, nothing)
     inline && return (g, nothing)
     all(o -> o[3], odd) || return rewrite_exp_logs(f, x, build, lift; inline = true)   # (an odd power inside a sum)
-    cnt = Dict{String,Tuple{Any,Int}}()
+    cnt = Dict{String, Tuple{Any, Int}}()
     for (k, σ, _) in odd
         cnt[k] = (σ, get(cnt, k, (σ, 0))[2] + 1)
     end
     σs = Any[σ for (σ, m) in values(cnt) if isodd(m)]   # (σ² = 1)
-    (g, isempty(σs) ? nothing : length(σs) == 1 ? σs[1] : mk(bd, :*, σs...))
+    return (g, isempty(σs) ? nothing : length(σs) == 1 ? σs[1] : mk(bd, :*, σs...))
 end
 
 has_op(f, n::Symbol) = safe_iscall(f) && !isempty(arguments(f)) &&
-                       (opname(operation(f)) === n || any(a -> has_op(a, n), arguments(f)))
+    (opname(operation(f)) === n || any(a -> has_op(a, n), arguments(f)))
 # step AC: acot(u) ↦ atan(1/u) (Julia's definition, all u ≠ 0)
 function rewrite_acot(f, x, build, lift)
     @nospecialize f x
@@ -204,9 +208,9 @@ function rewrite_acot(f, x, build, lift)
         args = Any[rw(a) for a in arguments(t)]
         opname(operation(t)) === :acot && length(args) == 1 &&
             return mk(bd, :atan, mk(bd, :/, bd.lift(1), args[1]))
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
-    rw(f)
+    return rw(f)
 end
 
 # [(kind, argument term, whole term)] of the asin / acos / acsc / asec subterms of f (`fns`: other functions)
@@ -219,12 +223,12 @@ function collect_arcs(f, xk::String, out = Any[]; fns = (:asin, :acos, :acsc, :a
             collect_arcs(a, xk, out; fns = fns)
         end
     end
-    out
+    return out
 end
 
 # rebuild a term with its arguments mapped (operations called as functions, as in `term_value`)
 function term_rebuild(b::Builder, t, args)
-    b.build(op_function(t), args...)
+    return b.build(op_function(t), args...)
 end
 
 # step AL: asin, acos, acsc, asec of a x + b with a, b free of x but not rational (asin(a x), the parameter a): y = a x + b,
@@ -267,7 +271,7 @@ function integrate_arcs_scaled(f, x, arcs; build = nothing, lift = nothing, veri
                     end
                     (isempty(T.levels) && degree(el.num) <= 0 && degree(el.den) == 0) || return c
                     v = isempty(el.num.c) ? zero(ctype(T)) : el.num.c[1] / el.den.c[1]
-                    cterm_complex(Builder(bd.build, bd.lift, bd.x, T.consts), v, T.consts)   # (i: d + i c d x)
+                    return cterm_complex(Builder(bd.build, bd.lift, bd.x, T.consts), v, T.consts)   # (i: d + i c d x)
                 end
                 ts = Any[]
                 for (k, c) in sort(collect(pr); by = first)
@@ -288,7 +292,7 @@ function integrate_arcs_scaled(f, x, arcs; build = nothing, lift = nothing, veri
             end
             return mk(bd, :^, R, cterm(bd, rp[1]))
         end
-        term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
+        return term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
     end
     # f(X)/a as one product, the powers xᵏ of a pure scaling written yᵏ a⁻ᵏ: the factors free of x come out (step IT)
     cs, gs = Any[mk(bd, :^, a, bd.lift(-1))], Any[]
@@ -309,24 +313,35 @@ function integrate_arcs_scaled(f, x, arcs; build = nothing, lift = nothing, veri
     (g2 !== nothing && any(a -> a[1] in INV_HYP, arcs)) && ((g, K) = g2)
     G = scale_answer(bd, K, risch_integrate(g, x; build = build, lift = lift, verify = verify))
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? L : t)
-    subst_answer(G, back, bd)
+    return subst_answer(G, back, bd)
 end
 
-function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = nothing, lift = nothing,
-                          verify::Bool = true)
+function integrate_arcsin(
+        f, x, arcs; sK::Q = Q(1), radicand = nothing, build = nothing, lift = nothing,
+        verify::Bool = true
+    )
     @nospecialize f x
     xk = string(x)
     kind = arcs[1][1]
-    all(a -> a[1] === kind, arcs) || throw(RischNotImplemented(
-        "different inverse trigonometric functions together (relations between them need π)"))
+    all(a -> a[1] === kind, arcs) || throw(
+        RischNotImplemented(
+            "different inverse trigonometric functions together (relations between them need π)"
+        )
+    )
     # step AC: acsc(u) = asin(1/u), asec(u) = acos(1/u): 1/u = sin t (cos t), u = 1/sin t; with the
     # radical √(u² - 1) = r/p this is valid for u > 1 (principal branch, t ∈ (0, π/2))
     recip = kind in (:acsc, :asec)
     u = radicand_element(arcs[1][2], xk)
-    (u !== nothing && isone(u.den) && degree(u.num) == 1) || throw(RischNotImplemented(
-        "asin/acos of $(arcs[1][2]): only linear arguments a x + b are supported"))
-    all(a -> radicand_element(a[2], xk) == u, arcs) || throw(RischNotImplemented(
-        "asin/acos of different arguments"))
+    (u !== nothing && isone(u.den) && degree(u.num) == 1) || throw(
+        RischNotImplemented(
+            "asin/acos of $(arcs[1][2]): only linear arguments a x + b are supported"
+        )
+    )
+    all(a -> radicand_element(a[2], xk) == u, arcs) || throw(
+        RischNotImplemented(
+            "asin/acos of different arguments"
+        )
+    )
     a, b = u.num.c[2], u.num.c[1]
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     issin = kind in (:asin, :acsc)
@@ -348,10 +363,10 @@ function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = 
             end
             return term_rebuild(bd, t, Any[sub(s) for s in arguments(t)])
         end
-        string(t) == xk ? xt : t
+        return string(t) == xk ? xt : t
     end
     dxdt = recip ? mk(bd, :/, mk(bd, :*, cterm(bd, (issin ? -1 : 1) // a), rt), mk(bd, :^, pt, bd.lift(2))) :
-                   mk(bd, :*, cterm(bd, (issin ? 1 : -1) // a), rt)
+        mk(bd, :*, cterm(bd, (issin ? 1 : -1) // a), rt)
     g = mk(bd, :*, sub(f), dxdt)
     G = risch_integrate(g, x; build = build, lift = lift, verify = verify)
     G isa IntegralWithRootSums && throw(RischNotImplemented("a RootSum after an arcsine substitution"))
@@ -364,11 +379,11 @@ function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = 
     # √(1 - u²) in the answer: the integrand's own radical √q / √K when there is one;
     # recip (s = 1/u): √(1 - 1/u²) itself (√(u² - 1)/u would hold for u > 1 only)
     rterm = recip ? mk(bd, :sqrt, frac_term(bu, frac(P(Q[-1, 0, 1]), P(Q[0, 0, 1])))) :
-            radicand === nothing ? mk(bd, :sqrt, poly_term(bu, rr)) :
-            isone(sK) ? mk(bd, :sqrt, radicand) : mk(bd, :/, mk(bd, :sqrt, radicand), cterm(bd, sK))
+        radicand === nothing ? mk(bd, :sqrt, poly_term(bu, rr)) :
+        isone(sK) ? mk(bd, :sqrt, radicand) : mk(bd, :/, mk(bd, :sqrt, radicand), cterm(bd, sK))
     # a polynomial in s as a term: recip: s = 1/u, A(1/u) = (reversed A)(u)/u^deg A
     sterm(A) = recip ? frac_term(bu, frac(P(reverse(vcat(A.c, fill(Q(0), 0)))), xpoly(Q)^degree(A))) :
-                       poly_term(bu, A)
+        poly_term(bu, A)
     mul((A1, B1), (A2, B2)) = (A1 * A2 + rr * B1 * B2, A1 * B2 + A2 * B1)
     sub2((A1, B1), (A2, B2)) = (A1 - A2, B1 - B2)
     add2((A1, B1), (A2, B2)) = (A1 + A2, B1 + B2)
@@ -379,7 +394,7 @@ function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = 
         for _ in 1:abs(k)
             c, sn = sub2(mul(c, ccos), mul(sn, csin)), add2(mul(c, csin), mul(sn, ccos))
         end
-        k < 0 ? (c, (-sn[1], -sn[2])) : (c, sn)
+        return k < 0 ? (c, (-sn[1], -sn[2])) : (c, sn)
     end
     function pterm((A, B))
         ts = Any[]
@@ -387,7 +402,7 @@ function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = 
         if !iszero(B)
             push!(ts, isone(B) ? rterm : mk(bd, :*, sterm(B), rterm))
         end
-        isempty(ts) ? bd.lift(0) : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return isempty(ts) ? bd.lift(0) : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     function back(t)
         if safe_iscall(t) && !isempty(arguments(t))
@@ -412,9 +427,9 @@ function integrate_arcsin(f, x, arcs; sK::Q = Q(1), radicand = nothing, build = 
             end
             return term_rebuild(bd, t, Any[back(s) for s in args])
         end
-        string(t) == xk ? arcterm : t
+        return string(t) == xk ? arcterm : t
     end
-    tidy_terms(bd, back(G), xk)
+    return tidy_terms(bd, back(G), xk)
 end
 
 # Tidy a term (step AC): in products/quotients/powers, the factors that are rational functions of x
@@ -452,7 +467,7 @@ function tidy_terms(bd::Builder, t, xk::String)
                 end
             end
         end
-        (frac(UPoly{Q}(Q[1])), Any[(a, 1)])
+        return (frac(UPoly{Q}(Q[1])), Any[(a, 1)])
     end
     function build((R, F))
         iszero(R) && return bd.lift(0)
@@ -465,7 +480,7 @@ function tidy_terms(bd::Builder, t, xk::String)
         end
         isone(R) || pushfirst!(num, frac_term(bd, R))
         nt = isempty(num) ? bd.lift(1) : length(num) == 1 ? num[1] : mk(bd, :*, num...)
-        isempty(den) ? nt : mk(bd, :/, nt, length(den) == 1 ? den[1] : mk(bd, :*, den...))
+        return isempty(den) ? nt : mk(bd, :/, nt, length(den) == 1 ? den[1] : mk(bd, :*, den...))
     end
     function tidy(a)
         (safe_iscall(a) && !isempty(arguments(a))) || return a
@@ -473,9 +488,11 @@ function tidy_terms(bd::Builder, t, xk::String)
         args = Any[tidy(b) for b in arguments(a)]
         a = term_rebuild(bd, a, args)
         if n === :+ || n === :-
-            terms = n === :+ ? args : (length(args) == 1 ? Any[mk(bd, :*, bd.lift(-1), args[1])] :
-                                       Any[args[1], mk(bd, :*, bd.lift(-1), args[2])])
-            groups = Dict{String,Any}()
+            terms = n === :+ ? args : (
+                    length(args) == 1 ? Any[mk(bd, :*, bd.lift(-1), args[1])] :
+                    Any[args[1], mk(bd, :*, bd.lift(-1), args[2])]
+                )
+            groups = Dict{String, Any}()
             order = String[]
             for b in terms
                 R, F = split(b)
@@ -494,15 +511,15 @@ function tidy_terms(bd::Builder, t, xk::String)
             R, F = split(a)
             # R · (s₁ + s₂ + …): distribute the rational factor over a single sum, then collect
             if length(F) == 1 && F[1][2] == 1 && safe_iscall(F[1][1]) && opname(operation(F[1][1])) === :+ &&
-               !isone(R)
+                    !isone(R)
                 Rt = frac_term(bd, R)
                 return tidy(mk(bd, :+, Any[mk(bd, :*, Rt, b) for b in arguments(F[1][1])]...))
             end
             return build((R, F))
         end
-        a
+        return a
     end
-    tidy(t)
+    return tidy(t)
 end
 
 # ---------------------------------------------------------------------------
@@ -520,7 +537,7 @@ function collect_atans(f, out = Any[])
         opname(operation(f)) === :atan && length(args) == 1 && push!(out, f)
         foreach(a -> collect_atans(a, out), args)
     end
-    out
+    return out
 end
 
 function try_atan_subst(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -556,7 +573,7 @@ function try_atan_subst(f, x; build = nothing, lift = nothing, verify::Bool = tr
             end
             return term_rebuild(bd, t, Any[sub(s) for s in arguments(t)])
         end
-        string(t) == xk ? xt : t
+        return string(t) == xk ? xt : t
     end
     g = mk(bd, :/, sub(f), mk(bd, :*, cterm(bd, a), mk(bd, :^, ct, bd.lift(2))))
     ATAN_SUBST[] = true
@@ -580,14 +597,14 @@ function try_atan_subst(f, x; build = nothing, lift = nothing, verify::Bool = tr
         for _ in 1:abs(k)
             A, B = A - xpoly(Q) * B, B + xpoly(Q) * A
         end
-        A, k < 0 ? -B : B
+        return A, k < 0 ? -B : B
     end
     # A / (1 + u²)^(k/2)
     function over(A, k::Int)
         iszero(A) && return bd.lift(0)
         k = abs(k)
         r = frac_term(bu, frac(A, w^(k ÷ 2)))
-        isodd(k) ? mk(bd, :/, r, rterm) : r
+        return isodd(k) ? mk(bd, :/, r, rterm) : r
     end
     function back(t)
         if safe_iscall(t) && !isempty(arguments(t))
@@ -613,9 +630,9 @@ function try_atan_subst(f, x; build = nothing, lift = nothing, verify::Bool = tr
             end
             return term_rebuild(bd, t, Any[back(s) for s in args])
         end
-        string(t) == xk ? arcterm : t
+        return string(t) == xk ? arcterm : t
     end
-    tidy_terms(bd, back(G), xk)
+    return tidy_terms(bd, back(G), xk)
 end
 
 # ---------------------------------------------------------------------------
@@ -644,7 +661,7 @@ function align_radicals(dL, Qt, xk::String, bd::Builder)
             return nothing
         end
         (isempty(T.levels) && !iszero(el) && degree(el.num) <= 0 && degree(el.den) <= 0) || return nothing
-        frac_term(Builder(bd.build, bd.lift, bd.x, T.consts), el)
+        return frac_term(Builder(bd.build, bd.lift, bd.x, T.consts), el)
     end
     pw(t, e) = e == Q(1) // 2 ? mk(bd, :sqrt, t) : mk(bd, :^, t, bd.lift(e))
     function walk(t)
@@ -659,9 +676,9 @@ function align_radicals(dL, Qt, xk::String, bd::Builder)
             return t
         end
         (safe_iscall(t) && !isempty(arguments(t))) || return t
-        bd.build(op_function(t), (walk(a) for a in arguments(t))...)
+        return bd.build(op_function(t), (walk(a) for a in arguments(t))...)
     end
-    walk(dL)
+    return walk(dL)
 end
 
 function try_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -672,7 +689,7 @@ function try_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
     # others free of L; ∫ A Lᵏ = Q Lᵏ - k ∫ Q Lᵏ⁻¹ L′
     fs = product_factors!(Any[], f, 1)
     isL(t, e) = e >= 1 && safe_iscall(t) && (e == 1 || opname(operation(t)) === :log) && opname(operation(t)) in PARTS_FNS && length(arguments(t)) == 1 &&
-                depends_on(arguments(t)[1], xk)
+        depends_on(arguments(t)[1], xk)
     ia = findall(((t, e),) -> isL(t, e), fs)
     isempty(ia) && return nothing
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
@@ -690,7 +707,7 @@ function try_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
             # integrand (sample 2306, whose σ's radicals took step AS's substitution to √(1 + sin t))
             σq, Qt0 = nothing, Qt
             mfactors(t) = (safe_iscall(t) && !isempty(arguments(t)) && opname(operation(t)) === :*) ?
-                          Any[s for a in arguments(t) for s in mfactors(a)] : Any[t]
+                Any[s for a in arguments(t) for s in mfactors(a)] : Any[t]
             qf = mfactors(Qt)
             if length(qf) >= 2
                 iσ = findfirst(t -> locally_constant(t, xk, bd), qf)
@@ -716,7 +733,7 @@ function try_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
         (G !== nothing && verify && !numeric_antiderivative(f, G, xk)) && (G = nothing)
         G === nothing || return G
     end
-    nothing
+    return nothing
 end
 
 # ev(t, x0): the value (ComplexF64) of a term t of the terms ts at x = x0, with the k-th parameter (sorted by
@@ -726,18 +743,20 @@ end
 function numeric_evaluator(xk::String, ts...; pz::Bool = false)
     names = String[]
     function leaves!(t)
-        if safe_iscall(t) && !isempty(arguments(t))
+        return if safe_iscall(t) && !isempty(arguments(t))
             foreach(leaves!, arguments(t))
         else
             s = string(t)
-            (s != xk && leaf_rational(t) === nothing && leaf_gaussian(t) === nothing && !is_e_const(t) && !is_imag_unit(t) &&
-             !(s in ("pi", "π")) && !(s in names)) &&
+            (
+                s != xk && leaf_rational(t) === nothing && leaf_gaussian(t) === nothing && !is_e_const(t) && !is_imag_unit(t) &&
+                    !(s in ("pi", "π")) && !(s in names)
+            ) &&
                 push!(names, s)
         end
     end
     foreach(leaves!, ts)
     sort!(names)
-    function ev(t, x0)
+    return function ev(t, x0)
         if safe_iscall(t) && !isempty(arguments(t))
             fn = op_function(t)
             as = ComplexF64[ev(a, x0) for a in arguments(t)]
@@ -747,7 +766,7 @@ function numeric_evaluator(xk::String, ts...; pz::Bool = false)
                 # a real-only function with no Complex method (SpecialFunctions' expinti, sinint, cosint, as a
                 # SymbolicUtils answer keeps them) at real arguments: their real parts (else the answer threw at
                 # every point and was rejected, Apostol 165, ℯᵗ log(1 + t))
-                (e isa MethodError || e isa DomainError) && all(a -> abs(imag(a)) <= 1e-12 * max(1.0, abs(a)), as) || rethrow()
+                (e isa MethodError || e isa DomainError) && all(a -> abs(imag(a)) <= 1.0e-12 * max(1.0, abs(a)), as) || rethrow()
                 ra = map(real, as)
                 # (Ci, Chi of a negative real: Ci(-y) = Ci(y) + iπ, the branch of x > 0 continued by a constant;
                 # Ci((b - 1) x) of cos(b x) cos(x)/x, b < 1)
@@ -765,7 +784,7 @@ function numeric_evaluator(xk::String, ts...; pz::Bool = false)
         s == xk && return ComplexF64(x0)
         k = findfirst(==(s), names)
         k === nothing || return ComplexF64(0.5 + 0.3k)
-        term_value(t, xk, 0.0)
+        return term_value(t, xk, 0.0)
     end
 end
 
@@ -781,13 +800,13 @@ function numeric_antiderivative(f, G, xk::String; pz::Bool = false)
     for x0 in (0.13, 0.27, 0.41, 0.58, 0.83, 1.21, 1.77, 2.6, -0.37, -1.4)
         fv, dG = try
             fv = ev(f, x0)
-            h = 1e-6 * max(1.0, abs(x0))
+            h = 1.0e-6 * max(1.0, abs(x0))
             fv, (ev(G, x0 + h) - ev(G, x0 - h)) / (2h)
         catch
             continue
         end
-        (isfinite(fv) && isfinite(dG) && (cx || abs(imag(fv)) <= 1e-10 * max(1.0, abs(fv)))) || continue
-        if abs(dG - fv) > 1e-4 * max(1.0, abs(fv))
+        (isfinite(fv) && isfinite(dG) && (cx || abs(imag(fv)) <= 1.0e-10 * max(1.0, abs(fv)))) || continue
+        if abs(dG - fv) > 1.0e-4 * max(1.0, abs(fv))
             # a high frequency (e^(-40000 i x z), SymPy #21741: the error h²ω²/6 of the difference is 2·10⁻⁴):
             # Richardson's (4 D(h/2) - D(h))/3, error O(h⁴ω⁴)
             dR = try
@@ -795,11 +814,11 @@ function numeric_antiderivative(f, G, xk::String; pz::Bool = false)
             catch
                 return false
             end
-            abs(dR - fv) <= 1e-4 * max(1.0, abs(fv)) || return false
+            abs(dR - fv) <= 1.0e-4 * max(1.0, abs(fv)) || return false
         end
         (found += 1) == 2 && return true
     end
-    found > 0
+    return found > 0
 end
 
 # f = (s₁ + s₂ + …)·R with a factor that is a sum (or difference), one of whose summands has an operation `isop`
@@ -818,7 +837,7 @@ function distribute_sum_factor(f, x, xk::String, isop; build, lift, verify::Bool
     # the summands, nested sums and differences flattened (Expr's (atan(3x) + atan(x)) - atan(2x))
     terms = Any[]
     function flat!(t, sg)
-        if safe_iscall(t) && opname(operation(t)) === :+
+        return if safe_iscall(t) && opname(operation(t)) === :+
             foreach(a -> flat!(a, sg), arguments(t))
         elseif safe_iscall(t) && opname(operation(t)) === :- && length(arguments(t)) == 2
             flat!(arguments(t)[1], sg); flat!(arguments(t)[2], -sg)
@@ -837,7 +856,7 @@ function distribute_sum_factor(f, x, xk::String, isop; build, lift, verify::Bool
         end
         push!(Fs, F)
     end
-    add_answers(bd, Fs, xk)
+    return add_answers(bd, Fs, xk)
 end
 
 # step SP: a refusal for the number of parameters or constants (the caps on residues and RootSums over
@@ -848,8 +867,10 @@ end
 function split_param_sum(f, x; build, lift, verify::Bool)
     @nospecialize f x
     xk = string(x)
-    params(t, acc = Set{String}()) = (safe_iscall(t) && !isempty(arguments(t)) ? foreach(a -> params(a, acc), arguments(t)) :
-                                      (has_param(t, xk) && push!(acc, string(t))); acc)
+    params(t, acc = Set{String}()) = (
+        safe_iscall(t) && !isempty(arguments(t)) ? foreach(a -> params(a, acc), arguments(t)) :
+            (has_param(t, xk) && push!(acc, string(t))); acc
+    )
     fs = product_factors!(Any[], f, 1)
     n0 = length(params(f))
     best, bestn = nothing, n0
@@ -875,13 +896,13 @@ function split_param_sum(f, x; build, lift, verify::Bool)
         end
         push!(Fs, F)
     end
-    add_answers(bd, Fs, xk)
+    return add_answers(bd, Fs, xk)
 end
 
 # run g() with PARTS set; nothing if it is not elementary or not implemented
 function with_parts(g)
     PARTS[] = true
-    try
+    return try
         g()
     catch e
         (e isa RischNotImplemented || e isa NotElementary) || rethrow()
@@ -931,7 +952,7 @@ function arc_linear_parts(bd::Builder, t, Ls::String)
         dv(v) = v === nothing ? nothing : mk(bd, :/, v, a[2])
         return (dv(ps[1][1]), dv(ps[1][2]))
     end
-    false
+    return false
 end
 
 function try_parts_sum(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -942,7 +963,7 @@ function try_parts_sum(f, x; build = nothing, lift = nothing, verify::Bool = tru
     Ls = Any[]
     function arcs!(t)
         isnode(t) || return
-        if opname(operation(t)) in PARTS_SUM_FNS && length(arguments(t)) == 1 && depends_on(t, xk)
+        return if opname(operation(t)) in PARTS_SUM_FNS && length(arguments(t)) == 1 && depends_on(t, xk)
             any(L -> string(L) == string(t), Ls) || push!(Ls, t)
         else
             foreach(arcs!, arguments(t))
@@ -977,7 +998,7 @@ function try_parts_sum(f, x; build = nothing, lift = nothing, verify::Bool = tru
                 continue
             end
             all(isfinite, vs) || continue
-            abs(sum(vs)) <= 1e-9 * max(1.0, maximum(abs, vs)) || (nz = true; break)
+            abs(sum(vs)) <= 1.0e-9 * max(1.0, maximum(abs, vs)) || (nz = true; break)
             n += 1
         end
         H = (nz || n < 2) ? risch_integrate(R, x; build = build, lift = lift, verify = verify) : nothing
@@ -985,7 +1006,7 @@ function try_parts_sum(f, x; build = nothing, lift = nothing, verify::Bool = tru
         H === nothing ? (length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)) : mk(bd, :+, terms..., H)
     end
     (G !== nothing && verify && !numeric_antiderivative(f, G, xk)) && return nothing
-    G
+    return G
 end
 
 # ---------------------------------------------------------------------------
@@ -1000,10 +1021,14 @@ function acosh_branch_radicals(f, F, x, build, lift)
     @nospecialize f F x
     F isa IntegralWithRootSums && return F
     xk = string(x)
-    us = Dict{String,Any}()
+    us = Dict{String, Any}()
     walk(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-              ((opname(operation(t)) === :acosh && length(arguments(t)) == 1 && has_x(arguments(t)[1], xk) &&
-                (us[string(arguments(t)[1])] = arguments(t)[1]); foreach(walk, arguments(t))))
+        (
+        (
+            opname(operation(t)) === :acosh && length(arguments(t)) == 1 && has_x(arguments(t)[1], xk) &&
+                (us[string(arguments(t)[1])] = arguments(t)[1]); foreach(walk, arguments(t))
+        )
+    )
     walk(f)
     isempty(us) && return F
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
@@ -1012,7 +1037,7 @@ function acosh_branch_radicals(f, F, x, build, lift)
     rads = collect_radicals(f, xk)
     Qs = filter(((u, Qt),) -> !any(((e, r),) -> rel(r, Qt) !== false, rads), Qs)
     isempty(Qs) && return F
-    rewrite_acosh_radicals(F, Qs, xk, bd, rel)
+    return rewrite_acosh_radicals(F, Qs, xk, bd, rel)
 end
 acosh_radical_rel(bd::Builder, xk::String) = function (r, Qt)
     T, el = try
@@ -1023,7 +1048,7 @@ acosh_radical_rel(bd::Builder, xk::String) = function (r, Qt)
     end
     isempty(T.levels) || return false
     c = const_value(T, el)
-    c === nothing ? false : isone(c) ? true : :const
+    return c === nothing ? false : isone(c) ? true : :const
 end
 # F with each radical (u² - 1)^(k/2), (u, u² - 1) ∈ Qs, written (u - 1)^(k/2) (u + 1)^(k/2)
 function rewrite_acosh_radicals(F, Qs, xk::String, bd::Builder, rel)
@@ -1041,10 +1066,10 @@ function rewrite_acosh_radicals(F, Qs, xk::String, bd::Builder, rel)
                 return mk(bd, :*, pw(mk(bd, :+, u, bd.lift(-1))), pw(mk(bd, :+, u, bd.lift(1))))
             end
         end
-        term_rebuild(bd, t, Any[rw(a) for a in arguments(t)])
+        return term_rebuild(bd, t, Any[rw(a) for a in arguments(t)])
     end
     G = rw(F)
-    changed ? G : F
+    return changed ? G : F
 end
 
 # ---------------------------------------------------------------------------
@@ -1061,18 +1086,26 @@ function acosh_radical_ratio(f, x, xk::String, build, lift)
     @nospecialize f x
     us = Any[]
     walk(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-              (opname(operation(t)) === :acosh ? push!(us, arguments(t)[1]) : foreach(walk, arguments(t)))
+        (opname(operation(t)) === :acosh ? push!(us, arguments(t)[1]) : foreach(walk, arguments(t)))
     walk(f)
     (isempty(us) || any(u -> string(u) != string(us[1]), us)) && return nothing
     u = us[1]
-    Tu, eu = try build_tower(u, xk) catch e; (e isa RischNotImplemented || e isa RischError) ? (nothing, nothing) : rethrow() end
+    Tu, eu = try
+        build_tower(u, xk)
+    catch e
+        (e isa RischNotImplemented || e isa RischError) ? (nothing, nothing) : rethrow()
+    end
     (Tu === nothing || !isempty(Tu.levels) || !isone(eu.den) || degree(eu.num) != 1) && return nothing
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     Qt = mk(bd, :+, mk(bd, :^, u, bd.lift(2)), bd.lift(-1))
     Y = mk(bd, :*, mk(bd, :sqrt, mk(bd, :+, u, bd.lift(-1))), mk(bd, :sqrt, mk(bd, :+, u, bd.lift(1))))
     function proportional(R)
-        T, el = try build_tower(mk(bd, :/, R, Qt), xk) catch e; (e isa RischNotImplemented || e isa RischError) ? (nothing, nothing) : rethrow() end
-        T !== nothing && isempty(T.levels) && const_value(T, el) !== nothing
+        T, el = try
+            build_tower(mk(bd, :/, R, Qt), xk)
+        catch e
+            (e isa RischNotImplemented || e isa RischError) ? (nothing, nothing) : rethrow()
+        end
+        return T !== nothing && isempty(T.levels) && const_value(T, el) !== nothing
     end
     fs = product_factors!(Any[], f, 1)
     out, σs, Rs = Any[], Any[], Set{String}()
@@ -1094,7 +1127,7 @@ function acosh_radical_ratio(f, x, xk::String, build, lift)
     sg = string(g)
     any(R -> occursin(R, sg), Rs) && return nothing
     σ = length(σs) == 1 ? σs[1] : mk(bd, :*, σs...)
-    g, σ, bd, Any[(u, Qt)]
+    return g, σ, bd, Any[(u, Qt)]
 end
 
 # ---------------------------------------------------------------------------
@@ -1104,17 +1137,21 @@ end
 # of tanh, a multiple of π for atan of tan, between their jumps). ∫ f with w ↦ σL is F(x; s), an identity in s, so
 # F(x; σw - r) is ∫ f: Rubi's answers in w.
 # ---------------------------------------------------------------------------
-const INV_COMPOSITIONS = Dict((:atanh, :tanh) => 1, (:acoth, :tanh) => 1, (:atanh, :coth) => 1, (:acoth, :coth) => 1,
-                              (:atan, :tan) => 1, (:acot, :cot) => 1, (:asinh, :sinh) => 1,
-                              (:atan, :cot) => -1, (:acot, :tan) => -1)
+const INV_COMPOSITIONS = Dict(
+    (:atanh, :tanh) => 1, (:acoth, :tanh) => 1, (:atanh, :coth) => 1, (:acoth, :coth) => 1,
+    (:atan, :tan) => 1, (:acot, :cot) => 1, (:asinh, :sinh) => 1,
+    (:atan, :cot) => -1, (:acot, :tan) => -1
+)
 
 function integrate_inverse_compositions(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
-    comp(t) = (isnode(t) && length(arguments(t)) == 1 && isnode(arguments(t)[1]) &&
-               length(arguments(arguments(t)[1])) == 1 &&
-               haskey(INV_COMPOSITIONS, (opname(operation(t)), opname(operation(arguments(t)[1]))))) ?
-              INV_COMPOSITIONS[(opname(operation(t)), opname(operation(arguments(t)[1])))] : nothing
+    comp(t) = (
+            isnode(t) && length(arguments(t)) == 1 && isnode(arguments(t)[1]) &&
+            length(arguments(arguments(t)[1])) == 1 &&
+            haskey(INV_COMPOSITIONS, (opname(operation(t)), opname(operation(arguments(t)[1]))))
+        ) ?
+        INV_COMPOSITIONS[(opname(operation(t)), opname(operation(arguments(t)[1])))] : nothing
     ws = Any[]
     find(t) = (comp(t) !== nothing && depends_on(t, xk)) ? push!(ws, t) : (isnode(t) && foreach(find, arguments(t)))
     find(f)
@@ -1128,12 +1165,16 @@ function integrate_inverse_compositions(f, x; build = nothing, lift = nothing, v
     (b === nothing || depends_on(b, xk)) && return nothing
     leaves(t, acc = Set{String}()) = (isnode(t) ? foreach(a -> leaves(a, acc), arguments(t)) : push!(acc, string(t)); acc)
     wstr = Set(string(w) for w in ws)
-    outside(t, acc = Set{String}()) = (string(t) in wstr ? acc : isnode(t) ? (foreach(a -> outside(a, acc), arguments(t)); acc) :
-                                       (push!(acc, string(t)); acc))
+    outside(t, acc = Set{String}()) = (
+        string(t) in wstr ? acc : isnode(t) ? (foreach(a -> outside(a, acc), arguments(t)); acc) :
+            (push!(acc, string(t)); acc)
+    )
     out = outside(f)
     Ls = arguments(L)
-    i = findfirst(a -> !isnode(a) && string(a) != xk && leaf_rational(a) === nothing && !is_e_const(a) &&
-                       string(a) ∉ ("π", "pi") && !(string(a) in out) && !(string(a) in leaves(b)), Ls)
+    i = findfirst(
+        a -> !isnode(a) && string(a) != xk && leaf_rational(a) === nothing && !is_e_const(a) &&
+            string(a) ∉ ("π", "pi") && !(string(a) in out) && !(string(a) in leaves(b)), Ls
+    )
     i === nothing && return nothing
     s = string(Ls[i])
     σ = comp(ws[1])
@@ -1152,5 +1193,5 @@ function integrate_inverse_compositions(f, x; build = nothing, lift = nothing, v
     w = ws[1]
     snew = mk(bd, :+, σ == 1 ? w : mk(bd, :*, bd.lift(-1), w), mk(bd, :*, bd.lift(-1), r))
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) : (string(t) == s ? snew : t)
-    subst_answer(F, back, bd)
+    return subst_answer(F, back, bd)
 end

@@ -35,13 +35,19 @@ function make_exp(T::Tower, u)
             if lv.kind === :exp
                 # (a ratio of huge terms, from floats taken exactly (1.66666666666667 s beside s/120, SymPy #15498):
                 # the generator exp(s/N) and θ^huge took minutes; refused, step LS integrates the terms apart)
-                (abs(numerator(ρ)) > MAX_EXP_RATIO || denominator(ρ) > MAX_EXP_RATIO) && throw(RischNotImplemented(
-                    "exponentials whose arguments have the ratio $ρ: too large a common generator"))
+                (abs(numerator(ρ)) > MAX_EXP_RATIO || denominator(ρ) > MAX_EXP_RATIO) && throw(
+                    RischNotImplemented(
+                        "exponentials whose arguments have the ratio $ρ: too large a common generator"
+                    )
+                )
                 denominator(ρ) == 1 || throw(Restart(lv.seq, Int(denominator(ρ))))
                 res = res * liftto(T, theta(T, i), top)^Int(numerator(ρ))
             else
-                denominator(ρ) == 1 || throw(RischNotImplemented(
-                    "exp of a rational multiple of a logarithm is an algebraic (radical) function"))
+                denominator(ρ) == 1 || throw(
+                    RischNotImplemented(
+                        "exp of a rational multiple of a logarithm is an algebraic (radical) function"
+                    )
+                )
                 res = res * liftto(T, lv.arg, top)^Int(numerator(ρ))
             end
         end
@@ -52,7 +58,7 @@ function make_exp(T::Tower, u)
     arg = s == 1 ? u : u * lq(T, Q(1) // s, top)
     add_level!(T, :exp, arg, UPoly{K}(K[zero(K), D(T, top, arg)]), seq)
     th = theta(T, top + 1)
-    s == 1 ? th : th^s
+    return s == 1 ? th : th^s
 end
 
 # the largest numerator or denominator of a ratio of exponential arguments taken as one generator
@@ -73,8 +79,10 @@ function make_log(T::Tower, u; term = nothing)
     idx = [i for (i, lv) in enumerate(T.levels) if lv.kind !== :atan]   # atan' is no log-derivative (TA)
     for i in idx
         lv = T.levels[i]
-        push!(basis, lv.kind === :exp ? liftto(T, D(T, i - 1, lv.arg), top) :
-                                        liftto(T, lv.dtheta.c[1], top))
+        push!(
+            basis, lv.kind === :exp ? liftto(T, D(T, i - 1, lv.arg), top) :
+                liftto(T, lv.dtheta.c[1], top)
+        )
     end
     r = solve_relation(T, w, basis)
     if r !== nothing
@@ -116,7 +124,7 @@ function make_log(T::Tower, u; term = nothing)
         return res
     end
     add_level!(T, :log, u, UPoly{K}(K[w]), 0)
-    theta(T, top + 1)
+    return theta(T, top + 1)
 end
 
 # κ = log u - Σ ρᵢ (log of generator i) as an opaque constant (see `make_log`), or nothing when no jump can occur
@@ -139,7 +147,7 @@ function log_relation_constant(T::Tower, term, u, idx, r, q, cv)
             (cq !== nothing && cq > 0) && return nothing
         end
     end
-    leaves = collect_leaves!(Dict{String,Any}(), term)
+    leaves = collect_leaves!(Dict{String, Any}(), term)
     haskey(leaves, T.xk) || return nothing
     xt = leaves[T.xk]
     tp = T.subst === nothing ? xt : SUBST_TPRINT[]
@@ -158,7 +166,7 @@ function log_relation_constant(T::Tower, term, u, idx, r, q, cv)
         return nothing
     end
     sum_ = length(gs) == 1 ? gs[1] : mk(b, :+, gs...)
-    sym_const(T, mk(b, :+, term, mk(b, :*, b.lift(-1), sum_)))
+    return sym_const(T, mk(b, :+, term, mk(b, :*, b.lift(-1), sum_)))
 end
 
 # Step TA: atan(u), a primitive monomial: θ' = u'/(1 + u²) ∈ K. It is new unless θ' is a ℚ-linear
@@ -180,9 +188,12 @@ function make_atan(T::Tower, u)
     for (i, lv) in enumerate(T.levels)
         push!(basis, lv.kind === :exp ? liftto(T, D(T, i - 1, lv.arg), top) : liftto(T, lv.dtheta.c[1], top))
     end
-    solve_relation(T, w, basis) === nothing || throw(RischNotImplemented(
-        "an atan depends on the other generators (equal to them up to an undetermined constant, " *
-        "e.g. atan(1/x) = π/2 - atan(x))"))
+    solve_relation(T, w, basis) === nothing || throw(
+        RischNotImplemented(
+            "an atan depends on the other generators (equal to them up to an undetermined constant, " *
+                "e.g. atan(1/x) = π/2 - atan(x))"
+        )
+    )
     add_level!(T, :atan, u, UPoly{K}(K[w]), 0)
-    theta(T, top + 1)
+    return theta(T, top + 1)
 end

@@ -21,6 +21,7 @@ function log_to_atan(A::UPoly{T}, B::UPoly{T}) where {T}
         push!(out, p)
         A, B = D, C
     end
+    return
 end
 
 # LogToAtan(U, √e V) for a real non-square e > 0 (the d < 0 case of a quadratic pair), without
@@ -55,4 +56,5 @@ function log_to_atan_sqrt(a::UPoly{T}, b::UPoly{T}, ek::T) where {T}
         a, b = d, c
         even = !even
     end
+    return
 end

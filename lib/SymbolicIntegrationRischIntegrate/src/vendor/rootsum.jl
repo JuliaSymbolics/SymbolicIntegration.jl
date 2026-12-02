@@ -52,7 +52,7 @@ function zmod_trim(m::UPoly{C}, p::Vector{UPoly{C}}) where {C}
     while !isempty(q) && iszero(q[end])
         pop!(q)
     end
-    q
+    return q
 end
 
 # p made monic in x modulo m: [(m′, p′)] over a splitting of m (p′ empty: p ≡ 0 mod m′)
@@ -68,7 +68,7 @@ function d5_monic(m::UPoly{C}, p::Vector{UPoly{C}}) where {C}
     out = d5_monic(g, p)                                # lc ≡ 0 mod g: the degree drops
     m2 = quo(m, g)
     degree(m2) > 0 && append!(out, d5_monic(m2, p))
-    out
+    return out
 end
 
 # a mod b in (C[z]/m)[x], b monic
@@ -83,12 +83,12 @@ function d5_rem(m::UPoly{C}, a::Vector{UPoly{C}}, b::Vector{UPoly{C}}) where {C}
         end
         a = zmod_trim(m, a)
     end
-    a
+    return a
 end
 
 # monic gcd of a and b in (C[z]/m)[x]: [(m′, W)] with m = Π m′
 function d5_gcd(m::UPoly{C}, a::Vector{UPoly{C}}, b::Vector{UPoly{C}}) where {C}
-    out = Tuple{UPoly{C},Vector{UPoly{C}}}[]
+    out = Tuple{UPoly{C}, Vector{UPoly{C}}}[]
     for (m1, bm) in d5_monic(m, b)
         if isempty(bm)
             append!(out, d5_monic(m1, a))
@@ -96,7 +96,7 @@ function d5_gcd(m::UPoly{C}, a::Vector{UPoly{C}}, b::Vector{UPoly{C}}) where {C}
             append!(out, d5_gcd(m1, bm, d5_rem(m1, a, bm)))
         end
     end
-    out
+    return out
 end
 
 # RootSums for an unresolved residue factor (rest, R, D) of `log_part` (D squarefree)
@@ -132,7 +132,7 @@ function field_det(M::Matrix{K}) where {K}
         end
         prev = M[c, c]
     end
-    sgn == 1 ? M[n, n] : -M[n, n]
+    return sgn == 1 ? M[n, n] : -M[n, n]
 end
 
 # coefficients (s^0 … s^j) of the subresultant of degree j of P (degree m) and Q (degree n), j < m
@@ -160,7 +160,7 @@ function subresultant_coeffs(P::UPoly{K}, Q::UPoly{K}, j::Int) where {K}
         cols = vcat(hi, i)
         push!(out, isempty(rows) ? zero(K) : field_det(K[rows[r][c + 1] for r in eachindex(rows), c in cols]))
     end
-    out
+    return out
 end
 
 function lrt_logs(m::UPoly{K}, D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}) where {K}
@@ -171,7 +171,7 @@ function lrt_logs(m::UPoly{K}, D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}) where {K}
     di(k) = k <= length(dD.c) ? dD.c[k] : zero(K)
     Bat(z) = P(K[ai(k) - z * di(k) for k in 1:n])
     Rz = residue_resultant(D, A, dD)
-    out = Tuple{P,Vector{P}}[]
+    out = Tuple{P, Vector{P}}[]
     covered = one(P)
     for (Qj, j) in squarefree(Rz)
         mj = gcd(monic(m), Qj)
@@ -209,16 +209,22 @@ function lrt_logs(m::UPoly{K}, D::UPoly{K}, A::UPoly{K}, dD::UPoly{K}) where {K}
             push!(out, (m2, W))
         end
     end
-    degree(covered) == degree(m) ? out : nothing
+    return degree(covered) == degree(m) ? out : nothing
 end
 
 function root_sums(rest::UPoly{C}, R::UPoly{C}, D::UPoly{C}, var::String; arg = nothing) where {C}
-    ngens(C, rest) > MAX_ROOTSUM_GENS && degree(rest) > 2 && throw(RischNotImplemented(
-        "a RootSum over more than $MAX_ROOTSUM_GENS symbolic constants (parameters)"))
+    ngens(C, rest) > MAX_ROOTSUM_GENS && degree(rest) > 2 && throw(
+        RischNotImplemented(
+            "a RootSum over more than $MAX_ROOTSUM_GENS symbolic constants (parameters)"
+        )
+    )
     # (a quartic or higher over MAX_ROOTSUM_GENS parameters with large coefficients: the subresultant chain does
     # not finish, step RB; sample 929: 1/((a + c x²)^(3/2) (d + e x + f x²)))
-    ngens(C, rest) >= MAX_ROOTSUM_GENS && degree(rest) > 3 && csize(rest) > MAX_ROOTSUM_SIZE4 && throw(RischNotImplemented(
-        "a RootSum of degree $(degree(rest)) over $(ngens(C, rest)) symbolic constants (parameters)"))
+    ngens(C, rest) >= MAX_ROOTSUM_GENS && degree(rest) > 3 && csize(rest) > MAX_ROOTSUM_SIZE4 && throw(
+        RischNotImplemented(
+            "a RootSum of degree $(degree(rest)) over $(ngens(C, rest)) symbolic constants (parameters)"
+        )
+    )
     P = UPoly{C}
     dD = deriv(D)
     n = max(length(R.c), length(dD.c))
@@ -232,7 +238,7 @@ function root_sums(rest::UPoly{C}, R::UPoly{C}, D::UPoly{C}, var::String; arg = 
         length(W) >= 2 || throw(RischError("RootSum: trivial gcd for a residue factor"))
         push!(out, RootSum{C}(m, W, var, arg))
     end
-    out
+    return out
 end
 
 # power sums p_k = Σ α^k (k = 0 … n-1) of the roots of the monic m (Newton's identities)
@@ -247,7 +253,7 @@ function power_sums(m::UPoly{C}) where {C}
         end
         push!(p, -s)
     end
-    p
+    return p
 end
 ztrace(ps, g::UPoly{C}) where {C} = isempty(g.c) ? zero(C) : sum(g.c[k] * ps[k] for k in eachindex(g.c))
 
@@ -258,7 +264,7 @@ function check_with_rootsums(res::RationalIntegral{C}, rss, f::Frac) where {C}
         r = check_at_points(res, f, rss)
         r === nothing || return r
     end
-    derivative_of(res) + sum(rootsum_derivative(rs) for rs in rss) == f
+    return derivative_of(res) + sum(rootsum_derivative(rs) for rs in rss) == f
 end
 
 # exact d/dx of the RootSum in C(x)
@@ -268,8 +274,12 @@ function rootsum_derivative(rs::RootSum{C}) where {C}
     K = Frac{P}
     xp = xpoly(C)
     nz = degree(m)
-    Wz = UPoly{K}(K[frac(sum(scale(j <= length(W[k].c) ? W[k].c[j] : zero(C), xp^(k - 1)) for k in eachindex(W)))
-                    for j in 1:nz])
+    Wz = UPoly{K}(
+        K[
+            frac(sum(scale(j <= length(W[k].c) ? W[k].c[j] : zero(C), xp^(k - 1)) for k in eachindex(W)))
+                for j in 1:nz
+        ]
+    )
     Nr = resultant(UPoly{K}(K[kconst(c) for c in m.c]), Wz)       # Π_α W(α, x), m monic
     isone(Nr.den) || throw(RischError("RootSum: the norm is not a polynomial"))
     N = Nr.num
@@ -293,5 +303,5 @@ function rootsum_derivative(rs::RootSum{C}) where {C}
     for (i, u) in enumerate(dW), (j, v) in enumerate(cof)
         num = num + scale(ztrace(ps, rem(zP * u * v, m)), xp^(i + j - 2))
     end
-    frac(num, N)
+    return frac(num, N)
 end

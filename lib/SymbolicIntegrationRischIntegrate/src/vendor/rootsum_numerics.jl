@@ -4,13 +4,17 @@ function zpoly_string(p::UPoly, v::String)
     for (k, c) in enumerate(p.c)
         iszero(c) && continue
         mon = k == 1 ? "" : (k == 2 ? v : "$v^$(k - 1)")
-        cs = c isa Rational ? (isone(denominator(c)) ? string(numerator(c)) :
-                               "$(numerator(c))/$(denominator(c))") :
-             c isa QI ? (iszero(c.im) ? zpoly_string(UPoly{Q}([c.re]), "") :
-                         "(" * zpoly_string(UPoly{Q}([c.re, c.im]), "im") * ")") : string(c)
+        cs = c isa Rational ? (
+                isone(denominator(c)) ? string(numerator(c)) :
+                "$(numerator(c))/$(denominator(c))"
+            ) :
+            c isa QI ? (
+                iszero(c.im) ? zpoly_string(UPoly{Q}([c.re]), "") :
+                "(" * zpoly_string(UPoly{Q}([c.re, c.im]), "im") * ")"
+            ) : string(c)
         push!(ts, mon == "" ? cs : (isone(c) ? mon : (c == -1 ? "-" * mon : cs * "*" * mon)))
     end
-    isempty(ts) ? "0" : replace(join(reverse(ts), " + "), "+ -" => "- ")
+    return isempty(ts) ? "0" : replace(join(reverse(ts), " + "), "+ -" => "- ")
 end
 function Base.show(io::IO, rs::RootSum)
     x = rs.var
@@ -21,7 +25,7 @@ function Base.show(io::IO, rs::RootSum)
         mon = k == 1 ? "" : (k == 2 ? x : "$x^$(k - 1)")
         push!(ts, mon == "" ? "($cs)" : (isone(c) ? mon : "($cs)*$mon"))
     end
-    print(io, "RootSum(α -> α*log(", join(reverse(ts), " + "), "), ", zpoly_string(rs.poly, "α"), " = 0)")
+    return print(io, "RootSum(α -> α*log(", join(reverse(ts), " + "), "), ", zpoly_string(rs.poly, "α"), " = 0)")
 end
 function Base.show(io::IO, F::IntegralWithRootSums)
     ts = Any[rs for rs in F.rootsums]
@@ -39,6 +43,7 @@ function Base.show(io::IO, F::IntegralWithRootSums)
             print(io, " + ", s)
         end
     end
+    return
 end
 
 # all complex roots of a polynomial with complex coefficients (Aberth–Ehrlich iteration)
@@ -59,9 +64,9 @@ function numeric_roots(cs::Vector{ComplexF64})
             zs[i] = z - δ
             δmax = max(δmax, abs(δ))
         end
-        δmax < 1e-15 * r && break
+        δmax < 1.0e-15 * r && break
     end
-    zs
+    return zs
 end
 
 cnum(c::Q) = ComplexF64(Float64(c))
@@ -75,11 +80,11 @@ function (rs::RootSum)(a::Number)
         w = foldr((c, acc) -> acc * a + cpoly_at(c, α), rs.W; init = 0.0im)
         tot += α * log(w)
     end
-    tot
+    return tot
 end
 
 # values of other leaves (parameters) while an answer is evaluated, `F(x => a, :b => 1.5, …)`; nothing outside
-const LEAF_VALUES = Base.ScopedValues.ScopedValue{Union{Nothing,Dict{String,ComplexF64}}}(nothing)   # (per task: `with`)
+const LEAF_VALUES = Base.ScopedValues.ScopedValue{Union{Nothing, Dict{String, ComplexF64}}}(nothing)   # (per task: `with`)
 
 # numeric value of a term of the user's package at x = a (TermInterface walk)
 function term_value(t, xk::String, a)
@@ -103,7 +108,7 @@ function term_value(t, xk::String, a)
         (lv !== nothing && haskey(lv, string(t))) && return lv[string(t)]
         throw(RischError("cannot evaluate the leaf $t numerically"))
     end
-    ComplexF64(Float64(r))
+    return ComplexF64(Float64(r))
 end
 
 function Base.show(io::IO, rs::TermRootSum)
@@ -114,9 +119,15 @@ function Base.show(io::IO, rs::TermRootSum)
         push!(ts, j == 1 ? "($c)" : (j == 2 ? "($c)*α" : "($c)*α^$(j - 1)"))
     end
     ps = rs.pterms === nothing ? zpoly_string(rs.poly, "α") :
-         join(reverse([k == 1 ? "($t)" : (isone(rs.poly.c[k]) ? "" : "($t)*") * (k == 2 ? "α" : "α^$(k - 1)")
-                       for (k, t) in enumerate(rs.pterms) if !iszero(rs.poly.c[k])]), " + ")
-    print(io, "RootSum(α -> α*log(", join(ts, " + "), "), ", ps, " = 0)")
+        join(
+            reverse(
+                [
+                    k == 1 ? "($t)" : (isone(rs.poly.c[k]) ? "" : "($t)*") * (k == 2 ? "α" : "α^$(k - 1)")
+                    for (k, t) in enumerate(rs.pterms) if !iszero(rs.poly.c[k])
+                ]
+            ), " + "
+        )
+    return print(io, "RootSum(α -> α*log(", join(ts, " + "), "), ", ps, " = 0)")
 end
 # numeric coefficients of the RootSum polynomial
 rs_poly_numeric(rs::TermRootSum, xk::String) =
@@ -131,7 +142,7 @@ function rs_value(rs::TermRootSum, xk::String, a)
     for α in numeric_roots(rs_poly_numeric(rs, xk))
         tot += α * log(foldr((v, acc) -> acc * α + v, vs; init = 0.0im))
     end
-    tot
+    return tot
 end
 rs_value(rs::RootSum, xk::String, a) = rs(rs.arg === nothing ? a : term_value(rs.arg, xk, a))
 (rs::TermRootSum)(a::Number) = rs_value(rs, rs.var, a)
@@ -146,22 +157,26 @@ rs_value(rs::RootSum, xk::String, a) = rs(rs.arg === nothing ? a : term_value(rs
 # numeric roots α and a closure x -> [W(α, x) for each α]
 function rs_numeric(rs::RootSum, xk::String)
     αs = numeric_roots(ComplexF64[cnum(c) for c in rs.poly.c])
-    Wf(x) = (t = rs.arg === nothing ? ComplexF64(x) : term_value(rs.arg, xk, x);
-             [foldr((c, acc) -> acc * t + cpoly_at(c, α), rs.W; init = 0.0im) for α in αs])
-    αs, Wf
+    Wf(x) = (
+        t = rs.arg === nothing ? ComplexF64(x) : term_value(rs.arg, xk, x);
+        [foldr((c, acc) -> acc * t + cpoly_at(c, α), rs.W; init = 0.0im) for α in αs]
+    )
+    return αs, Wf
 end
 function rs_numeric(rs::TermRootSum, xk::String)
     αs = numeric_roots(rs_poly_numeric(rs, xk))
-    Wf(x) = (vs = [cvalue(c, xk, x) for c in rs.coeffs];
-             [foldr((v, acc) -> acc * α + v, vs; init = 0.0im) for α in αs])
-    αs, Wf
+    Wf(x) = (
+        vs = [cvalue(c, xk, x) for c in rs.coeffs];
+        [foldr((v, acc) -> acc * α + v, vs; init = 0.0im) for α in αs]
+    )
+    return αs, Wf
 end
 
 const RS_REFERENCE_POINTS = (1.0, 2.0, 0.5, 3.0, 0.0, -1.0, 5.0, 10.0)
 
-w_ok(w) = all(z -> isfinite(z) && abs(z) > 1e-12, w)
+w_ok(w) = all(z -> isfinite(z) && abs(z) > 1.0e-12, w)
 function safe_W(Wf, x)
-    try
+    return try
         Wf(x)
     catch
         nothing
@@ -175,12 +190,12 @@ function continue_phase(Wf, s, t, ws, θ, depth::Int = 0)
     (wt === nothing || !w_ok(wt)) && return θ, ws
     d = angle.(wt ./ ws)
     # (a segment of length < 1e-10: a jump there is a pole or branch point passed, not resolved by halving)
-    if maximum(abs, d) > 0.5 && depth < 40 && abs(t - s) > 1e-10
+    if maximum(abs, d) > 0.5 && depth < 40 && abs(t - s) > 1.0e-10
         m = (s + t) / 2
         θ, wm = continue_phase(Wf, s, m, ws, θ, depth + 1)
         return continue_phase(Wf, m, t, wm, θ, depth + 1)
     end
-    θ .+ d, wt
+    return θ .+ d, wt
 end
 
 function rs_value_continuous(rs, xk::String, a::Real)
@@ -210,7 +225,7 @@ function rs_value_continuous(rs, xk::String, a::Real)
     for k in 2:length(xs)
         θ, w = continue_phase(Wf, xs[k - 1], xs[k], w, θ)
     end
-    sum(αs[k] * (log(abs(w[k])) + im * θ[k]) for k in eachindex(αs); init = 0.0im)
+    return sum(αs[k] * (log(abs(w[k])) + im * θ[k]) for k in eachindex(αs); init = 0.0im)
 end
 
 # the real part of each RootSum (over ℚ(i) only its real part is an antiderivative, step RC), times its factor; the
@@ -223,18 +238,24 @@ function (F::IntegralWithRootSums)(a::Real)
     v = e + sum(rs_real_value(rs, F.var, a) for rs in F.rootsums; init = 0.0im)
     # (also an elementary part that is not real there: a log relation's constant κ = log(c (a + b x³)^p) - p log(a + b x³)
     # for a + b x³ < 0, sample 1258, whose imaginary part the integrand has too)
-    (complex_answer(F) || abs(imag(e)) > 1e-12 * max(1, abs(e))) ? v : real(v)
+    return (complex_answer(F) || abs(imag(e)) > 1.0e-12 * max(1, abs(e))) ? v : real(v)
 end
 # substitution syntax `F(x => value)` with a numeric value (definite integrals `F(x => b) - F(x => a)`), and
 # `F(x => value, a => 1.5, …)` with real values of the parameters (the other leaves of the answer; the real part of each
 # RootSum is an antiderivative only for real parameters)
 function (F::IntegralWithRootSums)(p::Pair, ps::Pair...)
-    (string(p.first) == F.var && p.second isa Real) || throw(RischNotImplemented(
-        "an IntegralWithRootSums can only be evaluated at a numeric value of $(F.var)"))
+    (string(p.first) == F.var && p.second isa Real) || throw(
+        RischNotImplemented(
+            "an IntegralWithRootSums can only be evaluated at a numeric value of $(F.var)"
+        )
+    )
     isempty(ps) && return F(p.second)
-    all(q -> q.second isa Real && string(q.first) != F.var, ps) || throw(RischNotImplemented(
-        "parameter values must be real numbers, for leaves other than $(F.var)"))
-    Base.ScopedValues.with(LEAF_VALUES => Dict{String,ComplexF64}(string(q.first) => ComplexF64(q.second) for q in ps)) do
+    all(q -> q.second isa Real && string(q.first) != F.var, ps) || throw(
+        RischNotImplemented(
+            "parameter values must be real numbers, for leaves other than $(F.var)"
+        )
+    )
+    return Base.ScopedValues.with(LEAF_VALUES => Dict{String, ComplexF64}(string(q.first) => ComplexF64(q.second) for q in ps)) do
         F(p.second)
     end
 end

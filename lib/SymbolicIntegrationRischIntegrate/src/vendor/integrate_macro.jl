@@ -45,13 +45,17 @@ macro integrate(f, args...)
         elseif a isa Expr && a.head === :(=) && a.args[1] isa Symbol
             push!(kws, Expr(:kw, a.args[1], esc(a.args[2])))
         else
-            throw(ArgumentError("@integrate: after the integrand, only variable names `x`, bounds `(x, a, b)` " *
-                                "and `key = value` arguments are allowed; got `$a`"))
+            throw(
+                ArgumentError(
+                    "@integrate: after the integrand, only variable names `x`, bounds `(x, a, b)` " *
+                        "and `key = value` arguments are allowed; got `$a`"
+                )
+            )
         end
     end
     isempty(specs) && throw(ArgumentError("@integrate: give the variable of integration, `x` or `(x, a, b)`"))
     # quoting (not a QuoteNode) lets `$v` put in the value of `v`
-    :(integrate_expr($(esc(Expr(:quote, f))), $(specs...); $(kws...)))
+    return :(integrate_expr($(esc(Expr(:quote, f))), $(specs...); $(kws...)))
 end
 
 function integrate_expr(f, specs...; build = expr_build, lift = identity, verify::Bool = true, signs = (), sign = nothing)
@@ -65,14 +69,14 @@ function integrate_expr(f, specs...; build = expr_build, lift = identity, verify
             val = definite_value(F, x, a, b)
         end
     end
-    val
+    return val
 end
 
 # F(b) - F(a): a number when both evaluate to numbers, else an Expr
 function definite_value(F, x::Symbol, a, b)
     if F isa IntegralWithRootSums
         v = F(b) - F(a)
-        return abs(imag(v)) <= 1e-12 * max(1, abs(v)) ? real(v) : v
+        return abs(imag(v)) <= 1.0e-12 * max(1, abs(v)) ? real(v) : v
     end
     xk = string(x)
     subst(e, v) = e isa Symbol ? (e === x ? v : e) : e isa Expr ? Expr(e.head, (subst(t, v) for t in e.args)...) : e
@@ -83,5 +87,5 @@ function definite_value(F, x::Symbol, a, b)
         nothing                                         # (a parameter in F)
     end
     v === nothing && return :($(subst(F, b)) - $(subst(F, a)))
-    abs(imag(v)) <= 1e-12 * max(1, abs(v)) ? real(v) : v
+    return abs(imag(v)) <= 1.0e-12 * max(1, abs(v)) ? real(v) : v
 end

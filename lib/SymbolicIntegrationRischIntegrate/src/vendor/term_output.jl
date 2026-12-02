@@ -5,7 +5,7 @@ fitint(n::BigInt) = typemin(Int) <= n <= typemax(Int) ? Int(n) : n
 function num(c::Q)
     n, d = numerator(c), denominator(c)
     isone(d) && return fitint(n)
-    (typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)) ? Int(n) // Int(d) : c
+    return (typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)) ? Int(n) // Int(d) : c
 end
 
 # A generator tⱼ of a transcendental constant field ℚ(t₁, …, tₖ) (Step 6): tⱼ = exp(arg) or
@@ -36,19 +36,21 @@ in answers such as ∫ x/(a + b sin x) dx, written as Rubi writes them (step PX)
 """
 function polylog(n::Real, z::Number)
     v = PolyLog.li(Int(n), z)
-    (z isa Real && z <= 1) ? real(v) : v
+    return (z isa Real && z <= 1) ? real(v) : v
 end
 # (a numeric check in complex values: the order n as a complex number with a zero imaginary part)
 polylog(n::Complex, z::Number) = iszero(imag(n)) ? polylog(real(n), z) : throw(DomainError(n, "polylog: non-real order"))
-const OPS = Dict{Symbol,Function}(:+ => +, :* => *, :/ => /, :^ => ^, :exp => exp,
-                                  :log => log, :atan => atan, :sqrt => sqrt,
-                                  :sin => sin, :cos => cos, :tan => tan, :cot => cot, :sec => sec, :csc => csc,
-                                  :sinh => sinh, :cosh => cosh, :tanh => tanh, :coth => coth, :sech => sech, :csch => csch,
-                                  :asin => asin, :acos => acos, :acot => acot, :acsc => acsc, :asec => asec,
-                                  # SpecialFunctions (Step 8a): Ei, Si, Ci, erf, erfi
-                                  :Ei => expinti, :Si => sinint, :Ci => cosint, :erf => erf, :erfi => erfi,
-                                  # PolyLog (step DL): the dilogarithm Li₂
-                                  :li2 => li2, :polylog => polylog)
+const OPS = Dict{Symbol, Function}(
+    :+ => +, :* => *, :/ => /, :^ => ^, :exp => exp,
+    :log => log, :atan => atan, :sqrt => sqrt,
+    :sin => sin, :cos => cos, :tan => tan, :cot => cot, :sec => sec, :csc => csc,
+    :sinh => sinh, :cosh => cosh, :tanh => tanh, :coth => coth, :sech => sech, :csch => csch,
+    :asin => asin, :acos => acos, :acot => acot, :acsc => acsc, :asec => asec,
+    # SpecialFunctions (Step 8a): Ei, Si, Ci, erf, erfi
+    :Ei => expinti, :Si => sinint, :Ci => cosint, :erf => erf, :erfi => erfi,
+    # PolyLog (step DL): the dilogarithm Li₂
+    :li2 => li2, :polylog => polylog
+)
 mk(b::Builder, name::Symbol, args...) = b.build(OPS[name], args...)
 # the function of a term's operation; the operation of an Expr is a Symbol: the function of OPS or
 # of Base with that name (expinti, sinh, …), else the Symbol itself
@@ -61,7 +63,7 @@ function op_function(t)
     for f in values(OPS)
         nameof(f) === n && return f
     end
-    isdefined(Base, n) && (f = getfield(Base, n)) isa Function ? f : op
+    return isdefined(Base, n) && (f = getfield(Base, n)) isa Function ? f : op
 end
 
 # a constant of the differential field as a term (part of the constant-field interface;
@@ -71,10 +73,13 @@ function cterm(b::Builder, c::QS{d}) where {d}         # a + b√d, with sqrt(d)
     iszero(c.b) && return cterm(b, c.a)
     r = mk(b, :sqrt, b.lift(d))
     s = isone(c.b) ? r : mk(b, :*, cterm(b, c.b), r)
-    iszero(c.a) ? s : mk(b, :+, cterm(b, c.a), s)
+    return iszero(c.a) ? s : mk(b, :+, cterm(b, c.a), s)
 end
-cterm(b::Builder, c) = throw(RischNotImplemented(
-    "output of constants of type $(typeof(c)) is not implemented"))
+cterm(b::Builder, c) = throw(
+    RischNotImplemented(
+        "output of constants of type $(typeof(c)) is not implemented"
+    )
+)
 
 # constants of ℚ(i) and ℚ(i)(√d) in real-form output: they must be real (Step 7). An answer in complex form (step
 # PX: Li_{j+1}(θ/r) with non-real r, written as Rubi does) is printed with COMPLEX_OUT set: re + im·i.
@@ -85,26 +90,29 @@ function cterm(b::Builder, c::QI)
         it = isone(c.im) ? b.lift(im) : b.build(*, cterm(b, c.im), b.lift(im))
         return iszero(c.re) ? it : b.build(+, cterm(b, c.re), it)
     end
-    cterm(b, c.re)
+    return cterm(b, c.re)
 end
-function cterm(b::Builder, c::QSB{d,QI}) where {d}
+function cterm(b::Builder, c::QSB{d, QI}) where {d}
     if !(iszero(c.a.im) && iszero(c.b.im))
         COMPLEX_OUT[] || throw(RischError("a non-real constant $c reached the real-form output"))
         r = b.build(sqrt, b.lift(d))
         return iszero(c.b) ? cterm(b, c.a) : b.build(+, cterm(b, c.a), b.build(*, cterm(b, c.b), r))
     end
-    cterm(b, QS{d}(c.a.re, c.b.re))
+    return cterm(b, QS{d}(c.a.re, c.b.re))
 end
 
 # c ∈ ℚ(t₁, …, tₖ) = B(tₖ): a rational function of tₖ with coefficients in B, tₖ from b.consts
 function cterm(b::Builder, c::Frac{<:UPoly})
     k = cdepth(typeof(c))
-    k <= length(b.consts) || throw(RischError(
-        "constant field with $k generators but only $(length(b.consts)) are described"))
+    k <= length(b.consts) || throw(
+        RischError(
+            "constant field with $k generators but only $(length(b.consts)) are described"
+        )
+    )
     b.consts[k].kind === :expi && return cterm_expi(b, c, b.consts[k].arg)
     t = constgen_term(b, b.consts[k])
     n = cpoly_term(b, c.num, t)
-    isone(c.den) ? n : mk(b, :/, n, cpoly_term(b, c.den, t))
+    return isone(c.den) ? n : mk(b, :/, n, cpoly_term(b, c.den, t))
 end
 # a real (σ-invariant) constant c ∈ B(τ), τ = e^(i·a): c = (N·σD)/(D·σD) with σ-invariant Laurent
 # polynomials in τ, written with cos(k·a) and sin(k·a) (as for a :trig level of a tower)
@@ -115,14 +123,14 @@ function cterm_expi(b::Builder, c::Frac{<:UPoly}, a::Q)
         return isone(c.den) ? n : mk(b, :/, n, cpoly_term(b, c.den, τ))
     end
     B = eltype(c.num.c)
-    sD = Dict{Int,B}(-(j - 1) => cconj_g(b.consts, d) for (j, d) in enumerate(c.den.c) if !iszero(d))
+    sD = Dict{Int, B}(-(j - 1) => cconj_g(b.consts, d) for (j, d) in enumerate(c.den.c) if !iszero(d))
     A = laurent_mul(laurent_of(c.num), sD)
     Bd = laurent_mul(laurent_of(c.den), sD)
     n = cterm_laurent(b, A, a, B)
     if length(Bd) == 1 && haskey(Bd, 0)
         return isone(Bd[0]) ? n : mk(b, :/, n, cterm(b, Bd[0]))
     end
-    mk(b, :/, n, cterm_laurent(b, Bd, a, B))
+    return mk(b, :/, n, cterm_laurent(b, Bd, a, B))
 end
 function cterm_laurent(b::Builder, L::Dict, a::Q, ::Type{B}) where {B}
     all(k -> haskey(L, -k), keys(L)) || throw(RischError("a constant in the real-form output is not real"))
@@ -140,7 +148,7 @@ function cterm_laurent(b::Builder, L::Dict, a::Q, ::Type{B}) where {B}
         end
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 constgen_term(b::Builder, g::ConstGen) =
@@ -162,7 +170,7 @@ function cpoly_term(b::Builder, p::UPoly, t)
             push!(ts, isone(c) ? tk : mk(b, :*, cterm(b, c), tk))
         end
     end
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 default_build(op, args...) = op(args...)
@@ -176,8 +184,10 @@ default_build(op, args...) = op(args...)
 function maketerm_call(T, op, args)
     @nospecialize
     for TT in unique(Any[T, Base.typename(T).wrapper])
-        for attempt in (() -> maketerm(TT, op, Any[args...], nothing),
-                        () -> maketerm(TT, :call, Any[op; args...], nothing))
+        for attempt in (
+                () -> maketerm(TT, op, Any[args...], nothing),
+                () -> maketerm(TT, :call, Any[op; args...], nothing),
+            )
             try
                 r = attempt()
                 r isa Function && return r
@@ -185,7 +195,7 @@ function maketerm_call(T, op, args)
             end
         end
     end
-    nothing
+    return nothing
 end
 function deferred_call(x, op, args)
     @nospecialize
@@ -199,18 +209,18 @@ function deferred_call(x, op, args)
         r === nothing || return r
     end
     r = mt(op, args)
-    r === nothing ? op(args...) : r
+    return r === nothing ? op(args...) : r
 end
 # n^e for a number n and e = p/2 or p/3, from sqrt(n) or cbrt(n) built by `mt`; nothing otherwise
 function root_power(mt, n, e)
     @nospecialize
     (n isa Number && e isa Rational && denominator(e) in (2, 3)) || return nothing
     root = mt(denominator(e) == 2 ? sqrt : cbrt, Any[n])
-    root === nothing ? nothing : isone(numerator(e)) ? root : root^numerator(e)
+    return root === nothing ? nothing : isone(numerator(e)) ? root : root^numerator(e)
 end
 function auto_build(f, x)
     typeof(x) <: Function || return x isa Number ? default_build : (op, args...) -> exact_call(x, op, args)
-    (op, args...) -> any(a -> a isa Function, args) ? op(args...) : deferred_call(x, op, args)
+    return (op, args...) -> any(a -> a isa Function, args) ? op(args...) : deferred_call(x, op, args)
 end
 
 # Other term types (SymbolicUtils): a call of sqrt, cbrt, log or exp on numbers only is built with
@@ -222,8 +232,20 @@ end
 const EXACT_OPS = (sqrt, cbrt, log, exp)
 function exact_call(x, op, args)
     T = typeof(x)
-    make() = (r = try maketerm(T, op, Any[args...], nothing) catch; nothing end; r isa T ? r : nothing)
-    lifted() = (r = try op((a * one(x) for a in args)...) catch; nothing end; r isa T ? r : nothing)
+    make() = (
+        r = try
+            maketerm(T, op, Any[args...], nothing)
+        catch
+            nothing
+        end; r isa T ? r : nothing
+    )
+    lifted() = (
+        r = try
+            op((a * one(x) for a in args)...)
+        catch
+            nothing
+        end; r isa T ? r : nothing
+    )
     if op in EXACT_OPS && all(a -> a isa Number, args)
         v = op(args...)
         v isa AbstractFloat && isinteger(v) && abs(v) < 2^53 && return Int(v)
@@ -231,7 +253,7 @@ function exact_call(x, op, args)
         r === nothing && (r = lifted())
         return r === nothing ? v : r
     end
-    try
+    return try
         op(args...)
     catch e
         e isa MethodError || rethrow()
@@ -251,7 +273,7 @@ function auto_lift(f, x)
             end
         end
     end
-    identity
+    return identity
 end
 
 function poly_term(b::Builder, p::UPoly)
@@ -267,7 +289,7 @@ function poly_term(b::Builder, p::UPoly)
             push!(ts, isone(c) ? xk : mk(b, :*, cterm(b, c), xk))
         end
     end
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 frac_term(b::Builder, f::Frac{<:UPoly}) =
     isone(f.den) ? poly_term(b, f.num) : mk(b, :/, poly_term(b, f.num), poly_term(b, f.den))
@@ -282,7 +304,7 @@ function log_arg_term(b::Builder, w::UPoly)
             return mk(b, :^, poly_term(b, v), b.lift(2))
         end
     end
-    poly_term(b, w)
+    return poly_term(b, w)
 end
 log_arg_term(b::Builder, f::Frac) =
     isone(f.den) ? log_arg_term(b, f.num) : mk(b, :/, log_arg_term(b, f.num), log_arg_term(b, f.den))
@@ -317,5 +339,5 @@ function to_term(b::Builder, res::RationalIntegral)
         end
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

@@ -5,7 +5,7 @@
 # (c/2) log(w²) = c log|w|. A QuadLog log((U + √d V)/(U - √d V)) with U² - dV² < 0 there: the
 # ratio is negative, use log((dV + √d U)/(dV - √d U)) (as in TE).
 function real_logs_on(res::RationalIntegral{Q}, pos)
-    logs = Tuple{Q,UPoly{Q}}[]
+    logs = Tuple{Q, UPoly{Q}}[]
     for (c, w) in res.logs
         S = signs_on(pos, w)
         push!(logs, S ⊆ Set([1]) ? (c, w) : S == Set([-1]) ? (c, -w) : (c / 2, w * w))
@@ -19,7 +19,7 @@ function real_logs_on(res::RationalIntegral{Q}, pos)
         end
         push!(quads, q)
     end
-    RationalIntegral(res.rational, logs, res.atans, res.unresolved, quads)
+    return RationalIntegral(res.rational, logs, res.atans, res.unresolved, quads)
 end
 
 # f free of θᵢ (degree 0 over Kᵢ₋₁), repeatedly, as an element of the lowest level
@@ -27,14 +27,14 @@ function level_down(T::Tower, f)
     while levelof(T, f) > 0 && degree(f.num) == 0 && degree(f.den) == 0
         f = f.num.c[1] / f.den.c[1]
     end
-    f
+    return f
 end
 
 # step TL: the same for a tower integral over ℚ(t): the logs with a level-0 argument w ∈ ℚ(t)
 # (sign of w = sign of num·den), and TowerQuadLogs with U, V ∈ ℚ(t) (as QuadLog). Arguments in θ
 # (log(exp(t) - 2)) are kept.
 function real_logs_tower(T::Tower, res::ElemIntegral{Q}, pos)
-    logs = Tuple{Q,Any}[]
+    logs = Tuple{Q, Any}[]
     for (c, w) in res.logs
         w = level_down(T, w)
         if levelof(T, w) == 0
@@ -57,7 +57,7 @@ function real_logs_tower(T::Tower, res::ElemIntegral{Q}, pos)
         end
         push!(quads, q)
     end
-    ElemIntegral(res.v, logs, res.atans, quads)
+    return ElemIntegral(res.v, logs, res.atans, quads)
 end
 
 # step EC: the positivity constraints of a substitution as real elements (ℚ(i)(√d) ↦ ℚ(√d)), or
@@ -69,13 +69,13 @@ function real_pos(pos)
         r === nothing && return nothing
         push!(out, r)
     end
-    out
+    return out
 end
 real_coeff(c::Q) = c
 real_coeff(c::QI) = iszero(c.im) ? c.re : nothing
-function real_coeff(c::QSB{d,QI}) where {d}
+function real_coeff(c::QSB{d, QI}) where {d}
     (iszero(c.a.im) && iszero(c.b.im)) || return nothing
-    QS{d}(c.a.re, c.b.re)
+    return QS{d}(c.a.re, c.b.re)
 end
 real_coeff(c) = nothing
 function real_poly(p::UPoly)
@@ -84,10 +84,12 @@ function real_poly(p::UPoly)
     isempty(cs) && return nothing
     R = typeof(cs[1])
     all(c -> c isa R, cs) || return nothing
-    UPoly{R}(R[cs...])
+    return UPoly{R}(R[cs...])
 end
-real_frac(φ::Frac) = (n = real_poly(φ.num); d = real_poly(φ.den);
-    (n === nothing || d === nothing || typeof(n) != typeof(d)) ? nothing : frac(n, d))
+real_frac(φ::Frac) = (
+    n = real_poly(φ.num); d = real_poly(φ.den);
+    (n === nothing || d === nothing || typeof(n) != typeof(d)) ? nothing : frac(n, d)
+)
 # R-polynomial as one over R2 (ℚ ⊂ ℚ(√d))
 lift_poly(p::UPoly{Q}, ::Type{QS{d}}) where {d} = UPoly{QS{d}}(QS{d}[QS{d}(c, Q(0)) for c in p.c])
 lift_poly(p::UPoly{R}, ::Type{R}) where {R} = p
@@ -103,7 +105,13 @@ function real_log_signs(T::Tower, pieces, pos)
             a = level_down(T, pc[3])
             w = real_poly(a.num * a.den)
             w === nothing && (push!(out, pc); continue)
-            w isa UPoly{R} || (w = try lift_poly(w, R) catch; nothing end)
+            w isa UPoly{R} || (
+                w = try
+                    lift_poly(w, R)
+                catch
+                    nothing
+                end
+            )
             w === nothing && (push!(out, pc); continue)
             S = signs_on(pos, w)
             if S == Set([-1])
@@ -117,5 +125,5 @@ function real_log_signs(T::Tower, pieces, pos)
             push!(out, pc)
         end
     end
-    out
+    return out
 end

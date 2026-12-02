@@ -13,8 +13,10 @@
 const SQ_ATOMS = (:log, :asin, :acos, :asinh, :acosh, :asech, :acsch, :lambertw, :LambertW, :atan)
 
 try_sqrt_atom(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> nothing, SQ_ACTIVE; build = build, lift = lift, verify = verify,
-                             answer = (fe, xs) -> sqrt_atom_expr(fe, xs; verify = verify))
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> nothing, SQ_ACTIVE; build = build, lift = lift, verify = verify,
+    answer = (fe, xs) -> sqrt_atom_expr(fe, xs; verify = verify)
+)
 
 function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
     # (Rubi's LambertW as lambertw, which the numeric check evaluates; the answer in the input's name)
@@ -29,7 +31,7 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
     isatom(t) = t isa Expr && t.head === :call && t.args[1] in SQ_ATOMS && length(t.args) == 2 && has_x(t.args[2], xk)
     atoms!(acc, t) = (isatom(t) ? push!(acc, t) : t isa Expr && foreach(a -> atoms!(acc, a), t.args); acc)
     half(t) = iscall(t, :sqrt, 1) ? (t.args[2], Q(1 // 2)) :
-              (iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing && denominator(p) == 2)) ? (t.args[2], Q(p)) : nothing
+        (iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing && denominator(p) == 2)) ? (t.args[2], Q(p)) : nothing
     # the half-integer powers of B, one B with one atom A; every atom of f is A
     Bs = Any[]
     walk(t) = t isa Expr && ((h = half(t); h !== nothing && !isempty(atoms!(Any[], h[1])) && push!(Bs, h[1])); foreach(walk, t.args))
@@ -43,8 +45,12 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         walkp(t) = t isa Expr && ((h = half(t); h !== nothing && has_x(h[1], xk) && push!(Ps, h[1])); foreach(walkp, t.args))
         walkp(fe)
         (isempty(Ps) || !all(==(Ps[1]), Ps)) && return nothing
-        hastrig(t) = t isa Expr && ((t.head === :call && t.args[1] in (:exp, :sin, :cos, :sinh, :cosh) && length(t.args) == 2 &&
-                                     has_x(t.args[2], xk)) || any(hastrig, t.args))
+        hastrig(t) = t isa Expr && (
+            (
+                t.head === :call && t.args[1] in (:exp, :sin, :cos, :sinh, :cosh) && length(t.args) == 2 &&
+                    has_x(t.args[2], xk)
+            ) || any(hastrig, t.args)
+        )
         hastrig(fe) || return nothing
         Bs, as, lin = Any[Ps[1]], Any[Ps[1]], true
     end
@@ -54,13 +60,21 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
     # the second integral of x² erfi(d (a + b log(c xⁿ))) by parts, sample 2931)
     direct = isempty(Bs)
     if direct
-        inarg(t) = t isa Expr && ((t.head === :call && t.args[1] in (:exp, :sin, :cos, :sinh, :cosh) && length(t.args) == 2 &&
-                                   !isempty(atoms!(Any[], t.args[2]))) || any(inarg, t.args))
+        inarg(t) = t isa Expr && (
+            (
+                t.head === :call && t.args[1] in (:exp, :sin, :cos, :sinh, :cosh) && length(t.args) == 2 &&
+                    !isempty(atoms!(Any[], t.args[2]))
+            ) || any(inarg, t.args)
+        )
         # (or A in a denominator, a negative integer power of a + b A: x²/asinh(a x)², (d x)ᵐ/(a + b log(c xⁿ))³, the
         # integral in w with Ei, Shi, Chi, Si, Ci; samples 1187, 2681, 2705, 2747)
-        indenom(t) = t isa Expr && ((iscall(t, :/, 2) && !isempty(atoms!(Any[], t.args[3]))) ||
-                                    (iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing && isinteger(p) && p < 0) &&
-                                     !isempty(atoms!(Any[], t.args[2]))) || any(indenom, t.args))
+        indenom(t) = t isa Expr && (
+            (iscall(t, :/, 2) && !isempty(atoms!(Any[], t.args[3]))) ||
+                (
+                iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing && isinteger(p) && p < 0) &&
+                    !isempty(atoms!(Any[], t.args[2]))
+            ) || any(indenom, t.args)
+        )
         (inarg(fe) || indenom(fe)) || return nothing
         Bs = Any[A]
     end
@@ -88,14 +102,14 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
     a1 = ct(TB, eB.num.c[2] / eB.den.c[1], τ)
     a0z = leaf_rational(a0) == 0
     w = gensym("w")
-    Tw = a0z ? :($w ^ 2 / $a1) : :(($w ^ 2 - $a0) / $a1)
-    leaf_rational(a1) == 1 && (Tw = a0z ? :($w ^ 2) : :($w ^ 2 - $a0))
+    Tw = a0z ? :($w^2 / $a1) : :(($w^2 - $a0) / $a1)
+    leaf_rational(a1) == 1 && (Tw = a0z ? :($w^2) : :($w^2 - $a0))
     direct && (Tw = w)
     κ = gensym("κ")
     κx = nothing
     rad = nothing                                    # P with √P ↦ √k R(T): (1 - u², R) for asin, ...
     xpow = t -> nothing
-    opq = Dict{Symbol,Any}()
+    opq = Dict{Symbol, Any}()
     halfangle = false
     # atan(c x): x = tan T/c, a product of xᵏ, (k (1 + c² x²))^p, Bᵖ and constants as c⁻ᵏ sinᵏT cos^(-k)T, kᵖ cos^(-2p)T
     # (cos T > 0 for T = atan(c x)), wᵖ; dx = dT/(c cos²T); the exponents of sin, cos must come out ≥ 0 (√atan(a x)/(c +
@@ -106,19 +120,19 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         c1 = ct(Tu, eu.num.c[2] / eu.den.c[1], xs)
         lv = Any[]
         function facs(t, e)
-            if iscall(t, :*, length(t isa Expr ? t.args : []) - 1) && t.args[1] === :*
+            return if iscall(t, :*, length(t isa Expr ? t.args : []) - 1) && t.args[1] === :*
                 foreach(v -> facs(v, e), t.args[2:end])
             elseif iscall(t, :/, 2)
                 facs(t.args[2], e); facs(t.args[3], -e)
             elseif iscall(t, :sqrt, 1) && t.args[2] != B
                 facs(t.args[2], e / 2)
             elseif iscall(t, :^, 2) && t.args[2] != B && (p = leaf_rational(t.args[3]); p !== nothing) &&
-                   !(t.args[2] isa Expr && t.args[2].head === :call && t.args[2].args[1] in (:+, :-))
+                    !(t.args[2] isa Expr && t.args[2].head === :call && t.args[2].args[1] in (:+, :-))
                 facs(t.args[2], e * Q(p))
             else
                 (hp = half(t); hp !== nothing && hp[1] == B) ? push!(lv, (B, e * hp[2])) :
-                (iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing)) ? push!(lv, (t.args[2], e * Q(p))) :
-                push!(lv, (t, e))
+                    (iscall(t, :^, 2) && (p = leaf_rational(t.args[3]); p !== nothing)) ? push!(lv, (t.args[2], e * Q(p))) :
+                    push!(lv, (t, e))
             end
         end
         facs(t0, Q(1))
@@ -126,30 +140,30 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         wp = Q(0)
         for (v, e) in lv
             if !has_x(v, xk)
-                push!(cs, isone(e) ? v : :($v ^ $e))
+                push!(cs, isone(e) ? v : :($v^$e))
             elseif v == xs
                 isinteger(e) || return nothing
-                ks += e; ns -= e; push!(cs, :($c1 ^ $(-e)))
+                ks += e; ns -= e; push!(cs, :($c1^$(-e)))
             elseif v == B
                 wp += direct ? e : 2e
             elseif v == A && B == A
                 wp += direct ? e : 2e
             elseif direct && !isempty(atoms!(Any[], v)) && !has_x(rep(v, A, w), xk)
-                push!(cs, :($(rep(v, A, w)) ^ $e))         # (a + b A)ᵏ as (a + b w)ᵏ
+                push!(cs, :($(rep(v, A, w))^$e))         # (a + b A)ᵏ as (a + b w)ᵏ
             else
                 isempty(atoms!(Any[], v)) || return nothing
-                Tk, ek = tw(:($v / (1 + $u ^ 2)), xk)
+                Tk, ek = tw(:($v / (1 + $u^2)), xk)
                 (Tk !== nothing && isempty(Tk.levels) && degree(ek.num) == 0 && degree(ek.den) == 0) || return nothing
                 kc = ct(Tk, ek.num.c[1] / ek.den.c[1], xs)
-                leaf_rational(kc) == 1 || push!(cs, :($kc ^ $e))
+                leaf_rational(kc) == 1 || push!(cs, :($kc^$e))
                 ns -= 2e
             end
         end
         (isinteger(ks) && isinteger(ns) && isinteger(wp) && ks >= 0 && ns >= 0) || return nothing
-        fs = direct ? Any[cs..., :($w ^ $(Int(wp)))] : Any[cs..., :(2 * $w ^ $(Int(wp) + 1) / $a1)]
-        ks > 0 && push!(fs, :(sin($Tw) ^ $(Int(ks))))
-        ns > 0 && push!(fs, :(cos($Tw) ^ $(Int(ns))))
-        Expr(:call, :*, fs...)
+        fs = direct ? Any[cs..., :($w^$(Int(wp)))] : Any[cs..., :(2 * $w^$(Int(wp) + 1) / $a1)]
+        ks > 0 && push!(fs, :(sin($Tw)^$(Int(ks))))
+        ns > 0 && push!(fs, :(cos($Tw)^$(Int(ns))))
+        return Expr(:call, :*, fs...)
     end
     if name === :atan
         nothing
@@ -161,8 +175,10 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         xof = T -> leaf_rational(d0) == 0 ? :($T / $c1) : :(($T - $d0) / $c1)
         dxdT = T -> :(1 / $c1)
     elseif name === :asin && (Tq = first(tw(u, xk)); Tq !== nothing && isempty(Tq.levels)) &&
-           (eq = last(tw(u, xk)); degree(eq.den) == 0 && degree(eq.num) == 2 && iszero(eq.num.c[2]) &&
-            crational(eq.num.c[1] / eq.den.c[1]) in (1, -1))
+            (
+            eq = last(tw(u, xk)); degree(eq.den) == 0 && degree(eq.num) == 2 && iszero(eq.num.c[2]) &&
+                crational(eq.num.c[1] / eq.den.c[1]) in (1, -1)
+        )
         # asin(±1 + d x²): 1 ∓ sin T = (cos(T/2) ∓ sin(T/2))², so x = κ (cos(T/2) ∓ sin(T/2)) with κ = x/(cos(A/2) ∓ sin(A/2))
         # constant (κ² = ∓1/d), as Rubi writes it (samples 2328, 2329)
         sg = crational(eq.num.c[1] / eq.den.c[1]) == 1 ? :- : :+
@@ -171,8 +187,10 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         xof = T -> :($κ * $(Expr(:call, sg, :(cos($T / 2)), :(sin($T / 2)))))
         dxdT = T -> sg === :- ? :(-($κ) * (sin($T / 2) + cos($T / 2)) / 2) : :($κ * (cos($T / 2) - sin($T / 2)) / 2)
     elseif name in (:acos, :acosh) && (Tq = first(tw(u, xk)); Tq !== nothing && isempty(Tq.levels)) &&
-           (eq = last(tw(u, xk)); degree(eq.den) == 0 && degree(eq.num) == 2 && iszero(eq.num.c[2]) &&
-            crational(eq.num.c[1] / eq.den.c[1]) in (1, -1))
+            (
+            eq = last(tw(u, xk)); degree(eq.den) == 0 && degree(eq.num) == 2 && iszero(eq.num.c[2]) &&
+                crational(eq.num.c[1] / eq.den.c[1]) in (1, -1)
+        )
         # acos(±1 + d x²): 1 ∓ cos T = 2 sin²(T/2), 2 cos²(T/2); acosh(±1 + d x²): cosh T ∓ 1 = 2 sinh²(T/2), 2 cosh²(T/2):
         # x = κ h(T/2), κ = x/h(A/2) constant (samples 2346, 2749)
         one = crational(eq.num.c[1] / eq.den.c[1]) == 1
@@ -187,14 +205,14 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         (Tu !== nothing && isempty(Tu.levels) && degree(eu.den) == 0 && degree(eu.num) == 1) || return nothing
         c1 = ct(Tu, eu.num.c[2] / eu.den.c[1], xs)
         d0 = ct(Tu, eu.num.c[1] / eu.den.c[1], xs)
-        S, dS, rad = name === :asin ? (:sin, T -> :(cos($T)), (:(1 - $u ^ 2), :cos)) :
-                     name === :acos ? (:cos, T -> :(-(sin($T))), (:(1 - $u ^ 2), :sin)) :
-                     name === :asinh ? (:sinh, T -> :(cosh($T)), (:(1 + $u ^ 2), :cosh)) :
-                     name === :acosh ? (:cosh, T -> :(sinh($T)), (:($u ^ 2 - 1), :sinh)) :
-                     # (asech, acsch: u = sech T, csch T, no radical; 1/(x⁴ (a + b asech(c x))²), sample 2908)
-                     name === :asech ? (:sech, T -> :(-(sech($T) * tanh($T))), nothing) :
-                     name === :acsch ? (:csch, T -> :(-(csch($T) * coth($T))), nothing) :
-                     (nothing, T -> :((1 + $T) * exp($T)), nothing)
+        S, dS, rad = name === :asin ? (:sin, T -> :(cos($T)), (:(1 - $u^2), :cos)) :
+            name === :acos ? (:cos, T -> :(-(sin($T))), (:(1 - $u^2), :sin)) :
+            name === :asinh ? (:sinh, T -> :(cosh($T)), (:(1 + $u^2), :cosh)) :
+            name === :acosh ? (:cosh, T -> :(sinh($T)), (:($u^2 - 1), :sinh)) :
+            # (asech, acsch: u = sech T, csch T, no radical; 1/(x⁴ (a + b asech(c x))²), sample 2908)
+            name === :asech ? (:sech, T -> :(-(sech($T) * tanh($T))), nothing) :
+            name === :acsch ? (:csch, T -> :(-(csch($T) * coth($T))), nothing) :
+            (nothing, T -> :((1 + $T) * exp($T)), nothing)
         xof = T -> (s = S === nothing ? :($T * exp($T)) : :($S($T)); :(($s - $d0) / $c1))
         dxdT = T -> :($(dS(T)) / $c1)
     else                                             # log
@@ -218,8 +236,8 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
                 c === false && return nothing
                 # (c^p κ^p as one symbol: the tower takes no symbolic power of a constant)
                 K = gensym("K")
-                opq[K] = c === nothing ? :($κx ^ $p) : :($c ^ $p * $κx ^ $p)
-                :($K * exp($p * $Tw / $k))
+                opq[K] = c === nothing ? :($κx^$p) : :($c^$p * $κx^$p)
+                return :($K * exp($p * $Tw / $k))
             end
         end
     end
@@ -235,13 +253,13 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         (Tk !== nothing && isempty(Tk.levels) && degree(ek.num) == 0 && degree(ek.den) == 0) || return nothing
         kc = ct(Tk, ek.num.c[1] / ek.den.c[1], xs)
         m = Int(2p)
-        R = :($(rad[2])($Tw) ^ $m)
-        leaf_rational(kc) == 1 ? R : :($kc ^ $(p) * $R)
+        R = :($(rad[2])($Tw)^$m)
+        return leaf_rational(kc) == 1 ? R : :($kc^$(p) * $R)
     end
     function sub(t)
         if t isa Expr
             hp = half(t)
-            hp !== nothing && hp[1] == B && return :($w ^ $(Int(2 * hp[2])))
+            hp !== nothing && hp[1] == B && return :($w^$(Int(2 * hp[2])))
             r = radsub(t)
             r === nothing || return r
             r = xpow(t)
@@ -249,7 +267,7 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
             t == A && return Tw
             return Expr(t.head, (sub(s) for s in t.args)...)
         end
-        t == xs ? xof(Tw) : t
+        return t == xs ? xof(Tw) : t
     end
     g = name === :atan ? atan_product(fe) :
         direct ? :($(sub(fe)) * $(dxdT(Tw))) : :($(sub(fe)) * $(dxdT(Tw)) * 2 * $w / $a1)
@@ -263,17 +281,19 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         hyw(z) = z isa Expr && ((z.head === :call && z.args[1] in (:sinh, :cosh) && has_x(z, string(w))) || any(hyw, z.args))
         fs, es = Any[], Any[]
         function fl(v, sgn)
-            if iscall(v, :*, length(v isa Expr ? v.args : []) - 1) && v.args[1] === :*
+            return if iscall(v, :*, length(v isa Expr ? v.args : []) - 1) && v.args[1] === :*
                 foreach(z -> fl(z, sgn), v.args[2:end])
             elseif iscall(v, :/, 2)
                 fl(v.args[2], sgn); fl(v.args[3], -sgn)
             elseif iscall(v, :exp, 1)
                 push!(es, sgn == 1 ? v.args[2] : :($sgn * $(v.args[2])))
-            elseif iscall(v, :^, 2) && v.args[3] isa Integer && (iscall(v.args[2], :exp, 1) ||
-                                                               (v.args[2] isa Expr && v.args[2].head === :call && v.args[2].args[1] in (:*, :/)))
+            elseif iscall(v, :^, 2) && v.args[3] isa Integer && (
+                    iscall(v.args[2], :exp, 1) ||
+                        (v.args[2] isa Expr && v.args[2].head === :call && v.args[2].args[1] in (:*, :/))
+                )
                 fl(v.args[2], sgn * v.args[3])                # ((κ e^(w/n))²: κ² e^(2w/n))
             else
-                push!(fs, sgn == 1 ? v : sgn == -1 ? :(1 / $v) : :($v ^ $sgn))
+                push!(fs, sgn == 1 ? v : sgn == -1 ? :(1 / $v) : :($v^$sgn))
             end
         end
         fl(t, 1)
@@ -285,8 +305,10 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         end
         # a factor sinh(v), cosh(v) of w beside an exponential as (e^v ∓ e^(-v))/2 (Shi(d (a + b log(c xⁿ)))/x² by
         # parts, sample 2953)
-        ih = findfirst(v -> v isa Expr && v.head === :call && v.args[1] in (:sinh, :cosh) && length(v.args) == 2 &&
-                            has_x(v.args[2], string(w)), fs)
+        ih = findfirst(
+            v -> v isa Expr && v.head === :call && v.args[1] in (:sinh, :cosh) && length(v.args) == 2 &&
+                has_x(v.args[2], string(w)), fs
+        )
         if ih !== nothing && !isempty(es)
             v = fs[ih].args[2]
             sg = fs[ih].args[1] === :sinh ? -1 : 1
@@ -295,7 +317,7 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
             return :((1 // 2) * $(mk1(v)) + $sg * (1 // 2) * $(mk1(:(-($v)))))
         end
         length(es) >= 2 || return t
-        Expr(:call, :*, fs..., :(exp($(Expr(:call, :+, es...)))))
+        return Expr(:call, :*, fs..., :(exp($(Expr(:call, :+, es...)))))
     end
     g = mergeexp(g)
     G = try
@@ -313,7 +335,7 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         t isa Expr || return t
         # exp, sin, ... of c₂ w² + c₀: of (c₂ a₁) A + (c₂ a₀ + c₀), e^(2 asinh u), not e^(-a/b + (a + b asinh u)/b)
         if t.head === :call && t.args[1] in (:exp, :sin, :cos, :sinh, :cosh) && length(t.args) == 2 && has_x(t.args[2], string(w))
-            aτ = direct ? rep(t.args[2], w, τ) : rep(t.args[2], :($w ^ 2), Bτ)
+            aτ = direct ? rep(t.args[2], w, τ) : rep(t.args[2], :($w^2), Bτ)
             if !has_x(aτ, string(w))
                 Ta, ea = tw(aτ, string(τ))
                 if direct && Ta !== nothing && isempty(Ta.levels) && degree(ea.den) == 0 && 1 <= degree(ea.num) <= 4
@@ -323,7 +345,7 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
                         c = ea.num.c[j + 1] / ea.den.c[1]
                         iszero(c) && continue
                         cj = ct(Ta, c, τ)
-                        Aj = j == 0 ? nothing : j == 1 ? A : :($A ^ $j)
+                        Aj = j == 0 ? nothing : j == 1 ? A : :($A^$j)
                         push!(ts, Aj === nothing ? cj : leaf_rational(cj) == 1 ? Aj : :($cj * $Aj))
                     end
                     return Expr(:call, t.args[1], length(ts) == 1 ? ts[1] : Expr(:call, :+, ts...))
@@ -335,17 +357,19 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
                     arg = mA === nothing ? r : leaf_rational(r) == 0 ? mA : :($mA + $r)
                     # e^(m W(u)) = (u/W(u))ᵐ, m an integer (as step LW writes it)
                     mq = leaf_rational(m)
-                    (name === :lambertw && t.args[1] === :exp && leaf_rational(r) == 0 && mq !== nothing && isinteger(mq) &&
-                     !iszero(mq)) && return isone(mq) ? :($u / $A) : :(($u / $A) ^ $(Int(mq)))
+                    (
+                        name === :lambertw && t.args[1] === :exp && leaf_rational(r) == 0 && mq !== nothing && isinteger(mq) &&
+                            !iszero(mq)
+                    ) && return isone(mq) ? :($u / $A) : :(($u / $A)^$(Int(mq)))
                     return Expr(:call, t.args[1], arg)
                 end
             end
         end
         if iscall(t, :^, 2) && t.args[2] == w && (q = leaf_rational(t.args[3]); q !== nothing)
             e = direct ? Q(q) : Q(q) / 2
-            return isone(e) ? B : :($B ^ $(isone(denominator(e)) ? Int(e) : e))
+            return isone(e) ? B : :($B^$(isone(denominator(e)) ? Int(e) : e))
         end
-        Expr(t.head, (back(s) for s in t.args)...)
+        return Expr(t.head, (back(s) for s in t.args)...)
     end
     Gx = back(G)
     # (W(u): no numeric W here, and x = (w eʷ - d)/c, w = √B are identities, as for step LW)
@@ -356,15 +380,15 @@ function sqrt_atom_expr(fe, xs::Symbol; verify::Bool = true)
         ok = 0
         for x0 in (0.3, 0.7, -0.5, 1.3)
             fv, dG = try
-                ev(fe, x0), (ev(Gx, x0 + 1e-6) - ev(Gx, x0 - 1e-6)) / 2e-6
+                ev(fe, x0), (ev(Gx, x0 + 1.0e-6) - ev(Gx, x0 - 1.0e-6)) / 2.0e-6
             catch
                 continue
             end
             (isfinite(fv) && isfinite(dG)) || continue
-            abs(dG - fv) <= 1e-5 * max(1.0, abs(fv)) || return nothing
+            abs(dG - fv) <= 1.0e-5 * max(1.0, abs(fv)) || return nothing
             ok += 1
         end
         ok >= 2 || return nothing
     end
-    Gx
+    return Gx
 end

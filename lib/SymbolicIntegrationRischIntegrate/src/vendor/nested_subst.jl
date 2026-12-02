@@ -20,10 +20,10 @@ function inner_radicands(f, xk::String)
             walk(rp[2], true)
             return
         end
-        foreach(a -> walk(a, inside), args)
+        return foreach(a -> walk(a, inside), args)
     end
     walk(f, false)
-    out
+    return out
 end
 
 function try_nested_radical(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -45,7 +45,7 @@ function try_nested_radical(f, x; build = nothing, lift = nothing, verify::Bool 
                 k = 2 * rp[1]
                 return isone(k) ? S : mk(bd, :^, S, isone(denominator(k)) ? bd.lift(Int(numerator(k))) : cterm(bd, k))
             end
-            term_rebuild(bd, t, Any[walk(a) for a in args])
+            return term_rebuild(bd, t, Any[walk(a) for a in args])
         end
         g = mk(bd, :*, walk(f), term_deriv(bd, X, xk))
         NESTED_SUBST[] = true
@@ -59,11 +59,11 @@ function try_nested_radical(f, x; build = nothing, lift = nothing, verify::Bool 
         end
         G === nothing && continue
         back(t) = safe_iscall(t) && !isempty(arguments(t)) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) :
-                  (string(t) == xk ? U : t)
+            (string(t) == xk ? U : t)
         r = subst_answer(G, back, bd)                   # (a RootSum in u: its variable stands for U)
         r === nothing || return r
     end
-    nothing
+    return nothing
 end
 
 # (X(u), S(u), U(x)) for the inner radicand R (see the header), else nothing
@@ -77,9 +77,9 @@ function nested_substitution(bd::Builder, R, xk::String)
         num, den = arguments(R)
     end
     N = poly_parts(bd, num, xk)
-    D = den === nothing ? Dict{Int,Any}(0 => bd.lift(1)) : poly_parts(bd, den, xk)
+    D = den === nothing ? Dict{Int, Any}(0 => bd.lift(1)) : poly_parts(bd, den, xk)
     if N !== nothing && D !== nothing && maximum(keys(N)) <= 1 && maximum(keys(D)) <= 1 &&
-       (maximum(keys(N)) == 1 || maximum(keys(D)) == 1)
+            (maximum(keys(N)) == 1 || maximum(keys(D)) == 1)
         z = bd.lift(0)
         p, q, r, s = get(N, 1, z), get(N, 0, z), get(D, 1, z), get(D, 0, z)
         X = mk(bd, :/, mk(bd, :+, q, neg(mk(bd, :*, s, sq(u)))), mk(bd, :+, mk(bd, :*, r, sq(u)), neg(p)))
@@ -90,7 +90,7 @@ function nested_substitution(bd::Builder, R, xk::String)
         cs, qs = Any[], Any[]
         for t in arguments(R)
             if safe_iscall(t) && opname(operation(t)) === :/ && length(arguments(t)) == 2 &&
-               string(arguments(t)[2]) == xk && !depends_on(arguments(t)[1], xk)
+                    string(arguments(t)[2]) == xk && !depends_on(arguments(t)[1], xk)
                 push!(cs, arguments(t)[1])
             elseif !depends_on(t, xk)
                 push!(qs, t)
@@ -113,7 +113,7 @@ function nested_substitution(bd::Builder, R, xk::String)
         X = mk(bd, :/, mk(bd, :+, sq(u), neg(Cc)), mk(bd, :+, mk(bd, :*, bd.lift(2), u), Bc))
         return (X, mk(bd, :+, u, neg(X)), mk(bd, :+, bd.x, mk(bd, :sqrt, R)))
     end
-    nothing
+    return nothing
 end
 
 # ---------------------------------------------------------------------------
@@ -132,7 +132,7 @@ function shift_parts(R, xk::String)
     safe_iscall(R) || return string(R) == xk ? (R, Q(0)) : nothing
     n, args = opname(operation(R)), arguments(R)
     terms = n === :+ ? Any[(a, 1) for a in args] :
-            (n === :- && length(args) == 2) ? Any[(args[1], 1), (args[2], -1)] : Any[(R, 1)]
+        (n === :- && length(args) == 2) ? Any[(args[1], 1), (args[2], -1)] : Any[(R, 1)]
     g, c = nothing, Q(0)
     for (t, s) in terms
         r = leaf_rational(t)
@@ -144,7 +144,7 @@ function shift_parts(R, xk::String)
             return nothing
         end
     end
-    g === nothing ? nothing : (g, c)
+    return g === nothing ? nothing : (g, c)
 end
 
 function try_pair_radical(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -152,7 +152,7 @@ function try_pair_radical(f, x; build = nothing, lift = nothing, verify::Bool = 
     PAIR_SUBST[] < 2 || return nothing
     xk = string(x)
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
-    shifts = Dict{String,Vector{Any}}()                 # g ↦ [(c, g)]
+    shifts = Dict{String, Vector{Any}}()                 # g ↦ [(c, g)]
     for (e, R) in collect_radicals(f, xk)
         denominator(2 * e) == 1 || continue
         sp = shift_parts(R, xk)
@@ -185,7 +185,7 @@ function try_pair_radical(f, x; build = nothing, lift = nothing, verify::Bool = 
         r isa IntegralWithRootSums || return mk(bd, :*, σ, r)
         return IntegralWithRootSums(mk(bd, :*, σ, r.elementary), Any[ScaledRootSum(σ, rs) for rs in r.rootsums], r.var)
     end
-    nothing
+    return nothing
 end
 
 # g = x: f(X(w)) X′(w) with the two radicals replaced, and the back-substitution w = √(x + c₁) - √(x + c₂)
@@ -202,7 +202,7 @@ function pair_subst(f, bd::Builder, xk::String, c1::Q, c2::Q)
         n, args = opname(operation(t)), arguments(t)
         terms = n === :+ ? Any[(a, 1) for a in args] : (n === :- && length(args) == 2) ? Any[(args[1], 1), (args[2], -1)] : Any[]
         length(terms) == 2 || return 0
-        sg = Dict{Q,Int}()
+        sg = Dict{Q, Int}()
         for (a, s) in terms
             fs = product_factors!(Any[], a, 1)
             r = nothing
@@ -220,7 +220,7 @@ function pair_subst(f, bd::Builder, xk::String, c1::Q, c2::Q)
             (sp === nothing || string(sp[1]) != xk) && return 0
             sg[sp[2]] = s
         end
-        (get(sg, c1, 0) == 1 && get(sg, c2, 0) == -1) ? 1 : (get(sg, c1, 0) == -1 && get(sg, c2, 0) == 1) ? -1 : 0
+        return (get(sg, c1, 0) == 1 && get(sg, c2, 0) == -1) ? 1 : (get(sg, c1, 0) == -1 && get(sg, c2, 0) == 1) ? -1 : 0
     end
     function walk(t)
         safe_iscall(t) || return string(t) == xk ? X : t
@@ -238,12 +238,12 @@ function pair_subst(f, bd::Builder, xk::String, c1::Q, c2::Q)
                 return p == 1 ? S : mk(bd, :^, S, bd.lift(p))
             end
         end
-        term_rebuild(bd, t, Any[walk(a) for a in args])
+        return term_rebuild(bd, t, Any[walk(a) for a in args])
     end
     g = mk(bd, :*, walk(f), term_deriv(bd, X, xk))
     xt(c) = mk(bd, :+, bd.x, cterm(bd, c))
     back = mk(bd, :+, mk(bd, :sqrt, xt(c1)), mk(bd, :*, bd.lift(-1), mk(bd, :sqrt, xt(c2))))
-    (g, back)
+    return (g, back)
 end
 
 # g = h(a x + b): f in u = g times dx/du, and the back-substitution u = g; nothing when x appears outside g
@@ -262,12 +262,12 @@ function pair_function_subst(f, bd::Builder, xk::String, g)
     u2(c) = mk(bd, :+, mk(bd, :^, u, bd.lift(2)), bd.lift(c))
     # h′ in terms of u
     hp = h === :sec ? mk(bd, :*, u, sq(up(1)), sq(up(-1))) :
-         h === :csc ? neg(mk(bd, :*, u, sq(up(1)), sq(up(-1)))) :
-         h === :sin ? mk(bd, :*, sq(um(1)), sq(up(1))) :
-         h === :cos ? neg(mk(bd, :*, sq(um(1)), sq(up(1)))) :
-         h === :tan ? u2(1) : h === :cot ? neg(u2(1)) :
-         h === :exp ? u :
-         h === :sinh ? sq(u2(1)) : h === :cosh ? mk(bd, :*, sq(up(1)), sq(up(-1))) : nothing
+        h === :csc ? neg(mk(bd, :*, u, sq(up(1)), sq(up(-1)))) :
+        h === :sin ? mk(bd, :*, sq(um(1)), sq(up(1))) :
+        h === :cos ? neg(mk(bd, :*, sq(um(1)), sq(up(1)))) :
+        h === :tan ? u2(1) : h === :cot ? neg(u2(1)) :
+        h === :exp ? u :
+        h === :sinh ? sq(u2(1)) : h === :cosh ? mk(bd, :*, sq(up(1)), sq(up(-1))) : nothing
     hp === nothing && return nothing
     gs = string(g)
     ok = Ref(true)
@@ -277,7 +277,7 @@ function pair_function_subst(f, bd::Builder, xk::String, g)
             string(t) == xk && (ok[] = false)
             return t
         end
-        term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
+        return term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
     end
     fu = walk(f)
     ok[] || return nothing
@@ -290,5 +290,5 @@ function pair_function_subst(f, bd::Builder, xk::String, g)
         h === :sin ? mk(bd, :/, mk(bd, :cos, L), mk(bd, :*, mp(1), pm(1))) :
         h === :cos ? mk(bd, :/, mk(bd, :sin, L), mk(bd, :*, mp(1), pm(1))) :
         h === :cosh ? mk(bd, :/, mk(bd, :sinh, L), mk(bd, :*, pm(1), pm(-1))) : nothing
-    (mk(bd, :/, fu, mk(bd, :*, a, hp)), g, σ)
+    return (mk(bd, :/, fu, mk(bd, :*, a, hp)), g, σ)
 end

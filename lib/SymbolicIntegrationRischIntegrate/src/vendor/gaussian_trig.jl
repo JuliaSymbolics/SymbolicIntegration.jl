@@ -11,10 +11,10 @@
 # The answer is checked numerically (complex erf). Nothing when f is not of this form or has no α ≠ 0.
 # ---------------------------------------------------------------------------
 const CQ = Complex{Q}
-const GTKey = Tuple{Int,CQ,CQ,CQ}                      # (n, α, β, δ) for xⁿ e^(α x² + β x + δ)
+const GTKey = Tuple{Int, CQ, CQ, CQ}                      # (n, α, β, δ) for xⁿ e^(α x² + β x + δ)
 
 function gt_parse(t, xk::String)
-    D = Dict{GTKey,CQ}
+    D = Dict{GTKey, CQ}
     k0 = (0, CQ(0), CQ(0), CQ(0))
     addto!(d, k, c) = (iszero(c) || (d[k] = get(d, k, CQ(0)) + c); d)
     function mul(a, b)
@@ -22,7 +22,7 @@ function gt_parse(t, xk::String)
         for (ka, ca) in a, (kb, cb) in b
             addto!(d, (ka[1] + kb[1], ka[2] + kb[2], ka[3] + kb[3], ka[4] + kb[4]), ca * cb)
         end
-        filter!(p -> !iszero(p[2]), d)
+        return filter!(p -> !iszero(p[2]), d)
     end
     # a polynomial of degree ≤ 2 (no exponentials): (c₀, c₁, c₂), else nothing
     function quad(d)
@@ -31,12 +31,12 @@ function gt_parse(t, xk::String)
             (k[1] <= 2 && iszero(k[2]) && iszero(k[3]) && iszero(k[4])) || return nothing
             cs[k[1] + 1] += c
         end
-        cs
+        return cs
     end
     function expo(u)                                   # e^u, u quadratic (α complex too: e^(i x²), SymPy #15292)
         cs = quad(u)
         cs === nothing && return nothing
-        D(GTKey((0, cs[3], cs[2], cs[1])) => CQ(1))
+        return D(GTKey((0, cs[3], cs[2], cs[1])) => CQ(1))
     end
     function pr(t)
         if !safe_iscall(t) || isempty(arguments(t))
@@ -96,9 +96,9 @@ function gt_parse(t, xk::String)
             n === :sinh && return D(kp => half, km => -half)
             return D(kp => half / CQ(0, 1), km => -half / CQ(0, 1))   # sin u = (e^(iu) - e^(-iu))/(2i)
         end
-        nothing
+        return nothing
     end
-    pr(t)
+    return pr(t)
 end
 
 function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -116,8 +116,8 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
     d = gt_parse(g, xk)
     (d === nothing || isempty(d) || length(d) > 200 || all(k -> iszero(k[2]), keys(d))) && return nothing
     # the integral as Σ c xᵏ e^L (elementary) + Σ c ∫ e^L (erf terms)
-    el = Dict{GTKey,CQ}()
-    ef = Dict{Tuple{CQ,CQ,CQ},CQ}()
+    el = Dict{GTKey, CQ}()
+    ef = Dict{Tuple{CQ, CQ, CQ}, CQ}()
     addto!(dd, k, c) = (iszero(c) || (dd[k] = get(dd, k, CQ(0)) + c))
     for ((n, α, β, δ), c) in d
         if iszero(α) && iszero(β)
@@ -159,7 +159,7 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
     I_ = bd.lift(im)
     num(r::Q) = cterm(bd, r)
     cnum(c::CQ) = iszero(imag(c)) ? num(real(c)) : iszero(real(c)) ? mk(bd, :*, num(imag(c)), I_) :
-                  mk(bd, :+, num(real(c)), mk(bd, :*, num(imag(c)), I_))
+        mk(bd, :+, num(real(c)), mk(bd, :*, num(imag(c)), I_))
     xpow(k) = k == 0 ? nothing : k == 1 ? X : mk(bd, :^, X, bd.lift(k))
     prodt(v) = (v = filter(!isnothing, v); isempty(v) ? bd.lift(1) : length(v) == 1 ? v[1] : mk(bd, :*, v...))
     function lin(a::Q, b::Q, c::Q)                     # a x² + b x + c, or nothing for 0
@@ -167,11 +167,11 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
         iszero(a) || push!(ts, mk(bd, :*, num(a), mk(bd, :^, X, bd.lift(2))))
         iszero(b) || push!(ts, isone(b) ? X : mk(bd, :*, num(b), X))
         iszero(c) || push!(ts, num(c))
-        isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+        return isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
     end
     # the elementary part: xᵏ e^(Re α x² + Re β x + Re δ) (cos φ, sin φ), φ = Im α x² + Im β x + Im δ, its sign so that
     # (Im α, Im β, Im δ) is lexicographically ≥ 0
-    basis = Dict{Tuple{Int,Q,Q,Q,Q,Q,Q,Symbol},CQ}()
+    basis = Dict{Tuple{Int, Q, Q, Q, Q, Q, Q, Symbol}, CQ}()
     for ((k, α, β, δ), c) in el
         sa_, sb, sd = imag(α), imag(β), imag(δ)
         s = (sa_ < 0 || (iszero(sa_) && (sb < 0 || (iszero(sb) && sd < 0)))) ? -1 : 1
@@ -184,8 +184,14 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
         iszero(c) && continue
         L = lin(ra, rb, rd)
         φ = lin(ia, ib, id)
-        push!(terms, prodt(Any[cnum(c), xpow(k), L === nothing ? nothing : mk(bd, :exp, L),
-                               φ === nothing ? nothing : mk(bd, kind, φ)]))
+        push!(
+            terms, prodt(
+                Any[
+                    cnum(c), xpow(k), L === nothing ? nothing : mk(bd, :exp, L),
+                    φ === nothing ? nothing : mk(bd, kind, φ),
+                ]
+            )
+        )
     end
     for ((α, β, δ), c) in sort!(collect(ef); by = p -> (real(p[1][1]), imag(p[1][1]), imag(p[1][2]), real(p[1][2])))
         iszero(c) && continue
@@ -198,8 +204,10 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
             xh = iszero(h) ? X : mk(bd, :+, X, cnum(h))
             E = lin(Q(0), Q(0), real(κ))
             ϕ = lin(Q(0), Q(0), imag(κ))
-            eκ = Any[E === nothing ? nothing : mk(bd, :exp, E),
-                     ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ)))]
+            eκ = Any[
+                E === nothing ? nothing : mk(bd, :exp, E),
+                ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ))),
+            ]
             push!(terms, prodt(Any[cnum(c / 2), eκ..., mk(bd, :/, mk(bd, :sqrt, bd.lift(π)), sq), mk(bd, :erf, mk(bd, :*, sq, xh))]))
             continue
         end
@@ -210,16 +218,24 @@ function integrate_gaussian_trig(f, x; build = nothing, lift = nothing, verify::
         arg = sa === nothing ? xh : mk(bd, :*, sa, xh)
         E = lin(Q(0), Q(0), real(κ))
         ϕ = lin(Q(0), Q(0), imag(κ))
-        eκ = Any[E === nothing ? nothing : mk(bd, :exp, E),
-                 ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ)))]
-        push!(terms, prodt(Any[cnum(c / 2), eκ..., sa === nothing ? mk(bd, :sqrt, bd.lift(π)) : mk(bd, :/, mk(bd, :sqrt, bd.lift(π)), sa),
-                               mk(bd, α < 0 ? :erf : :erfi, arg)]))
+        eκ = Any[
+            E === nothing ? nothing : mk(bd, :exp, E),
+            ϕ === nothing ? nothing : mk(bd, :+, mk(bd, :cos, ϕ), mk(bd, :*, I_, mk(bd, :sin, ϕ))),
+        ]
+        push!(
+            terms, prodt(
+                Any[
+                    cnum(c / 2), eκ..., sa === nothing ? mk(bd, :sqrt, bd.lift(π)) : mk(bd, :/, mk(bd, :sqrt, bd.lift(π)), sa),
+                    mk(bd, α < 0 ? :erf : :erfi, arg),
+                ]
+            )
+        )
     end
     isempty(terms) && return nothing
     G = length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
     isempty(K) || (G = mk(bd, :*, (pw(b, e) for (b, e) in K)..., G))
     (verify && !numeric_antiderivative(f, G, xk)) && return nothing
-    G
+    return G
 end
 
 # step FX: ∫ c g = c ∫ g with c the product of the factors of f free of x (√2 too, which step IT leaves in: it
@@ -241,9 +257,11 @@ function integrate_free_factors_out(f, x; build = nothing, lift = nothing, verif
         return nothing
     end
     c = prodt(K)
-    G isa IntegralWithRootSums && return IntegralWithRootSums(mk(bd, :*, c, G.elementary),
-                                                             Any[ScaledRootSum(c, rs) for rs in G.rootsums], G.var)
-    mk(bd, :*, c, G)
+    G isa IntegralWithRootSums && return IntegralWithRootSums(
+        mk(bd, :*, c, G.elementary),
+        Any[ScaledRootSum(c, rs) for rs in G.rootsums], G.var
+    )
+    return mk(bd, :*, c, G)
 end
 
 # step GS: Gaussians with a symbolic or transcendental coefficient, cos(a z²), sin(a z²), e^(i a z²), cos(π z²),
@@ -265,7 +283,7 @@ function integrate_gaussian_scaled(f, x; build = nothing, lift = nothing, verify
             push!(args, w)
             return
         end
-        foreach(walk, arguments(t))
+        return foreach(walk, arguments(t))
     end
     walk(f)
     isempty(args) && return nothing
@@ -312,7 +330,7 @@ function integrate_gaussian_scaled(f, x; build = nothing, lift = nothing, verify
             (w !== nothing && haskey(kmap, string(w))) && return mk(bd, :exp, kmap[string(w)])
             return term_rebuild(bd, t, Any[sub(a) for a in arguments(t)])
         end
-        string(t) == xk ? mk(bd, :/, bd.x, sc) : t
+        return string(t) == xk ? mk(bd, :/, bd.x, sc) : t
     end
     g = mk(bd, :/, sub(f), sc)
     G = try
@@ -323,7 +341,7 @@ function integrate_gaussian_scaled(f, x; build = nothing, lift = nothing, verify
     end
     G isa IntegralWithRootSums && return nothing
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) : (string(t) == xk ? mk(bd, :*, sc, bd.x) : t)
-    back(G)
+    return back(G)
 end
 iszero_term(t) = (r = leaf_rational(t); r !== nothing && iszero(r))
 # a term of numbers and the imaginary unit only

@@ -18,7 +18,7 @@ function product_factors!(out, t, e::Int)
             p !== nothing && isone(denominator(p)) && return product_factors!(out, args[1], e * Int(numerator(p)))
         end
     end
-    push!(out, (t, e))
+    return push!(out, (t, e))
 end
 
 function try_log_polylog(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -65,7 +65,7 @@ function try_log_polylog(f, x; build = nothing, lift = nothing, verify::Bool = t
     function polylog(m)
         kind === :atan && return (1, mk(bd, :ImLi, bd.lift(m), wx(w), mk(bd, :*, cterm(bd, Q(1, 2)), bd.lift(π))))
         t = m == 2 ? mk(bd, :li2, wx(w)) : mk(bd, :ReLi, bd.lift(m), wx(w), bd.lift(0))
-        (kind === :log ? -1 : 1, t)
+        return (kind === :log ? -1 : 1, t)
     end
     terms = Any[]
     for l in 0:j
@@ -77,7 +77,7 @@ function try_log_polylog(f, x; build = nothing, lift = nothing, verify::Bool = t
     if kind === :log && !isone(a0)                      # ∫ c log(a0) logʲ(x)/x = c log(a0) log^(j+1)(x)/(j+1)
         push!(terms, mk(bd, :*, cterm(bd, c / (j + 1)), mk(bd, :log, cterm(bd, a0)), lxp(j + 1)))
     end
-    length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
+    return length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
 end
 
 # Step PX: f = Σₖ xᵏ gₖ, x elsewhere only inside the arguments of functions, with a radical refused for its
@@ -89,8 +89,20 @@ has_op_in(t, ns) = safe_iscall(t) && !isempty(arguments(t)) && (opname(operation
 const PX_FUNCS = (:sin, :cos, :tan, :cot, :sec, :csc, :sinh, :cosh, :tanh, :coth, :sech, :csch, :exp, :log)
 # G = 0 at three generic points (b⁻¹·0, a coefficient's integral that cancels), parameters at `numeric_evaluator`'s values
 function numeric_zero(G, xk::String)
-    ev = try numeric_evaluator(xk, G) catch; return false end
-    all(x0 -> (v = try ev(G, x0) catch; NaN end; isfinite(v) && abs(v) < 1e-13), (0.41, 1.21, 0.27))
+    ev = try
+        numeric_evaluator(xk, G)
+    catch
+        return false
+    end
+    return all(
+        x0 -> (
+            v = try
+                ev(G, x0)
+            catch
+                NaN
+            end; isfinite(v) && abs(v) < 1.0e-13
+        ), (0.41, 1.21, 0.27)
+    )
 end
 function try_poly_radical_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
@@ -99,8 +111,10 @@ function try_poly_radical_parts(f, x; build = nothing, lift = nothing, verify::B
     isx(t) = !safe_iscall(t) && string(t) == xk
     # x bare: outside the arguments of the trigonometric, hyperbolic, exponential and logarithmic functions (x in a
     # radicand, √(1 + x²), is bare: Apostol 19 is no case for step PX)
-    bare(t) = isx(t) || (safe_iscall(t) && !isempty(arguments(t)) && !(opname(operation(t)) in PX_FUNCS) &&
-                         any(bare, arguments(t)))
+    bare(t) = isx(t) || (
+        safe_iscall(t) && !isempty(arguments(t)) && !(opname(operation(t)) in PX_FUNCS) &&
+            any(bare, arguments(t))
+    )
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     pw(t, e) = e == 1 ? t : mk(bd, :^, t, bd.lift(e))
     function summands(u, sg, out)
@@ -113,10 +127,10 @@ function try_poly_radical_parts(f, x; build = nothing, lift = nothing, verify::B
         else
             push!(out, (u, sg))
         end
-        out
+        return out
     end
-    C = Dict{Int,Vector{Any}}()
-    for (t, sg) in summands(f, 1, Tuple{Any,Int}[])
+    C = Dict{Int, Vector{Any}}()
+    for (t, sg) in summands(f, 1, Tuple{Any, Int}[])
         k, gs = 0, Any[]
         for (u, e) in product_factors!(Any[], t, 1)
             if isx(u)
@@ -134,7 +148,7 @@ function try_poly_radical_parts(f, x; build = nothing, lift = nothing, verify::B
     n >= 1 || return nothing
     any(gs -> any(g -> !isempty(collect_radicals(g, xk)) && has_op_in(g, RM_FUNCS), gs), values(C)) || return nothing
     PXPARTS[] = true
-    try
+    return try
         out = Any[]
         carry = nothing
         for k in n:-1:0
@@ -173,8 +187,10 @@ const XP_HYP = (:sinh, :cosh, :tanh, :coth, :sech, :csch)
 function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
-    hashyp(t) = isnode(t) && ((opname(operation(t)) in XP_HYP && length(arguments(t)) == 1 && depends_on(arguments(t)[1], xk)) ||
-                              any(hashyp, arguments(t)))
+    hashyp(t) = isnode(t) && (
+        (opname(operation(t)) in XP_HYP && length(arguments(t)) == 1 && depends_on(arguments(t)[1], xk)) ||
+            any(hashyp, arguments(t))
+    )
     if hashyp(f)
         bh = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
         function hrw(t)
@@ -192,15 +208,15 @@ function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool 
                 n === :sech && return mk(bh, :/, two, c)
                 return mk(bh, :/, two, s)
             end
-            term_rebuild(bh, t, args)
+            return term_rebuild(bh, t, args)
         end
         f = hrw(f)
     end
     # x only inside exp
     bare(t) = safe_iscall(t) && !isempty(arguments(t)) ?
-              (exp_arg(t) !== nothing ? false : any(bare, arguments(t))) : string(t) == xk
+        (exp_arg(t) !== nothing ? false : any(bare, arguments(t))) : string(t) == xk
     hasexp(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-                ((exp_arg(t) !== nothing && depends_on(exp_arg(t), xk)) || any(hasexp, arguments(t)))
+        ((exp_arg(t) !== nothing && depends_on(exp_arg(t), xk)) || any(hasexp, arguments(t)))
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     pw(t, e) = e == 1 ? t : mk(bd, :^, t, bd.lift(e))
     Ps, Rs = Any[], Any[]
@@ -236,7 +252,7 @@ function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool 
     (old == 0 || degP + 1 < old) || return nothing
     # (step AP stays on: ∫ log(eˣ - 1) is its)
     XPARTS[] = degP + 1
-    try
+    return try
         Qt = risch_integrate(R, x; build = build, lift = lift, verify = verify)
         Qt isa IntegralWithRootSums && return nothing
         # P′ Q with P′ distributed over the summands of Q (the dilogarithm step takes log(1 + eˣ) as a summand)

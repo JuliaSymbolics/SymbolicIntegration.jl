@@ -10,7 +10,7 @@
 
 # W(u) as a term: the operation lambertw, or a term printed so (SymEngine has no operation for it)
 is_lambertw(t) = safe_iscall(t) && length(arguments(t)) == 1 &&
-                 (opname(operation(t)) in (:lambertw, :LambertW) || startswith(string(t), "lambertw("))   # (Rubi's LambertW)
+    (opname(operation(t)) in (:lambertw, :LambertW) || startswith(string(t), "lambertw("))   # (Rubi's LambertW)
 
 function try_lambertw(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
@@ -23,7 +23,7 @@ function try_lambertw(f, x; build = nothing, lift = nothing, verify::Bool = true
             Wt === nothing ? (Wt = t) : (string(arguments(t)[1]) == string(arguments(Wt)[1]) || (ok = false))
             return
         end
-        foreach(find, arguments(t))
+        return foreach(find, arguments(t))
     end
     find(f)
     (ok && Wt !== nothing) || return nothing
@@ -55,11 +55,13 @@ function try_lambertw(f, x; build = nothing, lift = nothing, verify::Bool = true
         isempty(args) && return t
         is_lambertw(t) && return bd.x
         nargs = Any[walk(a) for a in args]
-        all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
+        return all(i -> nargs[i] === args[i], eachindex(args)) ? t : term_rebuild(bd, t, nargs)
     end
-    g = recip ? mk(bd, :*, walk(f), cterm(bd, -cr), mk(bd, :+, bd.lift(1), bd.x),
-                  mk(bd, :/, bd.lift(1), mk(bd, :*, mk(bd, :^, bd.x, bd.lift(2)), ew))) :
-                mk(bd, :*, walk(f), mk(bd, :+, bd.lift(1), bd.x), ew)
+    g = recip ? mk(
+            bd, :*, walk(f), cterm(bd, -cr), mk(bd, :+, bd.lift(1), bd.x),
+            mk(bd, :/, bd.lift(1), mk(bd, :*, mk(bd, :^, bd.x, bd.lift(2)), ew))
+        ) :
+        mk(bd, :*, walk(f), mk(bd, :+, bd.lift(1), bd.x), ew)
     isone(a) || (g = mk(bd, :/, g, cterm(bd, a)))
     G = risch_integrate(g, x; build = bd.build, lift = bd.lift, verify = verify)
     G isa IntegralWithRootSums && return nothing
@@ -77,7 +79,7 @@ function try_lambertw(f, x; build = nothing, lift = nothing, verify::Bool = true
                 k *= r^e
             end
         end
-        (hasw && isone(denominator(k))) ? Int(numerator(k)) : nothing
+        return (hasw && isone(denominator(k))) ? Int(numerator(k)) : nothing
     end
     function back(t)
         safe_iscall(t) || return string(t) == xk ? Wt : t
@@ -87,7 +89,7 @@ function try_lambertw(f, x; build = nothing, lift = nothing, verify::Bool = true
             k = wmult(exp_arg(t))
             k === nothing || return k == 1 ? xW : mk(bd, :^, xW, bd.lift(k))
         end
-        term_rebuild(bd, t, Any[back(a) for a in args])
+        return term_rebuild(bd, t, Any[back(a) for a in args])
     end
-    back(G)
+    return back(G)
 end

@@ -51,20 +51,20 @@ function integrate_monomial_radicals(f, x; build = nothing, lift = nothing, veri
                 return term_rebuild(bd, t, Any[mk(bd, :+, args[1], isone(a) ? by : mk(bd, :*, cterm(bd, a), by))])
             end
         end
-        term_rebuild(bd, t, Any[shift(a, by) for a in args])
+        return term_rebuild(bd, t, Any[shift(a, by) for a in args])
     end
     g = shift(f, q4)
     g2 = expand_trig_shifts(g, x, xk, build, lift)
     g2 === nothing && return nothing
     r = mr_direct(g2, x; build = build, lift = lift, verify = verify)
     r === nothing && return nothing
-    shift(r, mk(bd, :*, bd.lift(-1), q4))
+    return shift(r, mk(bd, :*, bd.lift(-1), q4))
 end
 
 function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
-    radt = Dict{String,Any}()                           # radical subterms with a non-rational radicand
+    radt = Dict{String, Any}()                           # radical subterms with a non-rational radicand
     function findrads(t)
         isnode(t) || return
         rp = radical_parts(t)
@@ -73,16 +73,16 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
             radt[string(t)] = t
             return
         end
-        foreach(findrads, arguments(t))
+        return foreach(findrads, arguments(t))
     end
     findrads(f)
     isempty(radt) && return nothing
-    Us = Dict{String,Any}()                             # radicand elements, from the last parse
+    Us = Dict{String, Any}()                             # radicand elements, from the last parse
     function hook(t, T)
         haskey(radt, string(t)) && (Us[string(t)] = parse_tower(radical_parts(t)[2], T); return sym_const(T, t))
         rp = isnode(t) ? radical_parts(t) : nothing     # a constant radical (√2 from a shift): opaque
         (rp !== nothing && !depends_on(rp[2], xk)) && return sym_const(T, t)
-        nothing
+        return nothing
     end
     T, el = try
         build_tower(f, xk; subst = hook, minimize = false)
@@ -97,11 +97,11 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
     function tofrac(e)
         e = liftto(T, e, 1)
         N, Dn = cs(e.num), cs(e.den)
-        (N === nothing || Dn === nothing) ? nothing : frac(N, Dn)
+        return (N === nothing || Dn === nothing) ? nothing : frac(N, Dn)
     end
     R = tofrac(el)
     R === nothing && return nothing
-    Uθ = Dict{String,Any}()
+    Uθ = Dict{String, Any}()
     for (k, U) in Us
         u = tofrac(U)
         u === nothing && return nothing
@@ -120,7 +120,7 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
     two = cfromQ(C, Q(2))
     ca = a.num.c[2]                                     # θ = e^(ca·x)
     ev1(h) = foldr((c, acc) -> acc * θel + li(c), h.num.c; init = zero(θel)) /
-             foldr((c, acc) -> acc * θel + li(c), h.den.c; init = zero(θel))
+        foldr((c, acc) -> acc * θel + li(c), h.den.c; init = zero(θel))
     pieces = Any[]                                      # (kind, g, tos, sel, piece of R)
     if !cx
         k = crational(ca)
@@ -132,13 +132,19 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
         k = kr === nothing ? nothing : kr isa Q ? kr : crational(kr)
         k === nothing && return nothing
         U_ok(f) = all(u -> f(u) == u, values(Uθ))
-        cosk(Rp) = (:cos, sym_to_s(Rp * frac(scale(-2 * I, θp), θp^2 - one(P))), u -> sym_to_s(u),
-                    (θel + one1 / θel) * li(inv(two)), Rp)
-        sink(Rp) = (:sin, sym_to_s(θscale(Rp * frac(scale(two, θp), θp^2 + one(P)), I)), u -> sym_to_s(θscale(u, I)),
-                    (θel - one1 / θel) * li(inv(2 * I)), Rp)
+        cosk(Rp) = (
+            :cos, sym_to_s(Rp * frac(scale(-2 * I, θp), θp^2 - one(P))), u -> sym_to_s(u),
+            (θel + one1 / θel) * li(inv(two)), Rp,
+        )
+        sink(Rp) = (
+            :sin, sym_to_s(θscale(Rp * frac(scale(two, θp), θp^2 + one(P)), I)), u -> sym_to_s(θscale(u, I)),
+            (θel - one1 / θel) * li(inv(2 * I)), Rp,
+        )
         onep = frac(P(C[one(C), zero(C), one(C)]))
-        tank(Rp) = (:tan, tan_to_s(Rp), u -> (v = tan_to_s(u); v === nothing ? nothing : v * onep),
-                    li(-I) * (θel * θel - one1) / (θel * θel + one1), Rp)
+        tank(Rp) = (
+            :tan, tan_to_s(Rp), u -> (v = tan_to_s(u); v === nothing ? nothing : v * onep),
+            li(-I) * (θel * θel - one1) / (θel * θel + one1), Rp,
+        )
         okc, oks, okt = U_ok(u -> θinv(u, one(C))), U_ok(u -> θinv(u, -one(C))), U_ok(u -> θscale(u, -one(C)))
         if θinv(R, one(C)) == -R && okc                 # s = cos kx
             push!(pieces, cosk(R))
@@ -160,22 +166,24 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
         else
             return nothing
         end
-        pieces = Any[(kd, g === nothing ? nothing : g * kconst(inv(cfromQ(C, k))), tos, sel, Rp)
-                     for (kd, g, tos, sel, Rp) in pieces]            # dx = du/k
+        pieces = Any[
+            (kd, g === nothing ? nothing : g * kconst(inv(cfromQ(C, k))), tos, sel, Rp)
+                for (kd, g, tos, sel, Rp) in pieces
+        ]            # dx = du/k
     end
     RC = cx ? real_ctype(C) : C
     function real_frac(h)
         cx || return h
         n, d = [to_real(c) for c in h.num.c], [to_real(c) for c in h.den.c]
         (any(isnothing, n) || any(isnothing, d)) && return nothing
-        frac(UPoly{RC}(RC[n...]), UPoly{RC}(RC[d...]))
+        return frac(UPoly{RC}(RC[n...]), UPoly{RC}(RC[d...]))
     end
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x, T.consts)
     ut = isone(k) ? bd.x : mk(bd, :*, cterm(bd, k), bd.x)
     total = Any[]
     for (kind, g, tos, sel, Rp) in pieces
         g === nothing && return nothing
-        Usx = Dict{String,Any}()
+        Usx = Dict{String, Any}()
         for (kk, u) in Uθ
             v = tos(u)
             v === nothing && return nothing
@@ -198,7 +206,7 @@ function mr_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
         Hb === nothing && return nothing
         push!(total, Hb)
     end
-    add_answers(bd, total, xk)
+    return add_answers(bd, total, xk)
 end
 
 # ∫ g(s) ds for one substitution of step MR: the radicals as terms in s (x stands for s), as generators of the
@@ -241,17 +249,19 @@ function mr_piece(f, x, bd, T, radt, Usx, real_frac, RC, kind, gr; build, lift, 
         rt = isone(v) ? nothing : e == 1 // 2 ? mk(bd, :sqrt, ut) : mk(bd, :^, ut, bd.lift(e))
         dt === nothing || (rt = mk(bd, :/, rt === nothing ? bd.lift(1) : rt, dt))
         st = iszero(sm) ? nothing : isone(sm) ? bd.x : mk(bd, :^, bd.x, bd.lift(sm))
-        consts[j] = ConstGen(:sym, Q(0), rt === nothing ? (st === nothing ? bd.lift(1) : st) :
-                                              st === nothing ? rt : mk(bd, :*, st, rt))
+        consts[j] = ConstGen(
+            :sym, Q(0), rt === nothing ? (st === nothing ? bd.lift(1) : st) :
+                st === nothing ? rt : mk(bd, :*, st, rt)
+        )
     end
     bs = Builder(bd.build, bd.lift, x, consts)
-    risch_integrate(frac_term(bs, gr), x; build = build, lift = lift, verify = verify)
+    return risch_integrate(frac_term(bs, gr), x; build = build, lift = lift, verify = verify)
 end
 
 # the order of s in h ∈ C(s): h = sᵐ·(unit at s = 0)
 function s_valuation(h::Frac)
     v(p) = (i = findfirst(c -> !iszero(c), p.c); i === nothing ? 0 : i - 1)
-    v(h.num) - v(h.den)
+    return v(h.num) - v(h.den)
 end
 
 # ---------------------------------------------------------------------------
@@ -273,7 +283,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
             push!(rads, (t, rp...))
             return
         end
-        foreach(findrads, arguments(t))
+        return foreach(findrads, arguments(t))
     end
     findrads(f)
     isempty(rads) && return nothing
@@ -308,7 +318,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
         for (g, m) in sf
             P = P * g^(m ÷ q)
         end
-        lc(p), P
+        return lc(p), P
     end
     pn, pd = qpower(up(N)), qpower(up(Dn))
     (pn === nothing || pd === nothing) && return nothing
@@ -387,7 +397,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
         else
             push!(out, s == 1 ? t : mk(bd, :*, bd.lift(-1), t))
         end
-        out
+        return out
     end
     pof = Dict(string(t) => p for ((t, _, _), p) in zip(rads, ps))
     function parity(t)                                  # :odd, :even (no radical, or even total power), or nothing
@@ -401,7 +411,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
                 return nothing
             end
         end
-        isodd(k) ? :odd : :even
+        return isodd(k) ? :odd : :even
     end
     ss = summands!(Any[], f, 1)
     par = map(parity, ss)
@@ -419,7 +429,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
         G === nothing && return F0
     else
         subm(t) = haskey(pmap, string(t)) ? mk(bd, :*, bd.lift(-1), pmap[string(t)]) :
-                  isnode(t) ? term_rebuild(bd, t, Any[subm(s) for s in arguments(t)]) : t
+            isnode(t) ? term_rebuild(bd, t, Any[subm(s) for s in arguments(t)]) : t
         Fp, Fm = integ(sub(f)), integ(subm(f))
         (Fp isa IntegralWithRootSums || Fm isa IntegralWithRootSums) && return nothing
         half = bd.lift(Q(1, 2))
@@ -430,7 +440,7 @@ function integrate_power_radicands(f, x; build = nothing, lift = nothing, verify
     F0 === nothing || (H = mk(bd, :+, F0, H))
     (C === QI && q == 2) || return H
     corr = sign_jump_correction(bd, G, Wt, kq, xk)
-    corr === nothing ? H : mk(bd, :+, H, corr)
+    return corr === nothing ? H : mk(bd, :+, H, corr)
 end
 
 # step PW's jumps: for q = 2 and p odd, H = G·√U/(√d W) = G·sign(W) jumps at the real zeros of W (√(1 + cos x):
@@ -442,19 +452,25 @@ end
 # the jumps grow (x√(1 + cos x)).
 function sign_jump_correction(bd::Builder, G, Wt, kq::Q, xk::String)
     ev = numeric_evaluator(xk, G, Wt)
-    rv(t, x0) = (v = try ev(t, x0) catch; return nothing end; abs(imag(v)) <= 1e-9 * max(1.0, abs(v)) ? real(v) : nothing)
+    rv(t, x0) = (
+        v = try
+            ev(t, x0)
+        catch
+            return nothing
+        end; abs(imag(v)) <= 1.0e-9 * max(1.0, abs(v)) ? real(v) : nothing
+    )
     k = Float64(kq)
     a, b = rv(Wt, 0.0), rv(Wt, (π / 2) / k)
     (a === nothing || b === nothing) && return nothing
     # W = a cos θ + b sin θ (no constant, no higher harmonics)
     for θ in (0.37, 1.9, 4.4)
         w = rv(Wt, θ / k)
-        (w !== nothing && abs(w - (a * cos(θ) + b * sin(θ))) <= 1e-9 * max(1.0, abs(a) + abs(b))) || return nothing
+        (w !== nothing && abs(w - (a * cos(θ) + b * sin(θ))) <= 1.0e-9 * max(1.0, abs(a) + abs(b))) || return nothing
     end
     # a : b exactly (W's scale does not matter in the ratio)
     m = max(abs(a), abs(b))
     m > 0 || return nothing
-    small(v) = (r = rationalize(v; tol = 1e-12); (denominator(r) <= 1000 && abs(r - v) <= 1e-10) ? Q(r) : nothing)
+    small(v) = (r = rationalize(v; tol = 1.0e-12); (denominator(r) <= 1000 && abs(r - v) <= 1.0e-10) ? Q(r) : nothing)
     aq, bq = small(a / m), small(b / m)
     (aq === nothing || bq === nothing) && return nothing
     δ = atan(b, a)
@@ -462,15 +478,15 @@ function sign_jump_correction(bd::Builder, G, Wt, kq::Q, xk::String)
     Js = Float64[]
     for kk in -1:2
         x0 = (δ + π / 2 + kk * π) / k
-        h = 1e-6 * max(1.0, abs(x0))
+        h = 1.0e-6 * max(1.0, abs(x0))
         g = rv(G, x0)
         (wl = rv(Wt, x0 - h); wr = rv(Wt, x0 + h))
         (g === nothing || wl === nothing || wr === nothing) && return nothing
         push!(Js, g * (sign(wr) - sign(wl)))
     end
     J = Js[1]
-    all(j -> abs(j - J) <= 1e-8 * max(1.0, abs(J)), Js) || return nothing
-    abs(J) <= 1e-12 && return nothing
+    all(j -> abs(j - J) <= 1.0e-8 * max(1.0, abs(J)), Js) || return nothing
+    abs(J) <= 1.0e-12 && return nothing
     # J exactly: a rational, or a rational times √d' for a small squarefree d'
     Jt = nothing
     for d in (1, 2, 3, 5, 6, 7, 10)
@@ -482,12 +498,14 @@ function sign_jump_correction(bd::Builder, G, Wt, kq::Q, xk::String)
     Jt === nothing && return nothing
     θt = isone(kq) ? bd.x : mk(bd, :*, cterm(bd, kq), bd.x)
     sθ, cθ = mk(bd, :sin, θt), mk(bd, :cos, θt)
-    lin(p, u, q, v) = (ts = Any[]; iszero(p) || push!(ts, isone(p) ? u : mk(bd, :*, cterm(bd, p), u));
-                       iszero(q) || push!(ts, isone(q) ? v : mk(bd, :*, cterm(bd, q), v));
-                       length(ts) == 1 ? ts[1] : mk(bd, :+, ts...))
+    lin(p, u, q, v) = (
+        ts = Any[]; iszero(p) || push!(ts, isone(p) ? u : mk(bd, :*, cterm(bd, p), u));
+        iszero(q) || push!(ts, isone(q) ? v : mk(bd, :*, cterm(bd, q), v));
+        length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+    )
     ratio = mk(bd, :/, lin(aq, sθ, -bq, cθ), lin(aq, cθ, bq, sθ))
     S = mk(bd, :+, θt, mk(bd, :*, bd.lift(-1), mk(bd, :atan, ratio)))
-    mk(bd, :*, mk(bd, :*, bd.lift(-1), mk(bd, :/, Jt, bd.lift(π))), S)
+    return mk(bd, :*, mk(bd, :*, bd.lift(-1), mk(bd, :/, Jt, bd.lift(π))), S)
 end
 
 # ---------------------------------------------------------------------------
@@ -511,7 +529,7 @@ function integrate_inner_linear_radical(f, x; build = nothing, lift = nothing, v
         (isempty(T.levels) && isone(ve.den) && degree(ve.num) == 1) || return nothing
         # (real coefficients: a + i a x would put i in x = (u^Q - b)/a, step CI)
         is_complex_field(ctype(T)) && any(c -> to_real(c) === nothing, ve.num.c) && return nothing
-        (v, ve.num.c[2], ve.num.c[1], T.consts)
+        return (v, ve.num.c[2], ve.num.c[1], T.consts)
     end
     L = nothing
     for (_, u) in nested, (e2, v) in collect_radicals(u, xk)
@@ -540,13 +558,13 @@ function integrate_inner_linear_radical(f, x; build = nothing, lift = nothing, v
             (rp !== nothing && string(rp[2]) == string(Lt)) && return upow(Int(rp[1] * Q))
             return term_rebuild(bd, t, Any[sub(s) for s in arguments(t)])
         end
-        string(t) == xk ? xu : t
+        return string(t) == xk ? xu : t
     end
     g = mk(bd, :*, sub(f), mk(bd, :/, mk(bd, :*, bd.lift(Q), upow(Q - 1)), cterm(bd, a)))
     G = risch_integrate(g, x; build = build, lift = lift, verify = verify)
     root = Q == 2 ? mk(bd, :sqrt, Lt) : mk(bd, :^, Lt, bd.lift(1 // Q))
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? root : t)
-    subst_answer(G, back, bd)
+    return subst_answer(G, back, bd)
 end
 
 # Step HT: radicals of trigonometric functions of one linear argument L = a x + b, after the other routes have
@@ -566,7 +584,7 @@ function integrate_halfangle_radicals(f, x; build = nothing, lift = nothing, ver
             push!(args, arguments(t)[1])
             return true
         end
-        all(scan, arguments(t))
+        return all(scan, arguments(t))
     end
     (scan(f) && !isempty(args)) || return nothing
     L = args[1]
@@ -581,26 +599,28 @@ function integrate_halfangle_radicals(f, x; build = nothing, lift = nothing, ver
     t2 = mk(bd, :^, t, bd.lift(2))
     S = mk(bd, :/, mk(bd, :*, bd.lift(2), t), mk(bd, :+, one_, t2))
     C = mk(bd, :/, mk(bd, :+, one_, mk(bd, :*, bd.lift(-1), t2)), mk(bd, :+, one_, t2))
-    vals = Dict(:sin => S, :cos => C, :tan => mk(bd, :/, S, C), :cot => mk(bd, :/, C, S),
-                :sec => mk(bd, :/, one_, C), :csc => mk(bd, :/, one_, S))
+    vals = Dict(
+        :sin => S, :cos => C, :tan => mk(bd, :/, S, C), :cot => mk(bd, :/, C, S),
+        :sec => mk(bd, :/, one_, C), :csc => mk(bd, :/, one_, S)
+    )
     walk(u) = !(safe_iscall(u) && !isempty(arguments(u))) ? u :
-              (opname(operation(u)) in HT_TRIG && length(arguments(u)) == 1 && string(arguments(u)[1]) == string(L)) ?
-              vals[opname(operation(u))] : term_rebuild(bd, u, Any[walk(s) for s in arguments(u)])
+        (opname(operation(u)) in HT_TRIG && length(arguments(u)) == 1 && string(arguments(u)[1]) == string(L)) ?
+        vals[opname(operation(u))] : term_rebuild(bd, u, Any[walk(s) for s in arguments(u)])
     g = mk(bd, :*, mk(bd, :/, bd.lift(2), mk(bd, :*, a, mk(bd, :+, one_, t2))), walk(f))
     G = risch_integrate(g, x; build = build, lift = lift, verify = verify)
     tL = mk(bd, :tan, mk(bd, :*, bd.lift(1 // 2), L))
     # the radicals of f in t (as the answer prints them) back to the radicals of f: √(1 + sec x), not its t form
-    radmap = Dict{String,Any}()
+    radmap = Dict{String, Any}()
     function radicals!(u)
         isnode(u) || return
         rp = radical_parts(u)
         rp !== nothing && has_x(rp[2], xk) && (radmap[string(walk(u))] = u)
-        foreach(radicals!, arguments(u))
+        return foreach(radicals!, arguments(u))
     end
     radicals!(f)
     back(u) = haskey(radmap, string(u)) ? radmap[string(u)] :
-              isnode(u) ? term_rebuild(bd, u, Any[back(s) for s in arguments(u)]) : (string(u) == xk ? tL : u)
-    subst_answer(G, back, bd)
+        isnode(u) ? term_rebuild(bd, u, Any[back(s) for s in arguments(u)]) : (string(u) == xk ? tL : u)
+    return subst_answer(G, back, bd)
 end
 
 # the one argument L of the trigonometric functions in f, when x appears only in them, else nothing
@@ -612,16 +632,18 @@ function single_trig_arg(f, xk::String)
             push!(args, arguments(t)[1])
             return true
         end
-        all(scan, arguments(t))
+        return all(scan, arguments(t))
     end
     (scan(f) && !isempty(args)) || return nothing
     Ls = string(args[1])
-    all(a -> string(a) == Ls, args) ? args[1] : nothing
+    return all(a -> string(a) == Ls, args) ? args[1] : nothing
 end
 # the trigonometric function of L that u is (:sin, …, :csc), else nothing
 function trig_of(u, Ls::String)
-    (safe_iscall(u) && !isempty(arguments(u)) && opname(operation(u)) in HT_TRIG && length(arguments(u)) == 1 &&
-     string(arguments(u)[1]) == Ls) ? opname(operation(u)) : nothing
+    return (
+            safe_iscall(u) && !isempty(arguments(u)) && opname(operation(u)) in HT_TRIG && length(arguments(u)) == 1 &&
+            string(arguments(u)[1]) == Ls
+        ) ? opname(operation(u)) : nothing
 end
 # u -> u in t = tan L (the builder's variable), or nothing when u is not a rational function of tan L (step TQ)
 # (cot = true: t = cot L, the co-functions swapped: cot ↦ t, tan ↦ 1/t, cos ↦ t w⁻¹, sin ↦ w⁻¹, sec ↦ w/t, csc ↦ w,
@@ -631,7 +653,7 @@ function tan_walker(bd::Builder, Ls::String; cot::Bool = false)
     one_ = bd.lift(1)
     W2 = mk(bd, :+, one_, mk(bd, :^, t, bd.lift(2)))
     pw(b, e) = e == 1 ? b : mk(bd, :^, b, bd.lift(e))
-    function walk(u)
+    return function walk(u)
         (safe_iscall(u) && !isempty(arguments(u))) || return u
         leaf_rational(u) === nothing || return u                # (an exponent 5/2 kept, not 5 * 2^-1)
         n = opname(operation(u))
@@ -671,7 +693,7 @@ function tan_walker(bd::Builder, Ls::String; cot::Bool = false)
         end
         isodd(w) && return nothing
         w == 0 || push!(parts, pw(W2, w ÷ 2))
-        isempty(parts) ? one_ : length(parts) == 1 ? parts[1] : mk(bd, :*, parts...)
+        return isempty(parts) ? one_ : length(parts) == 1 ? parts[1] : mk(bd, :*, parts...)
     end
 end
 
@@ -686,7 +708,7 @@ function tan_linear_radicand(e, u, f, x; param::Bool = true, deg::Int = 1)
     (denominator(e) == 2 && (has_op(u, :tan) || has_op(u, :cot)) && (!param || has_param(u, xk))) || return false
     L = single_trig_arg(f, xk)
     L === nothing && return false
-    try
+    return try
         bd = Builder(expr_build, identity, :t__)
         ut = tan_walker(bd, string(L); cot = cot_mode(f, xk))(u)
         ut === nothing && return false
@@ -701,8 +723,10 @@ end
 # two square roots of different radicands a + b tan L (step TR, parameters or not: √tan √(1 + tan) had a RootSum
 # from step RM's merged quadratic radicand), or one linear in tan L with a parameter, or quadratic in tan L (step TQR:
 # 1/√(2 + 3 tan + 5 tan²) had a quartic RootSum): step TQ first
-tq_first(f, x, rads) = any(((e, u),) -> tan_linear_radicand(e, u, f, x) ||
-                                        tan_linear_radicand(e, u, f, x; deg = 2, param = false), rads) ||
+tq_first(f, x, rads) = any(
+    ((e, u),) -> tan_linear_radicand(e, u, f, x) ||
+        tan_linear_radicand(e, u, f, x; deg = 2, param = false), rads
+) ||
     length(unique(string(u) for (e, u) in rads if tan_linear_radicand(e, u, f, x; param = false))) >= 2
 
 const TAN_ELLIPTIC_MSG = "a radicand of degree 3 or 4 in tan with a parameter, elliptic in general: not integrated"
@@ -716,10 +740,10 @@ function tan_symbolic_power(t, xk::String)
     isnode(t) || return false
     args = arguments(t)
     if opname(operation(t)) === :^ && length(args) == 2 && !depends_on(args[2], xk) && leaf_rational(args[2]) === nothing &&
-       has_symbol(args[2]) && (has_op(args[1], :tan) || has_op(args[1], :cot))
+            has_symbol(args[2]) && (has_op(args[1], :tan) || has_op(args[1], :cot))
         return true
     end
-    any(a -> tan_symbolic_power(a, xk), args)
+    return any(a -> tan_symbolic_power(a, xk), args)
 end
 
 # Step TQS: g = r(t) ρ (ρ the radicals of one radicand with a parameter, r ∈ ℚ(a, …)(t)) whose denominator has
@@ -769,7 +793,7 @@ function tan_split_parts(g, xk::String, bd::Builder)
     iszero(r2) || return nothing
     bt = Builder(bd.build, bd.lift, bd.x, T.consts)
     ρ = prod_(Any[pw(b, e) for (b, e) in rad])
-    Any[mk(bt, :*, frac_term(bt, frac(p, d)), ρ) for (p, d) in ((P1, Wm), (P2, H)) if !iszero(p)]
+    return Any[mk(bt, :*, frac_term(bt, frac(p, d)), ρ) for (p, d) in ((P1, Wm), (P2, H)) if !iszero(p)]
 end
 
 # Step TQR: square roots of one radicand Q = a + b t + c t² (in t = tan L, step TQ; b ≠ 0), g = S(t)/√Q with S
@@ -840,7 +864,7 @@ function integrate_tan_quadratic_radical(g, x, bd::Builder; build = nothing, lif
     sQ = sq(U)
     co(p, i) = i <= length(p.c) ? p.c[i] : zero(C)
     out = Any[]
-    Is = Dict{Int,Any}()
+    Is = Dict{Int, Any}()
     function I(j)
         haskey(Is, j) && return Is[j]
         # (½ ln(u²) for ln|u|: (2a + bt + 2√a√Q)/t changes sign with t, b + 2ct + 2√c√Q where b² > 4ac)
@@ -848,14 +872,26 @@ function integrate_tan_quadratic_radical(g, x, bd::Builder; build = nothing, lif
         v = if j == 0
             mk(bd, :/, lnabs(mk(bd, :+, b, mk(bd, :*, bd.lift(2), c, t), mk(bd, :*, bd.lift(2), sq(c), sQ))), sq(c))
         elseif j == 1
-            neg(mk(bd, :/, lnabs(mk(bd, :/, mk(bd, :+, mk(bd, :*, bd.lift(2), a), mk(bd, :*, b, t),
-                                                    mk(bd, :*, bd.lift(2), sq(a), sQ)), t)), sq(a)))
+            neg(
+                mk(
+                    bd, :/, lnabs(
+                        mk(
+                            bd, :/, mk(
+                                bd, :+, mk(bd, :*, bd.lift(2), a), mk(bd, :*, b, t),
+                                mk(bd, :*, bd.lift(2), sq(a), sQ)
+                            ), t
+                        )
+                    ), sq(a)
+                )
+            )
         else
-            num = mk(bd, :+, neg(mk(bd, :/, sQ, pw(t, j - 1))), mk(bd, :*, bd.lift(Q(3) // 2 - j), b, I(j - 1)),
-                     mk(bd, :*, bd.lift(2 - j), c, I(j - 2)))
+            num = mk(
+                bd, :+, neg(mk(bd, :/, sQ, pw(t, j - 1))), mk(bd, :*, bd.lift(Q(3) // 2 - j), b, I(j - 1)),
+                mk(bd, :*, bd.lift(2 - j), c, I(j - 2))
+            )
             mk(bd, :/, num, mk(bd, :*, bd.lift(j - 1), a))
         end
-        Is[j] = v
+        return Is[j] = v
     end
     for φ in parts
         D = φ.den
@@ -867,7 +903,7 @@ function integrate_tan_quadratic_radical(g, x, bd::Builder; build = nothing, lif
                 ts = Any[]
                 iszero(u) || push!(ts, isone(u) ? p : mk(bd, :*, cterm(bt, u), p))
                 iszero(v) || push!(ts, isone(v) ? q : mk(bd, :*, cterm(bt, v), q))
-                length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
+                return length(ts) == 1 ? ts[1] : mk(bd, :+, ts...)
             end
             r = sq(mk(bd, :+, pw(mk(bd, :+, a, neg(c)), 2), pw(b, 2)))
             Pr = sq(mk(bd, :/, mk(bd, :+, r, a, neg(c)), two))
@@ -898,8 +934,10 @@ function integrate_tan_quadratic_radical(g, x, bd::Builder; build = nothing, lif
             end
             ψ = m == 0 ? φ : frac(φ.num * P(C[lc(Up.num)^m]), Dr)     # (D = Dr (Q/lc)ᵐ)
             G = try
-                risch_integrate(mk(bd, :*, frac_term(bt, ψ), mk(bd, :^, U, bd.lift(-m - 1 // 2))), x; build = build, lift = lift,
-                                verify = verify)
+                risch_integrate(
+                    mk(bd, :*, frac_term(bt, ψ), mk(bd, :^, U, bd.lift(-m - 1 // 2))), x; build = build, lift = lift,
+                    verify = verify
+                )
             catch err
                 (err isa RischNotImplemented || err isa NotElementary) || rethrow()
                 return nothing
@@ -908,7 +946,7 @@ function integrate_tan_quadratic_radical(g, x, bd::Builder; build = nothing, lif
             push!(out, G)
         end
     end
-    isempty(out) ? nothing : length(out) == 1 ? out[1] : mk(bd, :+, out...)
+    return isempty(out) ? nothing : length(out) == 1 ? out[1] : mk(bd, :+, out...)
 end
 
 # Step TR: square roots of two radicands L₁ = a₁ + b₁t, L₂ = a₂ + b₂t (in t = tan L, step TQ) to odd powers:
@@ -921,7 +959,7 @@ end
 function integrate_two_linear_radicals(g, x, bd::Builder; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize g x
     xk = string(x)
-    rads = Dict{String,Tuple{Any,Q}}()
+    rads = Dict{String, Tuple{Any, Q}}()
     rest = Any[]
     σs = Any[]                                                # √(1/M) √M = ±1 for each odd power of √(1/M)
     for (b, e) in product_factors!(Any[], g, 1)
@@ -931,7 +969,7 @@ function integrate_two_linear_radicals(g, x, bd::Builder; build = nothing, lift 
             R, E = rp[2], e * rp[1]
             # a radicand 1/M (√cot = √(1/t)): (1/M)^E = σ M^(-E) with σ = √(1/M) √M, constant ±1 on intervals
             if safe_iscall(R) && opname(operation(R)) === :/ && length(arguments(R)) == 2 &&
-               leaf_rational(arguments(R)[1]) == 1
+                    leaf_rational(arguments(R)[1]) == 1
                 M = arguments(R)[2]
                 isodd(numerator(2E)) && push!(σs, mk(bd, :*, mk(bd, :sqrt, R), mk(bd, :sqrt, M)))
                 R, E = M, -E
@@ -946,8 +984,10 @@ function integrate_two_linear_radicals(g, x, bd::Builder; build = nothing, lift 
     length(rads) == 2 || return nothing
     (L1, E1), (L2, E2) = sort(collect(values(rads)); by = r -> string(r[1]))
     (isinteger(E1) || isinteger(E2)) && return nothing        # (one odd radical: one radicand, step TQ)
-    lin(L) = (pp = poly_parts(bd, L, xk); (pp === nothing || maximum(keys(pp)) != 1) ? nothing :
-              (get(pp, 0, bd.lift(0)), pp[1]))
+    lin(L) = (
+        pp = poly_parts(bd, L, xk); (pp === nothing || maximum(keys(pp)) != 1) ? nothing :
+            (get(pp, 0, bd.lift(0)), pp[1])
+    )
     c1, c2 = lin(L1), lin(L2)
     (c1 === nothing || c2 === nothing) && return nothing
     (a1, b1), (a2, b2) = c1, c2
@@ -1030,7 +1070,7 @@ function integrate_two_linear_radicals(g, x, bd::Builder; build = nothing, lift 
     ub = mk(bd, :/, mk(bd, :sqrt, L1), mk(bd, :sqrt, L2))
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(a) for a in arguments(t)]) : (string(t) == xk ? ub : t)
     G = back(G)
-    isempty(σs) ? G : mk(bd, :*, σs..., G)
+    return isempty(σs) ? G : mk(bd, :*, σs..., G)
 end
 
 # el = Σ Pᵢ/Fᵢ^mᵢ (+ a polynomial in the last part) for the factors Fᵢ of el's denominator among `cands` (pairwise
@@ -1039,7 +1079,7 @@ end
 function known_factor_parts(el::Frac{UPoly{C}}, cands) where {C}
     P = UPoly{C}
     D = el.den
-    facs = Tuple{P,Int}[]
+    facs = Tuple{P, Int}[]
     for F in cands
         any(((G, _),) -> G == F, facs) && continue
         m = 0
@@ -1058,7 +1098,7 @@ function known_factor_parts(el::Frac{UPoly{C}}, cands) where {C}
         Drest = Drest * F
     end
     parts = Frac{P}[]
-    for (F, m) in facs[1:end-1]
+    for (F, m) in facs[1:(end - 1)]
         Fm = one(P)
         for _ in 1:m
             Fm = Fm * F
@@ -1073,7 +1113,7 @@ function known_factor_parts(el::Frac{UPoly{C}}, cands) where {C}
         Drest = H
     end
     iszero(N) || push!(parts, frac(N, Drest))
-    parts
+    return parts
 end
 
 # Step TQ: radicals of a + b tan(L) (L = a x + b, as in step HT) by t = tan(L) itself, when the rest of the integrand
@@ -1115,7 +1155,7 @@ function integrate_tan_radicals(f, x; build = nothing, lift = nothing, verify::B
     end
     G === nothing && (G = risch_integrate(g, x; build = build, lift = lift, verify = verify))
     tL = mk(bd, cm ? :cot : :tan, L)
-    radmap = Dict{String,Any}()
+    radmap = Dict{String, Any}()
     function radicals!(u)
         isnode(u) || return
         rp = radical_parts(u)
@@ -1123,12 +1163,12 @@ function integrate_tan_radicals(f, x; build = nothing, lift = nothing, verify::B
             wu = walk(u)
             wu === nothing || (radmap[string(wu)] = u)
         end
-        foreach(radicals!, arguments(u))
+        return foreach(radicals!, arguments(u))
     end
     radicals!(f)
     back(u) = haskey(radmap, string(u)) ? radmap[string(u)] :
-              isnode(u) ? term_rebuild(bd, u, Any[back(s) for s in arguments(u)]) : (string(u) == xk ? tL : u)
-    subst_answer(G, back, bd)
+        isnode(u) ? term_rebuild(bd, u, Any[back(s) for s in arguments(u)]) : (string(u) == xk ? tL : u)
+    return subst_answer(G, back, bd)
 end
 
 # Step TS: products of powers of sec L (odd, or a radical of e sec L, e cos L) and radicals of a ± i a tan L, the rest
@@ -1190,16 +1230,16 @@ function integrate_sec_tan_radicals(f, x; build = nothing, lift = nothing, verif
             catch
                 return nothing
             end
-            if abs(z - im) < 1e-10
+            if abs(z - im) < 1.0e-10
                 v = (v[1] + e, v[2])
-            elseif abs(z + im) < 1e-10
+            elseif abs(z + im) < 1.0e-10
                 v = (v[1], v[2] + e)
             else
                 return nothing
             end
             leaf_rational(α) == 1 || push!(cs, pw(α, e))
         end
-        cs, v
+        return cs, v
     end
     rads = Any[]                  # (ρ = B^(1/q), q, power p of ρ in f, vector of ρ, constant of B)
     sw = 0                        # the power of sec L in f
@@ -1304,10 +1344,10 @@ function integrate_sec_tan_radicals(f, x; build = nothing, lift = nothing, verif
         isnode(u) || return string(u) == xk ? tL : u
         rp = radical_parts(u)
         (rp !== nothing && string(rp[2]) == Ys) && return pw(V, rp[1] * N)
-        term_rebuild(bd, u, Any[back(s) for s in arguments(u)])
+        return term_rebuild(bd, u, Any[back(s) for s in arguments(u)])
     end
     H = subst_answer(G, back, bd)
     H === nothing && return nothing
     H isa IntegralWithRootSums && return nothing
-    mk(bd, :*, M, H)
+    return mk(bd, :*, M, H)
 end

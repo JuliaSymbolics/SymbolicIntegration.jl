@@ -23,7 +23,7 @@ function split_factor(T::Tower, m::Int, p::UPoly)
     (m > 0 && T.levels[m].kind === :exp) || return p, one(p)
     v = tval(p)
     st = xpoly(T.Ts[m])^v
-    quo(p, st), st
+    return quo(p, st), st
 end
 
 # the element f of K_m as a polynomial in t, or nothing
@@ -46,7 +46,7 @@ function simple_pole_part(T::Tower, m::Int, f)
     d1 = monic(quo(dstar, gcd(dstar, g)))
     degree(d1) <= 0 && return nothing
     s, _, _ = gcdex(quo(f.den, d1), d1)
-    d1, rem(s * f.num, d1)
+    return d1, rem(s * f.num, d1)
 end
 
 # positive integer roots of R ∈ k[z] (k = coefficients of level m): through the ℚ-coordinates
@@ -64,7 +64,7 @@ function positive_integer_roots(T::Tower, m::Int, R::UPoly)
         r <= 1000 || throw(RischNotImplemented("weak normalisation with a residue $r > 1000"))
         push!(ns, Int(numerator(r)))
     end
-    ns
+    return ns
 end
 
 # Bronstein 6.1, WeakNormalizer: q ∈ k[t] such that f - Dq/q has no simple normal pole with a
@@ -80,7 +80,7 @@ function weak_normalizer(T::Tower, m::Int, f)
     for n in positive_integer_roots(T, m, R)
         q = q * gcd(a - n * dd1, d1)^n
     end
-    q
+    return q
 end
 
 # z ∈ k* (k = K_km) with z'/z = h: (:yes, z), :no or :unknown. Candidates as in
@@ -121,7 +121,7 @@ function logderiv_solve(T::Tower, km::Int, h)
     for (ρ, bs) in zip(r, bases)
         iszero(ρ) || (z = z * bs^Int(numerator(ρ)))
     end
-    D(T, km, z) / z == lift(h) ? (:yes, z) : :unknown
+    return D(T, km, z) / z == lift(h) ? (:yes, z) : :unknown
 end
 logderiv_status(T::Tower, km::Int, h) = (r = logderiv_solve(T, km, h); r isa Tuple ? :yes : r)
 
@@ -133,7 +133,7 @@ function logderiv_shape_ok(T::Tower, h)
     l == 0 && return true
     q, _ = divrem(h.num, h.den)
     degree(q) <= 0 || return false
-    !(T.levels[l].kind === :exp && tval(h.den) > 0)
+    return !(T.levels[l].kind === :exp && tval(h.den) > 0)
 end
 
 # v ∈ K_m with D v = h, where the only new logarithm allowed is κ log(u) = κ t (t = θ_m = log u):
@@ -159,7 +159,7 @@ function integrate_poly_t(T::Tower, m::Int, h)
     θ = theta(T, m)
     κ = dconst_value(T, tgt / D(T, m, θ))
     κ === nothing && return nothing
-    v + lconst(T, κ, m) * θ
+    return v + lconst(T, κ, m) * θ
 end
 
 # primitive cancellation (Bronstein 6.6): h' + b h = c in k[t] (t = log u) with b = z'/z, z ∈ k*:
@@ -171,7 +171,7 @@ function prim_cancel(T::Tower, m::Int, z, c::UPoly, M::Int)
     w === nothing && return nothing
     hq = w / zm                                         # + κ/z for any constant κ: degree 0 in t
     (isone(hq.den) && degree(hq.num) <= M) || return nothing
-    hq.num
+    return hq.num
 end
 
 # SPDE (Bronstein 6.4): a q' + b q = c, deg q ≤ n, a, b, c ∈ k[t]. Returns (b̄, c̄, M, α, β):
@@ -199,7 +199,7 @@ function spde(T::Tower, m::Int, a::UPoly, b::UPoly, c::UPoly, n::Int)
     res = spde(T, m, a, b + polyD(T, m, a), z - polyD(T, m, r), n - degree(a))
     res === nothing && return nothing
     b̄, c̄, M, α, β = res
-    (b̄, c̄, M, a * α, a * β + r)
+    return (b̄, c̄, M, a * α, a * β + r)
 end
 
 function rde_general(T::Tower, m::Int, f, g)
@@ -274,7 +274,7 @@ function rde_general(T::Tower, m::Int, f, g)
     end
     y !== nothing && D(T, m, y) + f * y == g && return y
     undecided && cancellation_undecided()
-    nothing
+    return nothing
 end
 
 # Degree bound n for a r' + b r = c in k[t] (Bronstein 6.3), dc = deg c (step 3 of `rde_general`,
@@ -319,7 +319,7 @@ function rde_degree_bound(T::Tower, m::Int, aP::UPoly, bP::UPoly, dc::Int)
             s0 isa Int && (n = max(n, s0))
         end
     end
-    n, undecided
+    return n, undecided
 end
 
 # h' + b h = c in k[t], deg h ≤ M; returns h, nothing (no solution) or :unknown
@@ -383,7 +383,7 @@ function poly_rde_reduced(T::Tower, m::Int, b::UPoly, c::UPoly, M::Int)
         end
         cs[i + 1] = hi
     end
-    P(cs)
+    return P(cs)
 end
 
 # -lc(b)/lc(a) = m t' + z' with z ∈ k and m ∈ ℤ, t = log u (limited integration, Bronstein 7.2)?
@@ -411,11 +411,14 @@ function limited_log_multiple(T::Tower, m::Int, α)
     cv = dconst_value(T, tgt / T.levels[m].dtheta.c[1])
     cv === nothing && return nothing
     mi = cinteger(cv)
-    mi === nothing ? nothing : Int(numerator(mi))
+    return mi === nothing ? nothing : Int(numerator(mi))
 end
 
-cancellation_undecided() = throw(RischNotImplemented(
-    "Risch DE, cancellation case: whether f₀ + s·w' is a logarithmic derivative in k could not be decided"))
+cancellation_undecided() = throw(
+    RischNotImplemented(
+        "Risch DE, cancellation case: whether f₀ + s·w' is a logarithmic derivative in k could not be decided"
+    )
+)
 
 # Step 8b. The integers s for which  c' + (f₀ + s w') c = 0  has a solution c ∈ k* (k = K_(m-1),
 # t = θ_m = exp(w)): then -(f₀ + s w') = c'/c is a logarithmic derivative in k. Writing
@@ -458,7 +461,7 @@ function cancellation_exponent(T::Tower, m::Int, f0, wp)
         (coarse || any(gen_is_log[i] && !isone(denominator(ρ[i])) for i in 1:ngen)) && return :unknown
         return nothing
     end
-    Int(numerator(s))
+    return Int(numerator(s))
 end
 
 # Normal factors (level, q) of the denominators in h (level l), at every level. At h's own top
@@ -485,7 +488,7 @@ function normal_factors!(out, T::Tower, h, l::Int; top::Bool = true)
             exact &= normal_factors!(out, T, c, l - 1; top = false)
         end
     end
-    exact
+    return exact
 end
 
 # rational-root split at the base (linear factors are irreducible); elsewhere only degree 1 is exact
@@ -503,7 +506,7 @@ function linear_split!(out, T::Tower, l::Int, p::UPoly)
     end
     degree(rest) > 0 || return true
     push!(out, (0, frac(monic(rest))))
-    degree(rest) == 1
+    return degree(rest) == 1
 end
 
 # split the simple factor p of h's denominator (level l) by the residues of h
@@ -540,7 +543,7 @@ function residue_split!(out, T::Tower, l::Int, h, p::UPoly)
     end
     degree(rest) > 0 || return true
     push!(out, (l, frac(monic(rest))))
-    degree(rest) == 1
+    return degree(rest) == 1
 end
 
 # the element as an element of the lowest level it lies in (inverse of `liftto`)
@@ -550,7 +553,7 @@ function unlift(T::Tower, h)
         h = isempty(h.num.c) ? zero(T.Ts[l]) : h.num.c[1]
         l -= 1
     end
-    h
+    return h
 end
 
 # the generators' logarithmic derivatives of K_km at their own levels (exp: b', log: a'/a)
@@ -559,13 +562,13 @@ gen_logderivs(T::Tower, km::Int) =
 
 # factors of the given elements (each at its own level), refined; and whether they are exact
 function factor_candidates(T::Tower, elems)
-    qs = Tuple{Int,Any}[]
+    qs = Tuple{Int, Any}[]
     exact = true
     for e in elems
         u = unlift(T, e)
         exact &= normal_factors!(qs, T, u, levelof(T, u))
     end
-    refine_factors(qs), exact
+    return refine_factors(qs), exact
 end
 
 # common refinement of factor lists (same level): replace overlapping q, q' by gcd and cofactors
@@ -579,7 +582,7 @@ function refine_factors(qs)
             li == lj || continue
             g = gcd(fi.num, fj.num)
             degree(g) > 0 || continue
-            new = Tuple{Int,Any}[(li, frac(monic(g)))]
+            new = Tuple{Int, Any}[(li, frac(monic(g)))]
             a, b = quo(fi.num, g), quo(fj.num, g)
             degree(a) > 0 && push!(new, (li, frac(monic(a))))
             degree(b) > 0 && push!(new, (lj, frac(monic(b))))
@@ -588,5 +591,5 @@ function refine_factors(qs)
             break
         end
     end
-    L
+    return L
 end

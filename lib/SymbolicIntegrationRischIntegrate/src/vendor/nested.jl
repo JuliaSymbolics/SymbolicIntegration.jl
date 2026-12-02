@@ -14,7 +14,7 @@
 
 # c₀ + c₁y₁ + c₂y₂ + c₃y₁y₂, y₁² = C, y₂² = A + B y₁ (A, B, C in the coefficient field)
 struct NestEl{F}
-    c::NTuple{4,F}
+    c::NTuple{4, F}
 end
 nest_add(u::NestEl, v::NestEl) = NestEl(u.c .+ v.c)
 nest_neg(u::NestEl) = NestEl(map(-, u.c))
@@ -23,17 +23,21 @@ function nest_mul(abc, u::NestEl, v::NestEl)
     A, B, C = abc
     (p0, p1, p2, p3), (q0, q1, q2, q3) = u.c, v.c
     m23 = p2 * q3 + p3 * q2
-    NestEl((p0 * q0 + C * p1 * q1 + A * p2 * q2 + B * C * m23 + A * C * p3 * q3,
+    return NestEl(
+        (
+            p0 * q0 + C * p1 * q1 + A * p2 * q2 + B * C * m23 + A * C * p3 * q3,
             p0 * q1 + p1 * q0 + B * p2 * q2 + A * m23 + B * C * p3 * q3,
             p0 * q2 + p2 * q0 + C * (p1 * q3 + p3 * q1),
-            p0 * q3 + p3 * q0 + p1 * q2 + p2 * q1))
+            p0 * q3 + p3 * q0 + p1 * q2 + p2 * q1,
+        )
+    )
 end
 function nest_inv(abc, u::NestEl{F}) where {F}
     basis = [NestEl(ntuple(i -> i == j ? one(F) : zero(F), 4)) for j in 1:4]
     cols = [collect(nest_mul(abc, u, e).c) for e in basis]
     sol = solve_columns(cols, F[one(F), zero(F), zero(F), zero(F)])
     sol === nothing && throw(DivideError())
-    NestEl(Tuple(sol))
+    return NestEl(Tuple(sol))
 end
 function nest_pow(abc, u::NestEl{F}, k::Integer) where {F}
     k < 0 && return nest_pow(abc, nest_inv(abc, u), -k)
@@ -43,7 +47,7 @@ function nest_pow(abc, u::NestEl{F}, k::Integer) where {F}
         k >>= 1
         k > 0 && (b = nest_mul(abc, b, b))
     end
-    r
+    return r
 end
 nest_const(f::F) where {F} = NestEl((f, zero(f), zero(f), zero(f)))
 
@@ -94,7 +98,7 @@ function qi_reim(f::Frac{QIX})
     re(p) = QX(Q[c.re for c in p.c])
     im(p) = QX(Q[c.im for c in p.c])
     dd = re(d)
-    frac(re(n), dd), frac(im(n), dd)
+    return frac(re(n), dd), frac(im(n), dd)
 end
 nest_reim(u::NestEl) = (rs = map(qi_reim, u.c); (NestEl(map(first, rs)), NestEl(map(last, rs))))
 # a polynomial over ℚ(i) evaluated at a NestEl
@@ -110,7 +114,7 @@ function nest_term(b0::Builder, u::NestEl, y1t, y2t)
         ct = frac_term(b0, c)
         push!(ts, basis === nothing ? ct : isone(c) ? basis : mk(b0, :*, ct, basis))
     end
-    isempty(ts) ? b0.lift(0) : length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
+    return isempty(ts) ? b0.lift(0) : length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
 end
 
 # ∫ f dx for f with nested radicals √(a + b√c), a² - b²c = -s²; nothing when not of this shape
@@ -134,8 +138,14 @@ function integrate_nested(f, x, xk::String, b0::Builder; verify::Bool = true)
     iszero(b) && return nothing
     s = csqrt(b * b * c - a * a)                        # e = a² - b²c = -s²
     s === nothing && return nothing
-    outer = ut -> (r = try parse_hyp(ut, xk, c, (ue, ei) -> (ue == c && isinteger(2 * ei)) ? Int(2 * ei) : nothing) catch; nothing end;
-                   r !== nothing && r.p == a && r.q == b)
+    outer = ut -> (
+        r = try
+            parse_hyp(ut, xk, c, (ue, ei) -> (ue == c && isinteger(2 * ei)) ? Int(2 * ei) : nothing)
+        catch
+            nothing
+        end;
+        r !== nothing && r.p == a && r.q == b
+    )
     abc = (a, b, c)
     el = parse_nest(f, xk, abc, c, outer)
     f0, f1, f2, f3 = el.c
@@ -152,8 +162,11 @@ function integrate_nested(f, x, xk::String, b0::Builder; verify::Bool = true)
     if !iszero(g)
         # u₁² = A₁ = 2a + 2is: an Euler substitution over ℚ(i) when A₁ is a polynomial of degree ≤ 2
         A1 = toqi(a) + toqi(a) + I * (qs + qs)
-        (isone(A1.den) && degree(A1.num) <= 2) || throw(RischNotImplemented(
-            "a nested radical whose conjugate pieces √(2a ± 2is) are not square roots of quadratics"))
+        (isone(A1.den) && degree(A1.num) <= 2) || throw(
+            RischNotImplemented(
+                "a nested radical whose conjugate pieces √(2a ± 2is) are not square roots of quadratics"
+            )
+        )
         co(i) = i <= length(A1.num.c) ? A1.num.c[i] : zero(QI)
         γ, β, α = co(1), co(2), co(3)
         P = QIX
@@ -179,11 +192,14 @@ function integrate_nested(f, x, xk::String, b0::Builder; verify::Bool = true)
             throw(RischNotImplemented("an Euler substitution over ℚ(i) for √($(A1.num)) (no square root of α, γ)"))
         end
         gφ = foldr((cc, acc) -> acc * φ + kq(cc), g.num.c; init = zero(t)) /
-             foldr((cc, acc) -> acc * φ + kq(cc), g.den.c; init = zero(t))
+            foldr((cc, acc) -> acc * φ + kq(cc), g.den.c; init = zero(t))
         G = gφ * ψ * dx(φ)
         res = integrate_rational(G)
-        (isempty(res.atans) && isempty(res.unresolved) && isempty(res.quads)) || throw(RischNotImplemented(
-            "the conjugate piece of a nested radical needs residues outside ℚ(i)"))
+        (isempty(res.atans) && isempty(res.unresolved) && isempty(res.quads)) || throw(
+            RischNotImplemented(
+                "the conjugate piece of a nested radical needs residues outside ℚ(i)"
+            )
+        )
         derivative_of(res) == G || throw(RischError("internal check failed: the rational integral over ℚ(i)"))
         # 2 Re[R(τ) + Σ c log w(τ)] = 2 Re R(τ) + Σ (cᵣ log|w|² - 2cᵢ atan(Im w/Re w))
         y2t = mk(b0, :sqrt, ut0)
@@ -199,10 +215,14 @@ function integrate_nested(f, x, xk::String, b0::Builder; verify::Bool = true)
                 push!(terms, mk(b0, :*, cterm(b0, cc.re), mk(b0, :log, nest_term(b0, m2, y1t, y2t))))
             end
             if !iszero(cc.im)
-                push!(terms, mk(b0, :*, cterm(b0, -2 * cc.im),
-                                mk(b0, :atan, mk(b0, :/, nest_term(b0, Wi, y1t, y2t), nest_term(b0, Wr, y1t, y2t)))))
+                push!(
+                    terms, mk(
+                        b0, :*, cterm(b0, -2 * cc.im),
+                        mk(b0, :atan, mk(b0, :/, nest_term(b0, Wi, y1t, y2t), nest_term(b0, Wr, y1t, y2t)))
+                    )
+                )
             end
         end
     end
-    isempty(terms) ? b0.lift(0) : length(terms) == 1 ? terms[1] : mk(b0, :+, terms...)
+    return isempty(terms) ? b0.lift(0) : length(terms) == 1 ? terms[1] : mk(b0, :+, terms...)
 end

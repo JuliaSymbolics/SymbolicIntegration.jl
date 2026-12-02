@@ -20,17 +20,17 @@ mutable struct Tower{C}          # C: type of the constants of the differential 
     xk::String
     levels::Vector{Level}
     Ts::Vector{DataType}      # Ts[i+1] is the type of Kᵢ
-    scales::Dict{Int,Int}     # exp-generator refinement hints (see Restart)
+    scales::Dict{Int, Int}     # exp-generator refinement hints (see Restart)
     nexp::Int
     consts::Vector{ConstGen}  # meaning of the generators of C when C = ℚ(t₁, …, tₖ) (Step 6)
     subst::Any                # parse hook (term, T) -> element or nothing (Step 10: radicals)
     # printed forms of exp levels made by a power u^k (k not rational): the user's u^k, not exp(k log u), whose log u
     # may be log(w) - log c for another level log(w) (x^n beside log(a x): (a x)^n/a^n, which is x^n only up to
     # e^(2πikn)); θ' = k θ u'/u holds for the principal u^k on every branch
-    prints::Dict{Int,Any}
+    prints::Dict{Int, Any}
 end
-Tower(::Type{C}, xk::String, scales::Dict{Int,Int}, consts::Vector{ConstGen} = ConstGen[]) where {C} =
-    Tower{C}(xk, Level[], DataType[Frac{UPoly{C}}], scales, 0, consts, nothing, Dict{Int,Any}())
+Tower(::Type{C}, xk::String, scales::Dict{Int, Int}, consts::Vector{ConstGen} = ConstGen[]) where {C} =
+    Tower{C}(xk, Level[], DataType[Frac{UPoly{C}}], scales, 0, consts, nothing, Dict{Int, Any}())
 ctype(::Tower{C}) where {C} = C
 
 # --- interface every constant field C must provide ----------------------------
@@ -43,17 +43,23 @@ ctype(::Tower{C}) where {C} = C
 # e.g. answering "not rational" for a constant that is rational in disguise would make
 # the integer test for the cancellation exponent (rde) silently wrong.
 cfromQ(::Type{Q}, q::Q) = q
-cfromQ(::Type{T}, q::Q) where {T} = throw(RischNotImplemented(
-    "embedding of ℚ into the constant field $T is not implemented"))
+cfromQ(::Type{T}, q::Q) where {T} = throw(
+    RischNotImplemented(
+        "embedding of ℚ into the constant field $T is not implemented"
+    )
+)
 
 crational(c::Q) = c
-crational(c) = throw(RischNotImplemented(
-    "deciding whether a constant of type $(typeof(c)) is rational is not implemented"))
+crational(c) = throw(
+    RischNotImplemented(
+        "deciding whether a constant of type $(typeof(c)) is rational is not implemented"
+    )
+)
 
 # the rational integer value of a constant, or nothing
 function cinteger(c)
     q = crational(c)
-    (q !== nothing && isone(denominator(q))) ? q : nothing
+    return (q !== nothing && isone(denominator(q))) ? q : nothing
 end
 
 # lift a constant c ∈ C (not just a rational number) to level j
@@ -74,7 +80,7 @@ function liftto(T::Tower, f, j::Int)
     while levelof(T, f) < j
         f = lift1(f)
     end
-    f
+    return f
 end
 theta(T::Tower, i::Int) = frac(xpoly(T.Ts[i]))          # θᵢ ∈ Kᵢ
 lq(T::Tower{C}, c::Q, j::Int) where {C} = liftto(T, kconst(cfromQ(C, c)), j)
@@ -90,17 +96,18 @@ function const_value(T::Tower{C}, f) where {C}
         i == 0 && return c
         f, i = c, i - 1
     end
+    return
 end
 
 # --- the derivation on every level -------------------------------------------
 function D(T::Tower, i::Int, f::Frac{<:UPoly})
     i == 0 && return dx(f)
-    frac(Dp(T, i, f.num) * f.den - f.num * Dp(T, i, f.den), f.den * f.den)
+    return frac(Dp(T, i, f.num) * f.den - f.num * Dp(T, i, f.den), f.den * f.den)
 end
 function Dp(T::Tower, i::Int, p::UPoly)
     K = T.Ts[i]                                       # type of Kᵢ₋₁
     res = UPoly{K}(K[D(T, i - 1, c) for c in p.c])
-    res + deriv(p) * T.levels[i].dtheta
+    return res + deriv(p) * T.levels[i].dtheta
 end
 D(T::Tower, f) = D(T, levelof(T, f), f)
 
@@ -118,19 +125,25 @@ is_constant(T::Tower, f) = const_value(T, f) !== nothing || iszero(D(T, f))
 function dconst_value(T::Tower, f)
     v = const_value(T, f)
     v === nothing || return v
-    iszero(D(T, f)) && throw(RischError(
-        "an element with derivative 0 is not in the constant field: the tower is not a valid " *
-        "monomial extension (new constants appeared)"))
-    nothing
+    iszero(D(T, f)) && throw(
+        RischError(
+            "an element with derivative 0 is not in the constant field: the tower is not a valid " *
+                "monomial extension (new constants appeared)"
+        )
+    )
+    return nothing
 end
 
 # --- ℚ-linear dependence between field elements -------------------------------
-plcm(a::P, b::P) where {P<:UPoly} = quo(a * b, gcd(a, b))
+plcm(a::P, b::P) where {P <: UPoly} = quo(a * b, gcd(a, b))
 
 # coordinates of constants over ℚ (aligned across the list): ℚ itself is one coordinate
 cflat_all(::Type{Q}, cs) = [Q[c] for c in cs]
-cflat_all(::Type{T}, cs) where {T} = throw(RischNotImplemented(
-    "coordinates over ℚ of constants of type $T are not implemented"))
+cflat_all(::Type{T}, cs) where {T} = throw(
+    RischNotImplemented(
+        "coordinates over ℚ of constants of type $T are not implemented"
+    )
+)
 
 # coordinate vectors over ℚ of elements of the field K_i (level i): linear relations among the
 # elements correspond exactly to linear relations among the vectors
@@ -139,11 +152,13 @@ function flat(T::Tower{C}, i::Int, elems) where {C}
     nums = [e.num * quo(L, e.den) for e in elems]
     m = maximum(length(n.c) for n in nums)
     K = i == 0 ? C : T.Ts[i]                    # coefficient type of the polynomials at level i
-    parts = [begin
-                 col = K[k <= length(n.c) ? n.c[k] : zero(K) for n in nums]
-                 i == 0 ? cflat_all(C, col) : flat(T, i - 1, col)
-             end for k in 1:m]
-    [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(elems)]
+    parts = [
+        begin
+            col = K[k <= length(n.c) ? n.c[k] : zero(K) for n in nums]
+            i == 0 ? cflat_all(C, col) : flat(T, i - 1, col)
+        end for k in 1:m
+    ]
+    return [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(elems)]
 end
 
 # solve  Σ r_j cols[j] = t  over a field S (nothing if inconsistent). S = ℚ for ℚ-linear
@@ -186,13 +201,13 @@ function solve_columns(cols::Vector{Vector{S}}, t::Vector{S}) where {S}
     for (i, col) in enumerate(piv)
         sol[col] = M[i, k + 1]
     end
-    sol
+    return sol
 end
 
 function solve_relation(T::Tower, target::F, basis::Vector{F}) where {F}
     isempty(basis) && return iszero(target) ? Q[] : nothing
     vs = flat(T, levelof(T, target), F[basis; target])
-    solve_columns(vs[1:(end - 1)], vs[end])
+    return solve_columns(vs[1:(end - 1)], vs[end])
 end
 
 function add_level!(T::Tower, kind::Symbol, arg, dtheta, seq::Int)
@@ -200,7 +215,7 @@ function add_level!(T::Tower, kind::Symbol, arg, dtheta, seq::Int)
     push!(T.levels, Level(kind, arg, dtheta, seq))
     delete!(T.prints, length(T.levels))                 # (a print of a level since dropped)
     push!(T.Ts, Frac{UPoly{K}})
-    nothing
+    return nothing
 end
 
 # --- change of constant field ---------------------------------------------------
@@ -225,7 +240,7 @@ function change_constants(T::Tower, ::Type{C2}, φ) where {C2}
         add_level!(T2, lv.kind, arg2, dθ2, lv.seq)
     end
     merge!(T2.prints, T.prints)
-    T2
+    return T2
 end
 # (not inferred per tower type: see check_tower_images)
 Base.@nospecializeinfer change_constants(@nospecialize(T::Tower), @nospecialize(T2::Tower), @nospecialize(f), @nospecialize(φ)) =
@@ -239,5 +254,5 @@ function map_constants(T::Tower, T2::Tower, f, φ, i::Int)
     end
     K2 = T2.Ts[i]                                    # type of K′ᵢ₋₁
     pm(p) = UPoly{K2}(K2[map_constants(T, T2, c, φ, i - 1) for c in p.c])
-    frac(pm(f.num), pm(f.den))
+    return frac(pm(f.num), pm(f.den))
 end

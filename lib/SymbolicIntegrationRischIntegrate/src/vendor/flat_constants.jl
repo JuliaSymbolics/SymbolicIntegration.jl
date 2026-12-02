@@ -52,24 +52,24 @@ cf_at(c::CF{B}, L::Int) where {B} = c.lev == L ? c.f : CFFrac{B}(UPoly{CF{B}}(CF
 # the canonical CF of f ∈ Frac{UPoly{CF}} at level L: demoted to its coefficient when free of t_L
 function cf_make(::Type{CF{B}}, L::Int, f::CFFrac{B}) where {B}
     (degree(f.num) <= 0 && degree(f.den) == 0) || return CF{B}(L, bzero(B), f)
-    iszero(f.num) ? zero(CF{B}) : f.num.c[1]            # (den monic of degree 0: 1)
+    return iszero(f.num) ? zero(CF{B}) : f.num.c[1]            # (den monic of degree 0: 1)
 end
 
 function cf_binop(op, a::CF{B}, b::CF{B}) where {B}
     a.lev == 0 && b.lev == 0 && return CF{B}(op(a.val, b.val))
     L = max(a.lev, b.lev)
-    cf_make(CF{B}, L, op(cf_at(a, L), cf_at(b, L)))
+    return cf_make(CF{B}, L, op(cf_at(a, L), cf_at(b, L)))
 end
 function Base.:+(a::CF{B}, b::CF{B}) where {B}
     iszero(a) && return b
     iszero(b) && return a
-    cf_binop(+, a, b)
+    return cf_binop(+, a, b)
 end
 Base.:-(a::CF{B}) where {B} = a.lev == 0 ? CF{B}(-a.val) : CF{B}(a.lev, bzero(B), -a.f)
 function Base.:-(a::CF{B}, b::CF{B}) where {B}
     iszero(b) && return a
     iszero(a) && return -b
-    cf_binop(-, a, b)
+    return cf_binop(-, a, b)
 end
 function Base.:*(a::CF{B}, b::CF{B}) where {B}
     (iszero(a) || iszero(b)) && return zero(a)
@@ -79,11 +79,11 @@ function Base.:*(a::CF{B}, b::CF{B}) where {B}
     # a lower-level factor scales the coefficients of the other's numerator (no gcds: it is a unit there)
     a.lev < b.lev && return CF{B}(b.lev, bzero(B), CFFrac{B}(scale(a, b.f.num), b.f.den))
     b.lev < a.lev && return CF{B}(a.lev, bzero(B), CFFrac{B}(scale(b, a.f.num), a.f.den))
-    cf_make(CF{B}, a.lev, a.f * b.f)
+    return cf_make(CF{B}, a.lev, a.f * b.f)
 end
 function Base.inv(a::CF{B}) where {B}
     iszero(a) && throw(DivideError())
-    a.lev == 0 ? CF{B}(inv(a.val)) : CF{B}(a.lev, bzero(B), inv(a.f))
+    return a.lev == 0 ? CF{B}(inv(a.val)) : CF{B}(a.lev, bzero(B), inv(a.f))
 end
 Base.:/(a::CF{B}, b::CF{B}) where {B} = a * inv(b)
 Base.:*(n::Integer, c::CF{B}) where {B} = iszero(n) ? zero(c) : c.lev == 0 ? CF{B}(n * c.val) : CF{B}(c.lev, bzero(B), n * c.f)
@@ -96,7 +96,7 @@ function Base.:^(c::CF, n::Integer)
         n >>= 1
         n > 0 && (b = b * b)
     end
-    r
+    return r
 end
 
 # --- the gcd machinery of fractions.jl for coefficients CF (as for T<:Frac there) -----------------------------
@@ -105,9 +105,13 @@ nleaves(c::CF) = c.lev == 0 ? 1 : nleaves(c.f)
 function cimage(c::CF{B}, k::Int = 0) where {B}
     c.lev == 0 && return c.val
     v = image_point(B, c.lev, k)
-    ev(p) = (r = zero(B); for i in length(p.c):-1:1; ci = cimage(p.c[i], k); ci === nothing && return nothing; r = r * v + ci; end; r)
+    ev(p) = (
+        r = zero(B); for i in length(p.c):-1:1
+            ci = cimage(p.c[i], k); ci === nothing && return nothing; r = r * v + ci
+        end; r
+    )
     n, d = ev(c.f.num), ev(c.f.den)
-    (n === nothing || d === nothing || iszero(d)) ? nothing : n / d
+    return (n === nothing || d === nothing || iszero(d)) ? nothing : n / d
 end
 fbase(::Type{CF{B}}) where {B} = B
 # (the image index of a tower variable over CF: pimage gives the variable of Frac{UPoly{S}} the point of index
@@ -126,7 +130,7 @@ function integral_multiplier(::Type{CF{B}}, cs) where {B}
     D = reduce(plcm, [f.den for f in fs]; init = one(P))
     nums = [f.num * quo(D, f.den) for f in fs]
     M = integral_multiplier(CF{B}, CF{B}[a for n in nums for a in n.c])
-    cf_make(CF{B}, L, CFFrac{B}(scale(M, D), one(P)))
+    return cf_make(CF{B}, L, CFFrac{B}(scale(M, D), one(P)))
 end
 # a / b for polynomials a, b in t₁, …, tₖ when b divides a
 function exdiv(a::CF{B}, b::CF{B}) where {B}
@@ -135,7 +139,7 @@ function exdiv(a::CF{B}, b::CF{B}) where {B}
     L = max(a.lev, b.lev)
     fa, fb = cf_at(a, L), cf_at(b, L)
     (isone(fa.den) && isone(fb.den)) || throw(RischError("exdiv: not a polynomial"))
-    cf_make(CF{B}, L, CFFrac{B}(exquo(fa.num, fb.num), one(UPoly{CF{B}})))
+    return cf_make(CF{B}, L, CFFrac{B}(exquo(fa.num, fb.num), one(UPoly{CF{B}})))
 end
 # polynomials whose coefficients are all numbers (level 0) as UPoly{B}: the nested types' innermost level, where Euclid
 # over B is the whole gcd (through the image test it ran twice: squarefree over three parameters took twice as long)
@@ -147,7 +151,7 @@ function Base.gcd(a::UPoly{CF{B}}, b::UPoly{CF{B}}) where {B}
     (degree(a) <= 0 || degree(b) <= 0) && return euclid_gcd(a, b)
     d = image_gcd_degree(a, b)
     d == 0 && return one(a)
-    d === nothing || d == min(degree(a), degree(b)) ? euclid_gcd(a, b) : guarded_gcd(a, b)
+    return d === nothing || d == min(degree(a), degree(b)) ? euclid_gcd(a, b) : guarded_gcd(a, b)
 end
 function image_gcd_degree(a::UPoly{CF{B}}, b::UPoly{CF{B}}) where {B}
     im_(p) = (cs = map(cimage, p.c); (any(isnothing, cs) || iszero(cs[end])) ? nothing : UPoly{B}(B[c for c in cs]))
@@ -155,7 +159,7 @@ function image_gcd_degree(a::UPoly{CF{B}}, b::UPoly{CF{B}}) where {B}
     ia === nothing && return nothing
     ib = im_(b)
     ib === nothing && return nothing
-    degree(euclid_gcd(ia, ib))
+    return degree(euclid_gcd(ia, ib))
 end
 # the size of guarded_gcd's test as the nested representation counts it: a value of level j inside level L padded with
 # one constant wrapper per missing level (c ↦ c/1, the 1 at depth d with 2^d leaves). Counted with the CF's own, more compact sizes, the
@@ -164,7 +168,7 @@ nleaves_at(c::CF, L::Int) = L == 0 ? 1 : c.lev < L ? nleaves_at(c, L - 1) + 2^(L
     sum((nleaves_at(x, L - 1) for x in c.f.num.c); init = 0) + sum((nleaves_at(x, L - 1) for x in c.f.den.c); init = 0)
 function nleaves_nested(p::UPoly{<:CF})
     L = maximum((c.lev for c in p.c); init = 0)
-    isempty(p.c) ? 0 : sum(c -> nleaves_at(c, L), p.c)
+    return isempty(p.c) ? 0 : sum(c -> nleaves_at(c, L), p.c)
 end
 function guarded_gcd(a::UPoly{CF{B}}, b::UPoly{CF{B}}) where {B}
     while !iszero(b)
@@ -173,9 +177,9 @@ function guarded_gcd(a::UPoly{CF{B}}, b::UPoly{CF{B}}) where {B}
         nleaves_nested(r) > 2 * max(nleaves_nested(a), nleaves_nested(b)) && return ff_gcd(a, b)
         a, b = b, r
     end
-    monic(a)
+    return monic(a)
 end
-function ff_gcd(a::UPoly{T}, b::UPoly{T}) where {T<:CF}
+function ff_gcd(a::UPoly{T}, b::UPoly{T}) where {T <: CF}
     iszero(a) && return monic(b)
     iszero(b) && return monic(a)
     (degree(a) == 0 || degree(b) == 0) && return one(a)
@@ -194,29 +198,38 @@ function ff_gcd(a::UPoly{T}, b::UPoly{T}) where {T<:CF}
         g = lc(a)
         h = δ == 0 ? h : exdiv(g^δ, h^(δ - 1))
     end
+    return
 end
-function resultant(a::UPoly{T}, b::UPoly{T}) where {T<:CF}
+function resultant(a::UPoly{T}, b::UPoly{T}) where {T <: CF}
     (iszero(a) || iszero(b)) && return zero(T)
     ma, mb = integral_multiplier(T, a.c), integral_multiplier(T, b.c)
     r = ff_resultant(UPoly{T}(T[c * ma for c in a.c]), UPoly{T}(T[c * mb for c in b.c]))
-    r / (ma^degree(b) * mb^degree(a))
+    return r / (ma^degree(b) * mb^degree(a))
 end
 
 # --- conversions with the nested representation (tests, and the switch in stage 2) ------------------------------
 # nested ℚ(t₁, …, tₖ) (cfield(k, B)) → CF{B}
 to_cf(::Type{CF{B}}, c::B) where {B} = CF{B}(c)
-function to_cf(::Type{CF{B}}, c::Frac{UPoly{S}}) where {B,S}
+function to_cf(::Type{CF{B}}, c::Frac{UPoly{S}}) where {B, S}
     j = 1 + cdepth(S)
     t = cf_gen(CF{B}, j)
-    ev(p) = (r = zero(CF{B}); for i in length(p.c):-1:1; r = r * t + to_cf(CF{B}, p.c[i]); end; r)
-    ev(c.num) / ev(c.den)
+    ev(p) = (
+        r = zero(CF{B}); for i in length(p.c):-1:1
+            r = r * t + to_cf(CF{B}, p.c[i])
+        end; r
+    )
+    return ev(c.num) / ev(c.den)
 end
 # CF{B} → nested cfield(k, B), k ≥ the level of c
-function from_cf(::Type{C}, c::CF{B}) where {C,B}
+function from_cf(::Type{C}, c::CF{B}) where {C, B}
     c.lev == 0 && return cfromB(C, c.val)
     t = tgen(C, c.lev)
-    ev(p) = (r = zero(C); for i in length(p.c):-1:1; r = r * t + from_cf(C, p.c[i]); end; r)
-    ev(c.f.num) / ev(c.f.den)
+    ev(p) = (
+        r = zero(C); for i in length(p.c):-1:1
+            r = r * t + from_cf(C, p.c[i])
+        end; r
+    )
+    return ev(c.f.num) / ev(c.f.den)
 end
 cfromB(::Type{B}, v::B) where {B} = v
 cfromB(::Type{Frac{UPoly{S}}}, v) where {S} = kconst(cfromB(S, v))
@@ -265,7 +278,7 @@ function cconj_g(gens, c::CF{B}) where {B}
     k = c.lev
     (k <= length(gens) && gens[k].kind === :expi) || return cf_make(CF{B}, k, conj_frac(n, d))
     rv(p) = typeof(p)(reverse(p.c))                 # τ ↦ 1/τ
-    cf_make(CF{B}, k, conj_frac_rev(rv(n), rv(d), degree(c.f.num), degree(c.f.den)))
+    return cf_make(CF{B}, k, conj_frac_rev(rv(n), rv(d), degree(c.f.num), degree(c.f.den)))
 end
 
 # ℚ-coordinates of the cs, aligned across the list (as cflat_all of the nested types): all at the highest level L
@@ -280,7 +293,7 @@ function cflat_all(::Type{CF{B}}, cs) where {B}
     nums = [f.num * quo(D, f.den) for f in fs]
     m = maximum(length(n.c) for n in nums)
     parts = [cflat_all(CF{B}, CF{B}[k <= length(n.c) ? n.c[k] : zero(CF{B}) for n in nums]) for k in 1:m]
-    [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(cs)]
+    return [reduce(vcat, (parts[k][j] for k in 1:m); init = Q[]) for j in eachindex(cs)]
 end
 
 function csqrt(c::CF{B}) where {B}
@@ -293,11 +306,11 @@ function csqrt(c::CF{B}) where {B}
     a === nothing && return nothing
     b = psqrt(c.f.den)
     b === nothing && return nothing
-    cf_make(CF{B}, c.lev, frac(a, b))
+    return cf_make(CF{B}, c.lev, frac(a, b))
 end
 function constant_roots(p::UPoly{CF{B}}) where {B}
     cf_level0(p) && return [CF{B}(r) for r in constant_roots(to_bpoly(p))]
-    constant_roots_generic(p)
+    return constant_roots_generic(p)
 end
 function const_monomial(c::CF)
     c.lev == 0 && return const_monomial(c.val)
@@ -305,7 +318,7 @@ function const_monomial(c::CF)
     inner = const_monomial(lc(c.f.num) / lc(c.f.den))
     inner === nothing && return nothing
     k = degree(c.f.num) - degree(c.f.den)
-    iszero(k) ? inner : (inner[1], [inner[2]; (c.lev, k)])
+    return iszero(k) ? inner : (inner[1], [inner[2]; (c.lev, k)])
 end
 
 # real and complex forms (ℚ(i)(t₁, …) ↔ ℚ(t₁, …))
@@ -318,17 +331,21 @@ function to_real(c::CF{QI})
     end
     n, d = [to_real(a) for a in c.f.num.c], [to_real(a) for a in c.f.den.c]
     (any(isnothing, n) || any(isnothing, d)) && return nothing
-    CF{Q}(c.lev, ZERO_Q, CFFrac{Q}(UPoly{CF{Q}}(CF{Q}[n...]), UPoly{CF{Q}}(CF{Q}[d...])))
+    return CF{Q}(c.lev, ZERO_Q, CFFrac{Q}(UPoly{CF{Q}}(CF{Q}[n...]), UPoly{CF{Q}}(CF{Q}[d...])))
 end
 to_complex(::Type{CF{QI}}, r::CF{Q}) = r.lev == 0 ? CF{QI}(to_complex(QI, r.val)) :
-    CF{QI}(r.lev, ZERO_QI, CFFrac{QI}(UPoly{CF{QI}}(CF{QI}[to_complex(CF{QI}, a) for a in r.f.num.c]),
-                                     UPoly{CF{QI}}(CF{QI}[to_complex(CF{QI}, a) for a in r.f.den.c])))
+    CF{QI}(
+        r.lev, ZERO_QI, CFFrac{QI}(
+            UPoly{CF{QI}}(CF{QI}[to_complex(CF{QI}, a) for a in r.f.num.c]),
+            UPoly{CF{QI}}(CF{QI}[to_complex(CF{QI}, a) for a in r.f.den.c])
+        )
+    )
 function cbig(c::CF, gens)
     c.lev == 0 && return cbig(c.val, gens)
     g = gens[c.lev]
     t = g.kind === :exp ? exp(BigFloat(g.arg)) : log(BigFloat(g.arg))
     pe(p) = foldr((a, acc) -> acc * t + cbig(a, gens), p.c; init = BigFloat(0))
-    pe(c.f.num) / pe(c.f.den)
+    return pe(c.f.num) / pe(c.f.den)
 end
 
 # Step SD over CF: the factor of D free of the highest generator t_L that occurs
@@ -346,19 +363,22 @@ function tfree_factor(D::UPoly{CF{B}}) where {B}
         iszero(Ek) || (G = iszero(G) ? monic(Ek) : gcd(G, Ek))
     end
     (0 < degree(G) < degree(D)) || return nothing
-    G                                                   # (its coefficients are constants of level < L)
+    return G                                                   # (its coefficients are constants of level < L)
 end
 
 # c ∈ ℚ(t₁, …, tₖ) as a term: a rational function of t_lev with coefficients of lower levels
 function cterm(b::Builder, c::CF)
     c.lev == 0 && return cterm(b, c.val)
     k = c.lev
-    k <= length(b.consts) || throw(RischError(
-        "constant field with $k generators but only $(length(b.consts)) are described"))
+    k <= length(b.consts) || throw(
+        RischError(
+            "constant field with $k generators but only $(length(b.consts)) are described"
+        )
+    )
     b.consts[k].kind === :expi && return cterm_expi(b, c.f, b.consts[k].arg)
     t = constgen_term(b, b.consts[k])
     n = cpoly_term(b, c.f.num, t)
-    isone(c.f.den) ? n : mk(b, :/, n, cpoly_term(b, c.f.den, t))
+    return isone(c.f.den) ? n : mk(b, :/, n, cpoly_term(b, c.f.den, t))
 end
 
 # √c as a term with a square numerator or denominator (in t_lev) taken out (csqrt_term of the nested types)
@@ -374,7 +394,7 @@ function csqrt_term(b::Builder, c::CF{B}) where {B}
     nt = sn === nothing ? mk(b, :sqrt, cterm(b, n)) : cterm(b, sn)
     sd === nothing && sn !== nothing && return mk(b, :/, nt, mk(b, :sqrt, cterm(b, d)))
     sd === nothing && return mk(b, :sqrt, cterm(b, c))
-    isone(sd) ? nt : mk(b, :/, nt, cterm(b, sd))
+    return isone(sd) ? nt : mk(b, :/, nt, cterm(b, sd))
 end
 
 function cnthroot(c::CF{B}, n::Int) where {B}
@@ -385,7 +405,7 @@ function cnthroot(c::CF{B}, n::Int) where {B}
     a = pnthroot(c.f.num, n)
     a === nothing && return nothing
     b = pnthroot(c.f.den, n)
-    b === nothing ? nothing : cf_make(CF{B}, c.lev, frac(a, b))
+    return b === nothing ? nothing : cf_make(CF{B}, c.lev, frac(a, b))
 end
 rational_const(v::CF) = v.lev == 0 ? rational_const(v.val) : nothing
 

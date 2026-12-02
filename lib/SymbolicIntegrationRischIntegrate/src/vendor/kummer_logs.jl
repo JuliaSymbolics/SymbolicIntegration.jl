@@ -35,11 +35,11 @@ function kum_qclass(s::Q, q::Int)
         end
     end
     (sg < 0 && isodd(q)) && (t = -t)
-    t, Int(σ)
+    return t, Int(σ)
 end
 
 # y = b^(1/q) as a q-th root of b mod G, lifted from S (Newton)
-function kum_root_lift(b::P, S::P, G::P, e::Int, q::Int) where {P<:UPoly}
+function kum_root_lift(b::P, S::P, G::P, e::Int, q::Int) where {P <: UPoly}
     Y, k = S, 1
     qq = sum(one(P) for _ in 1:q)
     while k < e
@@ -47,7 +47,7 @@ function kum_root_lift(b::P, S::P, G::P, e::Int, q::Int) where {P<:UPoly}
         Gk = G^k
         Y = rem(Y - (Y^q - b) * hyp_invmod(qq * Y^(q - 1), Gk), Gk)
     end
-    Y
+    return Y
 end
 
 # A component θ = Π bₖ^rₖ (bₖ coprime squarefree, rₖ ∈ (0,1)), q = lcm of the denominators: θ^q = B,
@@ -74,7 +74,7 @@ function KumCurve(bs::Vector{QX}, rs::Vector{Q})
     fr = [[mod(j * r, 1) for r in rs] for j in 0:(q - 1)]
     fl = [[Int(floor(j * r)) for r in rs] for j in 0:(q - 1)]
     ρs = [sum((fr[j + 1][k] * degree(bs[k]) for k in eachindex(bs)); init = Q(0)) for j in 0:(q - 1)]
-    KumCurve(bs, rs, q, es, B, A, ρs[2], fr, fl, ρs)
+    return KumCurve(bs, rs, q, es, B, A, ρs[2], fr, fl, ρs)
 end
 # the series in 1/x of Π (bₖ/(lcₖ x^dₖ))^αₖ, coefficients 0 … N
 function kum_series(C::KumCurve, αs, N::Int)
@@ -84,7 +84,7 @@ function kum_series(C::KumCurve, αs, N::Int)
         sk = hyp_sqrt_series(C.bs[k], N, Q(αs[k]))
         s = [sum(s[i + 1] * sk[j - i + 1] for i in 0:j) for j in 0:N]
     end
-    s
+    return s
 end
 kum_lcprod(C::KumCurve, ex) = prod((lc(C.bs[k])^ex[k] for k in eachindex(C.bs)); init = Q(1))
 
@@ -96,7 +96,7 @@ function kum_log_part(C::KumCurve, P::QX, R::QX, D::QX, θterm, b0::Builder, xk:
     ni(msg) = RischNotImplemented("∫ (…)·$θterm: $msg (SI2 phase 3b)")
     dD = deriv(D)
     # residue data: (F, s) at finite places (residue h θ, h = R/(A D′), s = hᵠ B); s∞ (with κ) at ∞
-    fin = Tuple{QX,Q,QX}[]                              # (F, s, h mod F)
+    fin = Tuple{QX, Q, QX}[]                              # (F, s, h mod F)
     if !iszero(R)
         for F in factor_Q(D)
             hF = rem(R * hyp_invmod(A * dD, F), F)
@@ -117,7 +117,7 @@ function kum_log_part(C::KumCurve, P::QX, R::QX, D::QX, θterm, b0::Builder, xk:
     # several classes σ₁, σ₂, …: the residue spans σᵢ^(1/q)·ℚ(ζ_q) are independent when no σᵢ/σⱼ is a q-th
     # power in ℚ(ζ_q) (Kummer); then the integral is elementary iff each class's divisor is (torsion), and
     # the log parts add up
-    groups = Dict{Int,Vector{Int}}()
+    groups = Dict{Int, Vector{Int}}()
     for (i, (_, sF, _)) in enumerate(fin)
         push!(get!(groups, kum_qclass(sF, q)[2], Int[]), i)
     end
@@ -129,7 +129,8 @@ function kum_log_part(C::KumCurve, P::QX, R::QX, D::QX, θterm, b0::Builder, xk:
         i < j || continue
         ρ = kum_qclass(Q(σs[i], σs[j]), q)[2]           # σᵢ/σⱼ modulo q-th powers
         (ρ != 1 && kum_cyclo_disjoint(ρ, q)) || return ni(
-            "residues in the classes $(σs[i]) and $(σs[j]), which may be dependent over ℚ(ζ_$q)")
+            "residues in the classes $(σs[i]) and $(σs[j]), which may be dependent over ℚ(ζ_$q)"
+        )
     end
     Wtot, rss = zero(QXF), Any[]
     for σc in σs
@@ -138,7 +139,7 @@ function kum_log_part(C::KumCurve, P::QX, R::QX, D::QX, θterm, b0::Builder, xk:
         Wtot = Wtot + r[1]
         push!(rss, r[2])
     end
-    Wtot, rss
+    return Wtot, rss
 end
 
 # the log part for the residues of one class (fin: the poles of the class; s∞: the residue at ∞ if it is
@@ -164,15 +165,17 @@ function kum_log_class(C::KumCurve, fin, s∞, κ::Q, θterm, b0::Builder, xk::S
         Mz = argmin(f -> abs(foldr((c, acc) -> acc * rq + Float64(c), f.c; init = 0.0)), fsz)
     end
     run(f) = degree(Mz) == 1 ? f(Q, identity, -Mz.c[1]) : with_nf(Mz) do
-        f(NFz, c -> cfromQ(NFz, c), nfz(xpoly(Q)))
+            f(NFz, c -> cfromQ(NFz, c), nfz(xpoly(Q)))
     end
     # v = Σ cⱼ ωⱼ with div(v) = N·Δ, or (TG = (c_G, Θ)) N·T_G·Δ over L; λ = q b₀ σ^(1/q)/(N Θ)
     search(Ns, maxu; TG = nothing) = run() do K, emb, z
         PL = UPoly{K}
         cd, Sd, w = kum_lp_data(K, emb, z, C, fin, ts, ns, s∞, κ)
         for N in Ns
-            sys = kum_orbit_system(K, emb, cd, Sd, w, C, n∞, N,
-                                   TG === nothing ? [k == 0 ? 1 : 0 for k in 0:(q - 1)] : TG[1]; maxu = maxu)
+            sys = kum_orbit_system(
+                K, emb, cd, Sd, w, C, n∞, N,
+                TG === nothing ? [k == 0 ? 1 : 0 for k in 0:(q - 1)] : TG[1]; maxu = maxu
+            )
             sys === nothing && continue
             sys === :toolarge && break
             unknowns, cols = sys
@@ -214,13 +217,15 @@ function kum_log_class(C::KumCurve, fin, s∞, κ::Q, θterm, b0::Builder, xk::S
         ord = kum_lp_order(C, fin, ts, ns, s∞, κ, n∞, σ, Mz)
         ord === :infinite && return NotElementary(
             "∫ (…)·$θterm: the divisor of the residues has infinite order in the Jacobian of θ^$q = B " *
-            "(its orders modulo two primes differ)")
+                "(its orders modulo two primes differ)"
+        )
         if ord isa Int                                  # the only possible order: one exact test
             found = search([ord], 5000)
             found === :notrational && return ni("the logarithmic part found is not rational")
             found === nothing && return NotElementary(
                 "∫ (…)·$θterm: the divisor of the residues is not torsion (its order mod p would be $ord, " *
-                "but $ord·Δ is not principal)")
+                    "but $ord·Δ is not principal)"
+            )
         end
     elseif found === nothing && q > 2 && kum_cyclo_disjoint(σ, q)
         # q composite: only the parts of [Δ] with characters of exact order q matter. T = Π_{ℓ|q}(1 - τ^(q/ℓ))
@@ -237,7 +242,8 @@ function kum_log_class(C::KumCurve, fin, s∞, κ::Q, θterm, b0::Builder, xk::S
             ord = kum_lp_order_T(C, fin, ts, ns, s∞, κ, n∞, σ, Mz)
             ord === :infinite && return NotElementary(
                 "∫ (…)·$θterm: the order-$q part of the divisor of the residues has infinite order in the " *
-                "Jacobian of θ^$q = B (its orders modulo two primes differ)")
+                    "Jacobian of θ^$q = B (its orders modulo two primes differ)"
+            )
             if ord isa Int
                 for d in sort!(Int.(divisors(big(ord))))
                     found = search([d], 5000; TG = (cG, Θ))
@@ -245,7 +251,8 @@ function kum_log_class(C::KumCurve, fin, s∞, κ::Q, θterm, b0::Builder, xk::S
                 end
                 found === nothing && return NotElementary(
                     "∫ (…)·$θterm: the order-$q part of the divisor of the residues is not torsion (T·Δ would " *
-                    "have order $ord, but no N | $ord makes N·T_G·Δ principal)")
+                        "have order $ord, but no N | $ord makes N·T_G·Δ principal)"
+                )
                 found === :notrational && return ni("the logarithmic part found is not rational")
             end
         end
@@ -279,7 +286,7 @@ function kum_log_class(C::KumCurve, fin, s∞, κ::Q, θterm, b0::Builder, xk::S
     end
     fac = mk(b0, :*, cterm(b0, bb / N), zt)
     rt = kum_real_logs(b0, fac, 1, false, q, coeffs)
-    Wsub, rt === nothing ? ScaledRootSum(fac, TermRootSum(QX(vcat(Q[-1], zeros(Q, q - 1), Q[1])), coeffs, xk)) : rt
+    return Wsub, rt === nothing ? ScaledRootSum(fac, TermRootSum(QX(vcat(Q[-1], zeros(Q, q - 1), Q[1])), coeffs, xk)) : rt
 end
 
 # cos(2πm/d) and sin(2πm/d) as constants (Q, or QS{2}/QS{3} for ±√2/2, ±√3/2; nothing for 0), for d | 12 or
@@ -289,14 +296,16 @@ function kum_cos_sin(m::Int, d::Int)
     m, d = m ÷ g, d ÷ g
     d in (1, 2, 3, 4, 6, 8, 12) || return nothing
     function val(x)
-        for (v, c) in ((0.0, Q(0)), (0.5, Q(1, 2)), (1.0, Q(1)), (sqrt(2) / 2, QS{2}(Q(0), Q(1, 2))),
-                       (sqrt(3) / 2, QS{3}(Q(0), Q(1, 2))))
-            abs(abs(x) - v) < 1e-12 && return iszero(v) ? nothing : (x < 0 ? -c : c)
+        for (v, c) in (
+                (0.0, Q(0)), (0.5, Q(1, 2)), (1.0, Q(1)), (sqrt(2) / 2, QS{2}(Q(0), Q(1, 2))),
+                (sqrt(3) / 2, QS{3}(Q(0), Q(1, 2))),
+            )
+            abs(abs(x) - v) < 1.0e-12 && return iszero(v) ? nothing : (x < 0 ? -c : c)
         end
         throw(RischError("kum_cos_sin: unexpected value $x"))
     end
     t = 2π * m / d
-    val(cos(t)), val(sin(t))
+    return val(cos(t)), val(sin(t))
 end
 
 # Σ_{r} r log v(r) over the roots r = μ e^(iθₖ) of r^q = ±μ^q (μ = |σ|^(1/q), θₖ = 2π(2k + s)/(2q), s = 1 for a
@@ -314,7 +323,7 @@ function kum_real_logs(b0::Builder, fac, absσ::Int, neg::Bool, q::Int, coeffs)
     for k in 0:(q - 1)
         m, d = 2k + (neg ? 1 : 0), 2q                   # θ = 2π m/d
         θ = 2π * m / d
-        (θ > π + 1e-12) && continue                     # conjugates: only 0 ≤ θ ≤ π
+        (θ > π + 1.0e-12) && continue                     # conjugates: only 0 ≤ θ ≤ π
         vals = Any[]
         for (i, c) in enumerate(coeffs)
             c === nothing && continue
@@ -328,9 +337,13 @@ function kum_real_logs(b0::Builder, fac, absσ::Int, neg::Bool, q::Int, coeffs)
         μ = μp(1)
         re = Any[signed(ci, times(μp(i), c)) for (i, c, ci, _) in vals if ci !== nothing]
         R = sumt(re)
-        if abs(sin(θ)) < 1e-12                          # a real root ±μ: (r/2) log(v(r)²)
-            push!(out, mk(b0, :*, mk(b0, :/, signed(cθ, μ === nothing ? b0.lift(1) : μ), b0.lift(2)),
-                          mk(b0, :log, mk(b0, :^, R, b0.lift(2)))))
+        if abs(sin(θ)) < 1.0e-12                          # a real root ±μ: (r/2) log(v(r)²)
+            push!(
+                out, mk(
+                    b0, :*, mk(b0, :/, signed(cθ, μ === nothing ? b0.lift(1) : μ), b0.lift(2)),
+                    mk(b0, :log, mk(b0, :^, R, b0.lift(2)))
+                )
+            )
             continue
         end
         sis = [si for (_, _, _, si) in vals if si !== nothing]
@@ -341,32 +354,42 @@ function kum_real_logs(b0::Builder, fac, absσ::Int, neg::Bool, q::Int, coeffs)
         I2 = mk(b0, :^, I, b0.lift(2))
         rd == 1 || (I2 = mk(b0, :*, b0.lift(rd), I2))
         Iat = rd == 1 ? I : mk(b0, :*, mk(b0, :sqrt, b0.lift(rd)), I)
-        cθ === nothing || push!(out, mk(b0, :*, signed(cθ, μ === nothing ? b0.lift(1) : μ),
-                                         mk(b0, :log, mk(b0, :+, mk(b0, :^, R, b0.lift(2)), I2))))
+        cθ === nothing || push!(
+            out, mk(
+                b0, :*, signed(cθ, μ === nothing ? b0.lift(1) : μ),
+                mk(b0, :log, mk(b0, :+, mk(b0, :^, R, b0.lift(2)), I2))
+            )
+        )
         push!(out, mk(b0, :*, signed(-2 * sθ, μ === nothing ? b0.lift(1) : μ), mk(b0, :atan, mk(b0, :/, Iat, R))))
     end
-    mk(b0, :*, fac, sumt(out))
+    return mk(b0, :*, fac, sumt(out))
 end
 
 # ωⱼ as a term
 function kum_ω_term(b0::Builder, C::KumCurve, j::Int)
     fs = Any[mk(b0, :^, poly_term(b0, C.bs[k]), b0.lift(C.fr[j + 1][k])) for k in eachindex(C.bs) if !iszero(C.fr[j + 1][k])]
-    isempty(fs) ? b0.lift(1) : length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
+    return isempty(fs) ? b0.lift(1) : length(fs) == 1 ? fs[1] : mk(b0, :*, fs...)
 end
 # ωⱼ′/ωⱼ = Σₖ {j rₖ} bₖ′/bₖ over K
 function kum_dlogω(::Type{K}, emb, C::KumCurve, j::Int) where {K}
     PL = UPoly{K}
     lift(f::QX) = PL(K[emb(c) for c in f.c])
-    sum((frac(PL([emb(C.fr[j + 1][k])])) * frac(lift(deriv(C.bs[k])), lift(C.bs[k])) for k in eachindex(C.bs)
-         if !iszero(C.fr[j + 1][k])); init = zero(Frac{PL}))
+    return sum(
+        (
+            frac(PL([emb(C.fr[j + 1][k])])) * frac(lift(deriv(C.bs[k])), lift(C.bs[k])) for k in eachindex(C.bs)
+                if !iszero(C.fr[j + 1][k])
+        ); init = zero(Frac{PL})
+    )
 end
 # ωᵢωⱼ = carry · ω_t, t = i + j mod q, carry = Π bₖ^(⌊t rₖ⌋ + ⌊(i+j)/q⌋ eₖ - ⌊i rₖ⌋ - ⌊j rₖ⌋)
 function kum_carry(::Type{K}, emb, C::KumCurve, i::Int, j::Int) where {K}
     PL = UPoly{K}
     t, d = mod(i + j, C.q), (i + j) ÷ C.q
-    cr = prod((C.bs[k]^(C.fl[t + 1][k] + d * C.es[k] - C.fl[i + 1][k] - C.fl[j + 1][k]) for k in eachindex(C.bs));
-              init = one(QX))
-    t, PL(K[emb(c) for c in cr.c])
+    cr = prod(
+        (C.bs[k]^(C.fl[t + 1][k] + d * C.es[k] - C.fl[i + 1][k] - C.fl[j + 1][k]) for k in eachindex(C.bs));
+        init = one(QX)
+    )
+    return t, PL(K[emb(c) for c in cr.c])
 end
 
 struct KumBadPrime <: Exception end
@@ -378,7 +401,7 @@ function kum_lp_data(::Type{K}, emb, z, C::KumCurve, fin, ts, ns, s∞, κ) wher
     lift(f::QX) = PL(K[emb(c) for c in f.c])
     gs = [prod((C.bs[k]^C.fl[j + 1][k] for k in eachindex(C.bs)); init = one(QX)) for j in 0:(C.q - 1)]
     cd = (B = lift(C.B), g = [lift(gj) for gj in gs])
-    Sd = Tuple{PL,Int,PL}[]                             # (F, n_F, S_F)
+    Sd = Tuple{PL, Int, PL}[]                             # (F, n_F, S_F)
     for (i, (F, s, hF)) in enumerate(fin)
         FL = lift(F)
         rF = z * emb(ts[i])                             # the residue t σ^(1/q) (z = σ^(1/q)) = h θ
@@ -387,7 +410,7 @@ function kum_lp_data(::Type{K}, emb, z, C::KumCurve, fin, ts, ns, s∞, κ) wher
     end
     w = nothing
     s∞ === nothing || (w = -(z * emb(ts[end])) * emb(kum_lcprod(C, ones(Int, length(C.bs)))) / emb(κ))
-    cd, Sd, w
+    return cd, Sd, w
 end
 
 # good reduction mod the current prime: the bases squarefree, of the same degrees, pairwise coprime, and the
@@ -403,17 +426,21 @@ function kum_good_mod(C::KumCurve, fin)
     Ap = prod(bps; init = one(UPoly{ModP}))
     for (F, _, _) in fin
         Fp = hyp_map(modp, F, ModP)
-        (Fp === nothing || degree(Fp) != degree(F) || degree(gcd(Fp, deriv(Fp))) != 0 ||
-         degree(gcd(Fp, Ap)) != 0) && return false
+        (
+            Fp === nothing || degree(Fp) != degree(F) || degree(gcd(Fp, deriv(Fp))) != 0 ||
+                degree(gcd(Fp, Ap)) != 0
+        ) && return false
     end
-    true
+    return true
 end
 
 # The order of Δ by reduction mod primes p ≥ 7 of good reduction (p ∤ q σ, `kum_good_mod`) with a root of
 # the minimal polynomial Mz of σ^(1/q) mod p (a prime of degree 1 of L; unramified, so reduction is
 # injective on torsion): :infinite (proved), N₁ (the order mod one prime, confirmed at two more), or nothing.
-function kum_lp_order(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz::QX;
-                      cap::Int = 40, pmax::Int = 400, nconfirm::Int = 2)
+function kum_lp_order(
+        C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz::QX;
+        cap::Int = 40, pmax::Int = 400, nconfirm::Int = 2
+    )
     q = C.q
     c1 = [k == 0 ? 1 : 0 for k in 0:(q - 1)]
     N1, conf = nothing, 0
@@ -432,8 +459,10 @@ function kum_lp_order(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz
                 isempty(rts) && return nothing
                 cd, Sd, w = kum_lp_data(ModP, emb, rts[1], C, fin, ts, ns, s∞, κ)
                 (w !== nothing && iszero(w)) && return nothing
-                principal(N) = (sys = kum_orbit_system(ModP, emb, cd, Sd, w, C, n∞, N, c1; maxu = 3000);
-                                sys isa Tuple ? !isempty(nullspace_cols(sys[2], length(sys[2]))) : sys)
+                principal(N) = (
+                    sys = kum_orbit_system(ModP, emb, cd, Sd, w, C, n∞, N, c1; maxu = 3000);
+                    sys isa Tuple ? !isempty(nullspace_cols(sys[2], length(sys[2]))) : sys
+                )
                 if N1 === nothing
                     for N in 1:cap
                         t = principal(N)
@@ -459,7 +488,7 @@ function kum_lp_order(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz
             conf >= nconfirm && return N1
         end
     end
-    nothing
+    return nothing
 end
 
 # ℚ(σ^(1/q)) ∩ ℚ(ζ_q) = ℚ (sufficient): for odd q always (L has a real embedding, odd-order abelian
@@ -477,7 +506,7 @@ function kum_cyclo_disjoint(σ::Int, q::Int, q0::Int = q)
     end
     _, d = sqfree_split(big(σ))
     f = mod(d, 4) == 1 ? abs(d) : 4 * abs(d)
-    q0 % f != 0
+    return q0 % f != 0
 end
 
 # T = Π_{ℓ | q prime} (1 - τ^(q/ℓ)) in ℤ[τ]/(τ^q - 1): its coefficients c₀ … c_{q-1}
@@ -492,7 +521,7 @@ function kum_T(q::Int)
         end
         c = c2
     end
-    c
+    return c
 end
 
 # the multiplicities of N·c·Δ at the places τᵏP_F, shifted by full fibers to be ≥ 0, the pole orders at the
@@ -519,20 +548,24 @@ function kum_shape(C::KumCurve, Sd, n∞::Int, N::Int, c::Vector{Int})
     os = [O - a[j + 1] for j in 0:(q - 1)]
     omax = maximum(os)
     omax < 0 && return nothing
-    mults, os, [floor(Int, Q(omax) - C.ρs[j + 1]) for j in 0:(q - 1)]
+    return mults, os, [floor(Int, Q(omax) - C.ρs[j + 1]) for j in 0:(q - 1)]
 end
 
 # for each j: (the leading coefficient wʲ/Π lcₖ^⌊j rₖ⌋, the series Sⱼ(1/x)) of ωⱼ = lead · x^ρⱼ Sⱼ(1/x) at
 # the branch 0 of ∞
 function kum_inf_coeffs(::Type{K}, emb, C::KumCurve, w, len::Int) where {K}
-    [(w^j * emb(inv(kum_lcprod(C, C.fl[j + 1]))), K[emb(cc) for cc in kum_series(C, C.fr[j + 1], len)])
-     for j in 0:(C.q - 1)]
+    return [
+        (w^j * emb(inv(kum_lcprod(C, C.fl[j + 1]))), K[emb(cc) for cc in kum_series(C, C.fr[j + 1], len)])
+            for j in 0:(C.q - 1)
+    ]
 end
 
 # the system for N·c·Δ over a field K ∋ ζ (ζ of order q): per-branch multiplicities at the places
 # τᵏP_F (θ ≡ ζᵏ S_F) and per-branch pole orders at ∞; v = Σ cⱼ ωⱼ, ωⱼ = θʲ/gⱼ
-function kum_branch_system(::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N::Int, c::Vector{Int}, ζ;
-                           maxu::Int = 3000) where {K}
+function kum_branch_system(
+        ::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N::Int, c::Vector{Int}, ζ;
+        maxu::Int = 3000
+    ) where {K}
     q = C.q
     PL = UPoly{K}
     sh = kum_shape(C, Sd, n∞, N, c)
@@ -573,12 +606,14 @@ function kum_branch_system(::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N:
         end
         push!(cols, col)
     end
-    unknowns, cols
+    return unknowns, cols
 end
 
 # as kum_lp_order, for N·T·Δ, at primes p ≡ 1 mod q (ζ_q ∈ 𝔽_p): :infinite (proved), N₁, or nothing
-function kum_lp_order_T(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz::QX;
-                        c::Vector{Int} = kum_T(C.q), cap::Int = 40, pmax::Int = 1200, nconfirm::Int = 2)
+function kum_lp_order_T(
+        C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, Mz::QX;
+        c::Vector{Int} = kum_T(C.q), cap::Int = 40, pmax::Int = 1200, nconfirm::Int = 2
+    )
     q = C.q
     ℓs = [Int(ℓ) for (ℓ, _) in factorint(big(q))]
     N1, conf = nothing, 0
@@ -602,8 +637,10 @@ function kum_lp_order_T(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, 
                 ζ === nothing && return nothing
                 cd, Sd, w = kum_lp_data(ModP, emb, rts[1], C, fin, ts, ns, s∞, κ)
                 (w !== nothing && iszero(w)) && return nothing
-                principal(N) = (sys = kum_branch_system(ModP, emb, cd, Sd, w, C, n∞, N, c, ζ);
-                                sys isa Tuple ? !isempty(nullspace_cols(sys[2], length(sys[2]))) : sys)
+                principal(N) = (
+                    sys = kum_branch_system(ModP, emb, cd, Sd, w, C, n∞, N, c, ζ);
+                    sys isa Tuple ? !isempty(nullspace_cols(sys[2], length(sys[2]))) : sys
+                )
                 if N1 === nothing
                     for N in 1:cap
                         t = principal(N)
@@ -629,7 +666,7 @@ function kum_lp_order_T(C::KumCurve, fin, ts, ns, s∞, κ, n∞::Int, σ::Int, 
             conf >= nconfirm && return N1
         end
     end
-    nothing
+    return nothing
 end
 
 # T_G = Σ_{a ∈ (ℤ/q)*} T(τ^a): coefficients, invariant under k ↦ a k
@@ -642,7 +679,7 @@ function kum_TG(q::Int)
             cG[mod(a * k, q) + 1] += c[k + 1]
         end
     end
-    cG
+    return cG
 end
 
 function kum_moebius(n::Int)
@@ -651,15 +688,19 @@ function kum_moebius(n::Int)
         e > 1 && return 0
         r = -r
     end
-    r
+    return r
 end
 kum_totient(n::Int) = prod((Int(ℓ)^(e - 1) * (Int(ℓ) - 1) for (ℓ, e) in factorint(big(n))); init = 1)
 # Ramanujan's sum c_d(m) = Σ_{ζ of order d} ζ^m
-kum_ramanujan(d::Int, m::Int) = (g = gcd(d, mod(m, d) == 0 ? d : m);
-                                  kum_moebius(d ÷ g) * kum_totient(d) ÷ kum_totient(d ÷ g))
+kum_ramanujan(d::Int, m::Int) = (
+    g = gcd(d, mod(m, d) == 0 ? d : m);
+    kum_moebius(d ÷ g) * kum_totient(d) ÷ kum_totient(d ÷ g)
+)
 # Θ = χ(T_G) for χ(τ) = ζ^p (gcd(p, q) = 1): Σ_k c_k ζ^(kp) = Σ over orbits c_O μ(q/gcd(k, q))
-kum_Theta(cG::Vector{Int}, q::Int) = sum(cG[k + 1] * kum_ramanujan(q ÷ gcd(k, q), 1) // kum_totient(q ÷ gcd(k, q))
-                                         for k in 0:(q - 1)) |> x -> (isone(denominator(x)) ? Int(x) : x)
+kum_Theta(cG::Vector{Int}, q::Int) = sum(
+    cG[k + 1] * kum_ramanujan(q ÷ gcd(k, q), 1) // kum_totient(q ÷ gcd(k, q))
+        for k in 0:(q - 1)
+) |> x -> (isone(denominator(x)) ? Int(x) : x)
 
 # the branches 0 … q-1 grouped into Galois orbits (by the order d = q/gcd(k, q) of ζᵏ)
 kum_orbit(q::Int, k::Int) = q ÷ gcd(k, q)
@@ -670,8 +711,10 @@ kum_orbit(q::Int, k::Int) = q ÷ gcd(k, q)
 # with v = Σ cⱼ gⱼ⁻¹ θʲ near F. At ∞ (q | m, n∞ ≠ 0) the zero orders a_j = N n∞ c_j (shifted) and the pole
 # orders o_j: for each t the set {j : o_j < t} is a union of orbits, and "Σ_k ζ^(jk) E_k(t) = 0 for j in an
 # orbit d" is Σ_k c_d(k - k₀) E_k(t) = 0 for all k₀ (Ramanujan sums: rational).
-function kum_orbit_system(::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N::Int, c::Vector{Int};
-                          maxu::Int = 3000) where {K}
+function kum_orbit_system(
+        ::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N::Int, c::Vector{Int};
+        maxu::Int = 3000
+    ) where {K}
     q = C.q
     PL = UPoly{K}
     divs = [d for d in 1:q if q % d == 0]
@@ -743,7 +786,7 @@ function kum_orbit_system(::Type{K}, emb, cd, Sd, w, C::KumCurve, n∞::Int, N::
         end
         push!(cols, col)
     end
-    unknowns, cols
+    return unknowns, cols
 end
 
 # the cyclotomic polynomial Φ_d over ℚ
@@ -752,16 +795,16 @@ function kum_cyclotomic(d::Int)
     for e in 1:(d - 1)
         d % e == 0 && (f = quo(f, kum_cyclotomic(e)))
     end
-    f
+    return f
 end
 
 # product of two polynomials in y with coefficients in L[x] mod G
-function kum_ypoly_mul(a::Vector{P}, b::Vector{P}, G::P) where {P<:UPoly}
+function kum_ypoly_mul(a::Vector{P}, b::Vector{P}, G::P) where {P <: UPoly}
     r = [zero(P) for _ in 1:(length(a) + length(b) - 1)]
     for i in eachindex(a), j in eachindex(b)
         r[i + j - 1] = rem(r[i + j - 1] + a[i] * b[j], G)
     end
-    r
+    return r
 end
 
 # an element of L(x) with rational coefficients, in ℚ(x) (or nothing)
@@ -769,7 +812,7 @@ kum_down(f::QXF) = f
 function kum_down(f::Frac{UPoly{NFz}})
     dn(p) = all(c -> degree(c.c) <= 0, p.c) ? QX(Q[isempty(c.c.c) ? Q(0) : c.c.c[1] for c in p.c]) : nothing
     n, d = dn(f.num), dn(f.den)
-    (n === nothing || d === nothing) ? nothing : frac(n, d)
+    return (n === nothing || d === nothing) ? nothing : frac(n, d)
 end
 
 # a polynomial in x over ℚ or L = ℚ(σ^(1/q)) as a term (σ^(1/q) as zt)
@@ -783,5 +826,5 @@ function kum_poly_term(b0::Builder, c::UPoly{NFz}, zt, σ, q)
         t = poly_term(b0, pi)
         push!(ts, i == 0 ? t : mk(b0, :*, t, i == 1 ? zt : mk(b0, :^, zt, b0.lift(i))))
     end
-    isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
+    return isempty(ts) ? nothing : length(ts) == 1 ? ts[1] : mk(b0, :+, ts...)
 end

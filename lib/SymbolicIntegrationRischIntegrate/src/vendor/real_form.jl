@@ -19,11 +19,14 @@ function sigma_kinds(T::Tower)
         elseif lv.kind === :exp && sa == -lv.arg
             push!(kinds, :trig)
         else
-            throw(RischNotImplemented(
-                "generator $i ($(lv.kind)) is neither real nor exp(i·real): no real form"))
+            throw(
+                RischNotImplemented(
+                    "generator $i ($(lv.kind)) is neither real nor exp(i·real): no real form"
+                )
+            )
         end
     end
-    kinds
+    return kinds
 end
 
 # step EC: exp(w) with w = α + iβ, α and β real rational functions of x, neither zero (exp((1 + i) z), SymPy #20034):
@@ -49,21 +52,23 @@ function split_complex_exps(f, x, build, lift)
                 return mk(b0, :*, mk(b0, :exp, p[1]), mk(b0, :exp, mk(b0, :*, b0.lift(im), p[2])))
             end
         end
-        term_rebuild(b0, t, args)
+        return term_rebuild(b0, t, args)
     end
     g = rw(f)
-    changed ? g : nothing
+    return changed ? g : nothing
 end
 
 # ∫ f by a rewrite `rw(fe, x)` of its Expr form fe (nothing: no change), integrated through Expr and put back in the
 # user's terms: a term type may undo the rewrite (SymJ merges exp(α) exp(iβ) back into exp(α + iβ), e^(-c x) e^(c y)
 # into e^(-c (x - y))), which looped refusal and rewrite. `active` guards against the rewrite inside its own integral.
-function integrate_rewritten_expr(f, x, rw, active; build = nothing, lift = nothing, verify::Bool = true,
-                                  rootsums::Bool = false, answer = nothing)
+function integrate_rewritten_expr(
+        f, x, rw, active; build = nothing, lift = nothing, verify::Bool = true,
+        rootsums::Bool = false, answer = nothing
+    )
     @nospecialize f x
     (active !== nothing && active[]) && return nothing      # (nothing: a step that nests, step EF)
     xk = string(x)
-    leaves = Dict{String,Any}()
+    leaves = Dict{String, Any}()
     collect_leaves!(leaves, f)
     toexpr(t) = is_imag_unit(t) ? :im : (safe_iscall(t) && !isempty(arguments(t))) ?
         Expr(:call, opname(operation(t)), (toexpr(a) for a in arguments(t))...) : term_to_expr(t)
@@ -73,7 +78,7 @@ function integrate_rewritten_expr(f, x, rw, active; build = nothing, lift = noth
     active === nothing || (active[] = true)
     F = try
         answer === nothing ? risch_integrate(g, Symbol(xk); build = expr_build, lift = identity, verify = verify) :
-                             answer(toexpr(f), Symbol(xk))
+            answer(toexpr(f), Symbol(xk))
     finally
         active === nothing || (active[] = false)
     end
@@ -87,13 +92,15 @@ function integrate_rewritten_expr(f, x, rw, active; build = nothing, lift = noth
         ex isa Symbol && return haskey(leaves, string(ex)) ? leaves[string(ex)] : ex === :ℯ ? mk(b0, :exp, b0.lift(1)) : ex
         ex isa Number && return b0.lift(ex)
         ex isa Expr && ex.head === :call || return ex
-        b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
+        return b0.build(op_function(ex), (back(a) for a in ex.args[2:end])...)
     end
-    back(F)
+    return back(F)
 end
 integrate_split_complex_exps(f, x; build = nothing, lift = nothing, verify::Bool = true) =
-    integrate_rewritten_expr(f, x, (fe, xs) -> split_complex_exps(fe, xs, expr_build, identity), EC_ACTIVE;
-                             build = build, lift = lift, verify = verify)
+    integrate_rewritten_expr(
+    f, x, (fe, xs) -> split_complex_exps(fe, xs, expr_build, identity), EC_ACTIVE;
+    build = build, lift = lift, verify = verify
+)
 
 # σ on an element of level i (needs the kinds of levels 1..i)
 function tconj(T::Tower, kinds, f, i::Int)
@@ -103,26 +110,26 @@ function tconj(T::Tower, kinds, f, i::Int)
     d = tconj_poly(T, kinds, f.den, i)
     kinds[i] === :real && return conj_frac(n, d)
     # θ ↦ 1/θ: p(θ) ↦ θ^(-deg p) p̃(θ), p̃ = reversed conjugated coefficients (n, d)
-    conj_frac_rev(n, d, degree(f.num), degree(f.den))
+    return conj_frac_rev(n, d, degree(f.num), degree(f.den))
 end
 function tconj_poly(T::Tower, kinds, p::UPoly, i::Int)
     K = T.Ts[i]
     cs = K[tconj(T, kinds, c, i - 1) for c in p.c]
     kinds[i] === :trig && reverse!(cs)
-    UPoly{K}(cs)
+    return UPoly{K}(cs)
 end
 
 # Laurent polynomials in θ as Dict(k => coefficient)
-laurent_of(p::UPoly{K}) where {K} = Dict{Int,K}(k - 1 => c for (k, c) in enumerate(p.c) if !iszero(c))
+laurent_of(p::UPoly{K}) where {K} = Dict{Int, K}(k - 1 => c for (k, c) in enumerate(p.c) if !iszero(c))
 laurent_conj(T::Tower, kinds, p::UPoly{K}, i::Int) where {K} =        # Σ σ(c_k) θ^(-k)
-    Dict{Int,K}(-(k - 1) => tconj(T, kinds, c, i - 1) for (k, c) in enumerate(p.c) if !iszero(c))
-function laurent_mul(a::Dict{Int,K}, b::Dict{Int,K}) where {K}
-    r = Dict{Int,K}()
+    Dict{Int, K}(-(k - 1) => tconj(T, kinds, c, i - 1) for (k, c) in enumerate(p.c) if !iszero(c))
+function laurent_mul(a::Dict{Int, K}, b::Dict{Int, K}) where {K}
+    r = Dict{Int, K}()
     for (i, x) in a, (j, y) in b
         s = get(r, i + j, zero(K)) + x * y
         iszero(s) ? delete!(r, i + j) : (r[i + j] = s)
     end
-    r
+    return r
 end
 
 # a σ-invariant element of level i as a real term
@@ -164,7 +171,7 @@ function real_term(b::Builder, T::Tower, kinds, f, i::Int = levelof(T, f))
         l = length(string(G))
         l < len && ((best, len) = (G, l))
     end
-    best
+    return best
 end
 
 # f = n(Θ)/d(Θ), Θ = θ^g = e^(igw), n, d over K_{i-1}, as a rational function of t = tan(gw/2)
@@ -192,7 +199,7 @@ function tan_form_term(b::Builder, T::Tower, kinds, (fnum, fden), g::Int, i::Int
     ts = Any[]
     iszero(q) || push!(ts, pt(q))
     iszero(r) || push!(ts, degree(D) == 0 ? pt(r) : mk(b, :/, pt(r), pt(D)))
-    isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return isempty(ts) ? b.lift(0) : length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 function real_poly_term(b::Builder, T::Tower, kinds, p::UPoly, i::Int, th)
@@ -208,7 +215,7 @@ function real_poly_term(b::Builder, T::Tower, kinds, p::UPoly, i::Int, th)
             push!(ts, isone(c) ? thk : mk(b, :*, real_term(b, T, kinds, c, i - 1), thk))
         end
     end
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 # Σ a_k θ^k with a_(-k) = σ(a_k):  a_0 + Σ_(k>0) (a_k + a_(-k)) cos(kw) + i(a_k - a_(-k)) sin(kw)
@@ -229,7 +236,7 @@ function real_laurent_term(b::Builder, T::Tower, kinds, L::Dict, i::Int, wt)
         end
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 # --- continuous arguments (step TC) ----------------------------------------------
@@ -244,19 +251,19 @@ end
 # t = -i(θ - 1)/(θ + 1) is a tower element, so every piece is still differentiated and checked
 # exactly in `to_term_real`. Pieces: (factor, :atan | :lin, element, printer b -> term).
 real_field(::Type{QI}) = Q
-real_field(::Type{QSB{d,QI}}) where {d} = QS{d}
+real_field(::Type{QSB{d, QI}}) where {d} = QS{d}
 real_field(::Type) = nothing
 re_part(c::QI) = c.re
 im_part(c::QI) = c.im
-re_part(c::QSB{d,QI}) where {d} = QS{d}(c.a.re, c.b.re)
-im_part(c::QSB{d,QI}) where {d} = QS{d}(c.a.im, c.b.im)
+re_part(c::QSB{d, QI}) where {d} = QS{d}(c.a.re, c.b.re)
+im_part(c::QSB{d, QI}) where {d} = QS{d}(c.a.im, c.b.im)
 to_complex(::Type{QI}, r::Q) = QI(r, Q(0))
-to_complex(::Type{QSB{d,QI}}, r::QS{d}) where {d} = QSB{d,QI}(QI(r.a, Q(0)), QI(r.b, Q(0)))
+to_complex(::Type{QSB{d, QI}}, r::QS{d}) where {d} = QSB{d, QI}(QI(r.a, Q(0)), QI(r.b, Q(0)))
 real_sign(r::Q) = sign(r)
 function real_sign(r::QS{d}) where {d}                  # sign of a + b√d, d > 0
     a, b = r.a, r.b
     (sign(a) == sign(b) || iszero(b)) && return sign(a) + (iszero(a) ? sign(b) : 0)
-    a^2 > d * b^2 ? sign(a) : sign(b)
+    return a^2 > d * b^2 ? sign(a) : sign(b)
 end
 
 # p(z) for p over the real field, z a term (printing)
@@ -268,7 +275,7 @@ function rpoly_term(b::Builder, p::UPoly, zt)
         zk = e == 0 ? nothing : (e == 1 ? zt : mk(b, :^, zt, b.lift(e)))
         push!(ts, zk === nothing ? cterm(b, c) : (isone(c) ? zk : mk(b, :*, cterm(b, c), zk)))
     end
-    isempty(ts) ? b.lift(0) : (length(ts) == 1 ? ts[1] : mk(b, :+, ts...))
+    return isempty(ts) ? b.lift(0) : (length(ts) == 1 ? ts[1] : mk(b, :+, ts...))
 end
 
 # number of times the tan(u/2) form of TC was used (read by `bioche`, step TB)
@@ -328,7 +335,7 @@ function continuous_arg_pieces(T::Tower, kinds, j::Int, w)
         n != m && push!(out, (cfromQ(C, Q(n - m) // 2), :lin, uel, uterm))
         m != 0 && push!(out, (cfromQ(C, Q(m)), :atan, zel, zterm))
     end
-    out
+    return out
 end
 
 # Step TH. At a trig level, w of winding number s around the unit circle (s = (n - m)/2 above):
@@ -359,7 +366,7 @@ function shifted_arg_pieces(T::Tower, kinds, j::Int, w, s::Int, uel, uterm)
         all(c -> iszero(im_part(c)), Ah.c) || return false
         Ar = UPoly{RT}(RT[re_part(c) for c in Ah.c])
         Aπ = sum(re_part(a[l + 1]) * (iseven(l - K) ? 1 : -1) for l in eachindex(a) .- 1)
-        !iszero(Aπ) && real_root_count(Ar, nothing, nothing, c -> Int(real_sign(c))) == 0
+        return !iszero(Aπ) && real_root_count(Ar, nothing, nothing, c -> Int(real_sign(c))) == 0
     end
     out = Any[]
     s != 0 && push!(out, (cfromQ(C, Q(s)), :lin, uel, uterm))
@@ -372,7 +379,7 @@ function shifted_arg_pieces(T::Tower, kinds, j::Int, w, s::Int, uel, uterm)
     else
         return nothing
     end
-    out
+    return out
 end
 
 # Re(c log w) as real pieces (coefficient, :log | :atan | :lin, argument[, printer]), see above
@@ -412,7 +419,7 @@ function real_log_pieces(T::Tower, kinds, c, w)
             push!(pieces, (-ci, :atan, a))
         end
     end
-    pieces
+    return pieces
 end
 
 # combine real pieces with the same argument (atan(-u) = -atan(u)); zero coefficients dropped
@@ -432,7 +439,7 @@ function merge_pieces(pieces)
         end
         push!(out, pc)
     end
-    filter(p -> !iszero(p[1]), out)
+    return filter(p -> !iszero(p[1]), out)
 end
 
 # the real form of an integral over ℚ(i) as a term, verified: D(real form) == f in T
@@ -457,7 +464,7 @@ function to_term_real(b::Builder, T::Tower, L::Int, res::ElemIntegral, f; pos = 
             t = kind === :lin ? at : mk(b, kind, at)
             push!(ts, isone(coef) ? t : mk(b, :*, cterm(b, coef), t))
         end
-        ds
+        return ds
     end
     pieces = Any[]
     for (c, w) in res.logs
@@ -503,13 +510,19 @@ function to_term_real(b::Builder, T::Tower, L::Int, res::ElemIntegral, f; pos = 
         T2 = q.T2
         k2 = sigma_kinds(T2)
         a2, W2 = galois_d(q.a), change_constants(T2, T2, q.W, galois_d)
-        ds = emit!(T2, k2, merge_pieces(vcat(real_log_pieces(T2, k2, q.a, q.W),
-                                             real_log_pieces(T2, k2, a2, W2))))
+        ds = emit!(
+            T2, k2, merge_pieces(
+                vcat(
+                    real_log_pieces(T2, k2, q.a, q.W),
+                    real_log_pieces(T2, k2, a2, W2)
+                )
+            )
+        )
         tot = tot + change_constants(T2, T, ds, qs_down)
     end
     ok = img ? check_D_images(T, L, vr, liftto(T, f, L) - tot) : nothing
     ok === nothing && (ok = (img ? tot + D(T, L, vr) : tot) == liftto(T, f, L))
     ok || throw(RischError("internal check failed: the real form of the antiderivative does not differentiate back"))
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end

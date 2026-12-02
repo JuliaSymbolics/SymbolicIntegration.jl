@@ -13,7 +13,7 @@ kconst(c::T) where {T} = frac(UPoly{T}(T[c]))       # constant c as an element o
 
 function integrate_poly(p::UPoly{T}) where {T}
     iszero(p) && return p
-    UPoly{T}(T[i == 1 ? zero(T) : p.c[i - 1] / ((i - 1) * one(T)) for i in 1:(length(p.c) + 1)])
+    return UPoly{T}(T[i == 1 ? zero(T) : p.c[i - 1] / ((i - 1) * one(T)) for i in 1:(length(p.c) + 1)])
 end
 
 # ---------------------------------------------------------------------------
@@ -21,7 +21,7 @@ end
 #   A/D  =  Q  +  (g)'  +  R/Dsf
 # with Q polynomial, g the rational part, Dsf squarefree. Returns (g, Q, R, Dsf).
 # ---------------------------------------------------------------------------
-function hermite_reduce(δ, A::P, D::P) where {P<:UPoly}
+function hermite_reduce(δ, A::P, D::P) where {P <: UPoly}
     Qp, R = divrem(A, D)
     g = zero(Frac{P})
     for (V, m) in squarefree(D)
@@ -38,5 +38,5 @@ function hermite_reduce(δ, A::P, D::P) where {P<:UPoly}
             D = quo(D, V)
         end
     end
-    g, Qp, R, D
+    return g, Qp, R, D
 end

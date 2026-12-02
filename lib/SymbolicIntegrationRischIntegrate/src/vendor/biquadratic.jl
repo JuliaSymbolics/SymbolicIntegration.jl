@@ -11,23 +11,27 @@
 
 # f₀ + f₁y + f₂z + f₃yz
 struct BiqEl
-    c::NTuple{4,QXF}
+    c::NTuple{4, QXF}
 end
 biq_add(u::BiqEl, v::BiqEl) = BiqEl(u.c .+ v.c)
 biq_neg(u::BiqEl) = BiqEl(map(-, u.c))
 function biq_mul(a::QXF, b::QXF, u::BiqEl, v::BiqEl)
     (p0, p1, p2, p3), (q0, q1, q2, q3) = u.c, v.c
-    BiqEl((p0 * q0 + a * p1 * q1 + b * p2 * q2 + a * b * p3 * q3,
-           p0 * q1 + p1 * q0 + b * (p2 * q3 + p3 * q2),
-           p0 * q2 + p2 * q0 + a * (p1 * q3 + p3 * q1),
-           p0 * q3 + p3 * q0 + p1 * q2 + p2 * q1))
+    return BiqEl(
+        (
+            p0 * q0 + a * p1 * q1 + b * p2 * q2 + a * b * p3 * q3,
+            p0 * q1 + p1 * q0 + b * (p2 * q3 + p3 * q2),
+            p0 * q2 + p2 * q0 + a * (p1 * q3 + p3 * q1),
+            p0 * q3 + p3 * q0 + p1 * q2 + p2 * q1,
+        )
+    )
 end
 biq_conj(u::BiqEl, sy::Int, sz::Int) = BiqEl((u.c[1], sy * u.c[2], sz * u.c[3], sy * sz * u.c[4]))
 function biq_inv(a::QXF, b::QXF, u::BiqEl)
     c = biq_mul(a, b, biq_mul(a, b, biq_conj(u, -1, 1), biq_conj(u, 1, -1)), biq_conj(u, -1, -1))
     n = biq_mul(a, b, u, c).c[1]                        # the norm, in ℚ(x)
     iszero(n) && throw(DivideError())
-    BiqEl(map(t -> t / n, c.c))
+    return BiqEl(map(t -> t / n, c.c))
 end
 biq_const(f::QXF) = BiqEl((f, zero(QXF), zero(QXF), zero(QXF)))
 function biq_pow(a, b, u::BiqEl, k::Integer)
@@ -38,14 +42,14 @@ function biq_pow(a, b, u::BiqEl, k::Integer)
         k >>= 1
         k > 0 && (s = biq_mul(a, b, s, s))
     end
-    r
+    return r
 end
 # y^i z^j
 function biq_ypow(a::QXF, b::QXF, i::Int, j::Int)
     ca, cb = a^fld(i, 2), b^fld(j, 2)
     v = [zero(QXF) for _ in 1:4]
     v[1 + mod(i, 2) + 2 * mod(j, 2)] = ca * cb
-    BiqEl(Tuple(v))
+    return BiqEl(Tuple(v))
 end
 
 # the term t in K; radval(ue, e) = (i, j) with ue^e = y^i z^j, or nothing
@@ -92,7 +96,7 @@ function integrate_biquadratic(f, x, xk::String, groups, b0::Builder, verify::Bo
         w === nothing && return nothing
         k *= m
         isone(denominator(k)) || return nothing
-        w == a ? (Int(numerator(k)), 0) : w == b ? (0, Int(numerator(k))) : nothing
+        return w == a ? (Int(numerator(k)), 0) : w == b ? (0, Int(numerator(k))) : nothing
     end
     el = parse_biq(f, xk, a, b, radval)
     f0, f1, f2, f3 = el.c
@@ -108,8 +112,8 @@ function integrate_biquadratic(f, x, xk::String, groups, b0::Builder, verify::Bo
         yz = mk(b0, :*, mk(b0, :sqrt, aterm), mk(b0, :sqrt, bterm))
         back(t) = biq_rewrite(t, xk, ab, yz, b0)
         F3 = F3 isa IntegralWithRootSums ?
-             IntegralWithRootSums(back(F3.elementary), Any[biq_rewrite_rs(r, back) for r in F3.rootsums], F3.var) :
-             back(F3)
+            IntegralWithRootSums(back(F3.elementary), Any[biq_rewrite_rs(r, back) for r in F3.rootsums], F3.var) :
+            back(F3)
         push!(parts, F3)
     end
     isempty(parts) && return b0.lift(0)
@@ -123,7 +127,7 @@ function integrate_biquadratic(f, x, xk::String, groups, b0::Builder, verify::Bo
         end
     end
     Et = length(E) == 1 ? E[1] : mk(b0, :+, E...)
-    isempty(rss) ? Et : IntegralWithRootSums(Et, rss, xk)
+    return isempty(rss) ? Et : IntegralWithRootSums(Et, rss, xk)
 end
 
 # √(ab)^k ↦ (√a √b)^k in a term
@@ -136,10 +140,14 @@ function biq_rewrite(t, xk::String, ab, yz, b0::Builder)
         k = 2 * rp[1]
         isone(denominator(k)) && return isone(k) ? yz : mk(b0, :^, yz, b0.lift(Int(numerator(k))))
     end
-    b0.build(op_function(t), (biq_rewrite(s, xk, ab, yz, b0) for s in args)...)
+    return b0.build(op_function(t), (biq_rewrite(s, xk, ab, yz, b0) for s in args)...)
 end
 biq_rewrite_rs(r::TermRootSum, back) =
-    TermRootSum(r.poly, Any[c === nothing ? nothing : c isa Tuple ? map(t -> t === nothing ? nothing : back(t), c) : back(c)
-                            for c in r.coeffs], r.var, r.pterms)
+    TermRootSum(
+    r.poly, Any[
+        c === nothing ? nothing : c isa Tuple ? map(t -> t === nothing ? nothing : back(t), c) : back(c)
+            for c in r.coeffs
+    ], r.var, r.pterms
+)
 biq_rewrite_rs(r::ScaledRootSum, back) = ScaledRootSum(back(r.factor), biq_rewrite_rs(r.rs, back))
 biq_rewrite_rs(r, back) = r                             # RootSums in x only: no radicals

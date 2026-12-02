@@ -21,7 +21,7 @@ function laurent_to_u(L::Vector{C}, m::Int, s::C) where {C}
             sj *= s
         end
     end
-    all(iszero, L) ? UPoly{C}(A) : nothing
+    return all(iszero, L) ? UPoly{C}(A) : nothing
 end
 
 # p as a Laurent polynomial about its centre (the mean of its degree and x-valuation): (coefficients, centre)
@@ -31,7 +31,7 @@ function laurent_centre(p::UPoly{C}) where {C}
     isodd(n + v) && return nothing
     c = (n + v) ÷ 2
     m = n - c
-    (C[i + c + 1 <= length(p.c) && i + c >= 0 ? p.c[i + c + 1] : zero(C) for i in -m:m], m, c)
+    return (C[i + c + 1 <= length(p.c) && i + c >= 0 ? p.c[i + c + 1] : zero(C) for i in -m:m], m, c)
 end
 
 # h = H(x + s/x) for H ∈ C(u): H, or nothing
@@ -47,7 +47,7 @@ function symmetric_to_u(h::Frac{UPoly{C}}, s::C) where {C}
         ev(p) = foldr((c, acc) -> acc * uf + frac(UPoly{C}(C[c])), p.c; init = zero(uf))
         ev(H.num) / ev(H.den) == h && return H
     end
-    nothing
+    return nothing
 end
 
 function try_reciprocal(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -120,5 +120,5 @@ function try_reciprocal(f, x; build = nothing, lift = nothing, verify::Bool = tr
     xm = m == 2 ? bd.x : mk(bd, :^, bd.x, bd.lift(m ÷ 2))
     σ = mk(bd, :/, mk(bd, :sqrt, Pt), mk(bd, :*, xm, mk(bd, :sqrt, back(St))))
     A isa IntegralWithRootSums || return mk(bd, :*, σ, A)
-    IntegralWithRootSums(mk(bd, :*, σ, A.elementary), Any[ScaledRootSum(σ, r) for r in A.rootsums], A.var)
+    return IntegralWithRootSums(mk(bd, :*, σ, A.elementary), Any[ScaledRootSum(σ, r) for r in A.rootsums], A.var)
 end

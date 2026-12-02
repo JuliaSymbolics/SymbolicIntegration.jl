@@ -20,7 +20,7 @@ function collect_invtanh(f, xk::String, out = Any[])
             foreach(a -> collect_invtanh(a, xk, out), args)
         end
     end
-    out
+    return out
 end
 
 # f rational in x apart from the atoms atanh(u) / acoth(u) (name n, argument string us)
@@ -35,7 +35,7 @@ function rational_but_atoms(t, xk::String, n::Symbol, us::String)
         e = leaf_rational(args[2])
         return e !== nothing && isone(denominator(e)) && rational_but_atoms(args[1], xk, n, us)
     end
-    false
+    return false
 end
 
 function try_atanh_subst(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -74,7 +74,7 @@ function try_atanh_subst(f, x; build = nothing, lift = nothing, verify::Bool = t
             (opname(operation(t)) === n && string(arguments(t)[1]) == us) && return bd.x
             return term_rebuild(bd, t, Any[sub(a) for a in arguments(t)])
         end
-        string(t) == xk ? Xt : t
+        return string(t) == xk ? Xt : t
     end
     g = mk(bd, :*, sub(f), frac_term(bE, J))
     ATANH_SUBST[] = true
@@ -95,7 +95,7 @@ function try_atanh_subst(f, x; build = nothing, lift = nothing, verify::Bool = t
         for _ in 1:abs(m)
             R = R * B
         end
-        R
+        return R
     end
     function back(t)
         if safe_iscall(t) && !isempty(arguments(t))
@@ -110,9 +110,9 @@ function try_atanh_subst(f, x; build = nothing, lift = nothing, verify::Bool = t
             end
             return term_rebuild(bd, t, Any[back(a) for a in args])
         end
-        string(t) == xk ? atom : t
+        return string(t) == xk ? atom : t
     end
     Gb = tidy_terms(bd, back(G), xk)
     (verify && !numeric_antiderivative(f, Gb, xk; pz = true)) && return nothing
-    Gb
+    return Gb
 end

@@ -34,8 +34,10 @@ treated (`RischNotImplemented`).
 risch_integrate(:(1/(x^2 + a)), :x; signs = Dict(:a => :negative))
 ```
 """
-Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize(x); build = nothing, lift = nothing,
-                                                  verify::Bool = true, signs = (), sign = nothing, timeout::Real = Inf)
+Base.@nospecializeinfer function risch_integrate(
+        @nospecialize(f), @nospecialize(x); build = nothing, lift = nothing,
+        verify::Bool = true, signs = (), sign = nothing, timeout::Real = Inf
+    )
     # the outermost call: a state of its own (concurrent calls, SymPy #10450), with the deadline of `timeout`
     # (a nested call's `timeout` is ignored: it runs in the time that remains)
     # (and its answer's radicals of u² - 1 for acosh(u) written as √(u - 1) √(u + 1), step AB)
@@ -46,9 +48,13 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
             s = call_state()
             s.limit = Float64(timeout)
             # (in ns from now, on the monotonic clock; a limit beyond ~570 years is none)
-            s.deadline = (isfinite(timeout) && timeout < 1.8e10) ? time_ns() + round(UInt64, 1e9 * Float64(timeout)) : typemax(UInt64)
-            acosh_branch_radicals(f, risch_integrate(f, x; build = build, lift = lift, verify = verify, signs = signs,
-                                                     sign = sign), x, build, lift)
+            s.deadline = (isfinite(timeout) && timeout < 1.8e10) ? time_ns() + round(UInt64, 1.0e9 * Float64(timeout)) : typemax(UInt64)
+            acosh_branch_radicals(
+                f, risch_integrate(
+                    f, x; build = build, lift = lift, verify = verify, signs = signs,
+                    sign = sign
+                ), x, build, lift
+            )
         end
     end
     check_deadline()
@@ -58,8 +64,10 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
         return risch_integrate(f, x; build = build, lift = lift, verify = verify, sign = g)
     end
     if sign !== nothing
-        o = SignOracle(sign, build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift,
-                       x, Dict{Any,Union{Int,Nothing}}())
+        o = SignOracle(
+            sign, build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift,
+            x, Dict{Any, Union{Int, Nothing}}()
+        )
         return try
             Base.ScopedValues.with(SIGN_ORACLE => o) do
                 F = risch_integrate(f, x; build = build, lift = lift, verify = verify)
@@ -141,8 +149,11 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
         # step SE: a parameter p under a square root √p written as s², √p = s (sample 2843)
         G = integrate_param_square(f, x; build = build, lift = lift, verify = verify)
         G === nothing || return G
-        throw(RischNotImplemented(
-            "the answer has a denominator that vanishes identically (a relation between constants that the field does not know)"))
+        throw(
+            RischNotImplemented(
+                "the answer has a denominator that vanishes identically (a relation between constants that the field does not know)"
+            )
+        )
     end
     check_leaves(f, string(x))                                         # step WR
     # step RQ: a radical factor (c V)^e of f whose parameter factor c has a sign that is not proven is K V^e, K =
@@ -190,14 +201,21 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
             # (a radical of a hyperbolic function beside i, √(a + √-1 a csch(c + d x)): step PR refused it over ℚ(i)
             # before the radical fallbacks' step HI; sample 2630 as the scan writes i)
             g === nothing && (g = integrate_imag_hyperbolic(f, x; build = build, lift = lift, verify = verify))
-            g === nothing && throw(RischNotImplemented("a step for real integrands reached a non-real constant of the integrand " *
-                                                       "with the imaginary unit (no complex form of that step)"))
+            g === nothing && throw(
+                RischNotImplemented(
+                    "a step for real integrands reached a non-real constant of the integrand " *
+                        "with the imaginary unit (no complex form of that step)"
+                )
+            )
             g
         finally
             CI_CHECK[] = false
         end
-        (F isa IntegralWithRootSums || numeric_antiderivative(f, F, string(x))) || throw(RischError(
-            "internal check failed: the answer to an integrand with the imaginary unit does not differentiate back"))
+        (F isa IntegralWithRootSums || numeric_antiderivative(f, F, string(x))) || throw(
+            RischError(
+                "internal check failed: the answer to an integrand with the imaginary unit does not differentiate back"
+            )
+        )
         return F
     end
     RISCH_DEPTH[] += 1
@@ -306,8 +324,10 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
             end
         end
         if e isa RischNotImplemented && startswith(e.msg, "exp of the constant")
-            r = integrate_rewritten_expr(f, x, (fe, xs) -> split_exp_constants(fe, xs, expr_build, identity), EK_ACTIVE;
-                                         build = build, lift = lift, verify = verify)
+            r = integrate_rewritten_expr(
+                f, x, (fe, xs) -> split_exp_constants(fe, xs, expr_build, identity), EK_ACTIVE;
+                build = build, lift = lift, verify = verify
+            )
             r === nothing || return r
         end
         # step XK: a symbolic power of a base with a constant factor, (e x)^(n - 1) = K x^(n - 1)
@@ -349,8 +369,10 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
         end
         # step XA: x^(r + L) as x^r x^L
         if e isa RischNotImplemented && startswith(e.msg, "exp of a rational multiple of a logarithm")
-            r = integrate_rewritten_expr(f, x, (fe, xs) -> split_power_rational_part(fe, xs), XA_ACTIVE;
-                                         build = build, lift = lift, verify = verify, rootsums = true)
+            r = integrate_rewritten_expr(
+                f, x, (fe, xs) -> split_power_rational_part(fe, xs), XA_ACTIVE;
+                build = build, lift = lift, verify = verify, rootsums = true
+            )
             r === nothing || return r
         end
         if e isa RischNotImplemented && startswith(e.msg, "not decided with atan in the tower")
@@ -465,9 +487,13 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
         r === nothing || return r
         # (also a radical refused beside an inverse trig function: (a + b asec(c x)) x (d + e x²)^(3/2) in y = asec(c x)
         # gave √(d + e sec²y/c²), while each term goes by parts; samples 2429, 2439)
-        if e isa RischNotImplemented && (occursin("symbolic constants", e.msg) || occursin("transcendental constants", e.msg) ||
-                                         (occursin("radical of a non-rational expression", e.msg) &&
-                                          any(op -> has_op(f, op), (:asin, :acos, :asec, :acsc, :atan, :acot))))
+        if e isa RischNotImplemented && (
+                occursin("symbolic constants", e.msg) || occursin("transcendental constants", e.msg) ||
+                    (
+                    occursin("radical of a non-rational expression", e.msg) &&
+                        any(op -> has_op(f, op), (:asin, :acos, :asec, :acsc, :atan, :acot))
+                )
+            )
             r = split_param_sum(f, x; build = build, lift = lift, verify = verify)   # a sum factor term by term (SP)
             r === nothing || return r
         end
@@ -488,7 +514,7 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
             r === nothing || return r
         end
         if e isa RischNotImplemented && occursin("radical of a non-rational expression", e.msg) && RISCH_DEPTH[] == 1 &&
-           has_imag_unit(f)
+                has_imag_unit(f)
             # hyperbolic functions beside i: trigonometric ones of i L (step HI)
             r = integrate_imag_hyperbolic(f, x; build = build, lift = lift, verify = verify)
             r === nothing || return r
@@ -555,10 +581,14 @@ Base.@nospecializeinfer function risch_integrate(@nospecialize(f), @nospecialize
         # of the field ℚ(√2, √3, √6) with no relations between them (step SQ)
         # (also beside a transcendental constant, which the field ℚ(i)(√d) of step 10e has no room for: √5 with π,
         # SymPy #24952; not beside a parameter, where step SQ's RootSum answers go unchecked: ∫∫ dx dy/(x³ + y))
-        if e isa RischNotImplemented && (occursin("different squarefree parts", e.msg) ||
-                                         (occursin("transcendental constants, but the constant field was fixed", e.msg) &&
-                                          !has_param(f, string(x)))) &&
-           !OPAQUE_CONST_RADICALS[]
+        if e isa RischNotImplemented && (
+                occursin("different squarefree parts", e.msg) ||
+                    (
+                    occursin("transcendental constants, but the constant field was fixed", e.msg) &&
+                        !has_param(f, string(x))
+                )
+            ) &&
+                !OPAQUE_CONST_RADICALS[]
             r = integrate_opaque_sqrts(f, x; build = build, lift = lift, verify = verify)
             r === nothing || return r
         end
@@ -590,8 +620,12 @@ end
 # a radical of a constant with a parameter (√(-1/n²)), which the tower takes as an opaque constant, or of a negative
 # rational number (√(-1/4): ∫ sin(a + √(-1/4) log x)² had 1/(1/4 + √(-1/4)²) = 1/0 in its answer, not refused)
 has_opaque_radical(t, xk::String) = safe_iscall(t) && !isempty(arguments(t)) &&
-    ((rp = radical_parts(t); rp !== nothing && !has_x(rp[2], xk) &&
-      (has_param(rp[2], xk) || (r = leaf_rational(rp[2]); r !== nothing && r < 0))) || any(a -> has_opaque_radical(a, xk), arguments(t)))
+    (
+    (
+        rp = radical_parts(t); rp !== nothing && !has_x(rp[2], xk) &&
+            (has_param(rp[2], xk) || (r = leaf_rational(rp[2]); r !== nothing && r < 0))
+    ) || any(a -> has_opaque_radical(a, xk), arguments(t))
+)
 # step HZ: |G| > 10⁸ max(1, |f|) at two of three generic points where f is finite (parameters at the fixed
 # values of `numeric_evaluator`); false when G cannot be evaluated
 function hidden_zero(f, G, xk::String)
@@ -604,15 +638,15 @@ function hidden_zero(f, G, xk::String)
             continue
         end
         isfinite(fv) || continue
-        (!isfinite(gv) || abs(gv) > 1e8 * max(1.0, abs(fv))) && (big += 1)
+        (!isfinite(gv) || abs(gv) > 1.0e8 * max(1.0, abs(fv))) && (big += 1)
     end
-    big >= 2
+    return big >= 2
 end
 # the integral of g, from a step that only rescales or shifts (steps IT, SL), at the depth of the caller: ∫ c g
 # and ∫ g(e + f x) get the outermost call's fallbacks (steps RK, HT, RM) as ∫ g does
 function as_outer(fn)
     RISCH_DEPTH[] -= 1
-    try
+    return try
         fn()
     finally
         RISCH_DEPTH[] += 1
@@ -643,7 +677,7 @@ function integrate_big_power(f, x, build, lift)
     d = (r = leaf_rational(a); r === nothing ? mk(bd, :*, a, cterm(bd, Q(n + 1))) : cterm(bd, Q(r) * (n + 1)))
     G = mk(bd, :/, mk(bd, :^, B, cterm(bd, Q(n + 1))), d)
     K = Any[fs[i] for i in eachindex(fs) if i != ip[1]]
-    isempty(K) ? G : mk(bd, :*, K..., G)
+    return isempty(K) ? G : mk(bd, :*, K..., G)
 end
 
 function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -691,8 +725,10 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
         c, g, bd = cg
         G = as_outer(() -> risch_integrate(g, x; build = build, lift = lift, verify = verify))
         leaf_rational(c) == 1 && return G
-        G isa IntegralWithRootSums && return IntegralWithRootSums(mk(bd, :*, c, G.elementary),
-                                                                 Any[ScaledRootSum(c, rs) for rs in G.rootsums], G.var)
+        G isa IntegralWithRootSums && return IntegralWithRootSums(
+            mk(bd, :*, c, G.elementary),
+            Any[ScaledRootSum(c, rs) for rs in G.rootsums], G.var
+        )
         return mk(bd, :*, c, G)
     end
     g = constant_radicands(f, x, xk, build, lift)      # √(sin²x + cos²x) = √1 (step KR)
@@ -732,8 +768,10 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
     r === nothing || return r
     g = expand_trig_shifts(f, x, xk, build, lift)      # sin(v + a) = sin v cos a + cos v sin a (step TS2)
     g === nothing || return risch_integrate(g, x; build = build, lift = lift, verify = verify)
-    has_op(f, :acot) && return risch_integrate(rewrite_acot(f, x, build, lift), x; build = build, lift = lift,
-                                               verify = verify)     # acot(u) = atan(1/u) (step AC)
+    has_op(f, :acot) && return risch_integrate(
+        rewrite_acot(f, x, build, lift), x; build = build, lift = lift,
+        verify = verify
+    )     # acot(u) = atan(1/u) (step AC)
     if has_invhyp(f, xk)
         # asinh(c x): y = c x first (step AL); then derivative-divides (∫ asinh(x)/√(1 + x²) = asinh(x)²/2, step
         # US) and A·L by parts (∫ asinh x = x asinh x - √(x² + 1), step AP), so the answer keeps L; else
@@ -823,8 +861,10 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
         a1 = unit_circle_radicand(f, x, rads, xk; build = build, lift = lift)
         if a1 !== nothing
             try
-                return integrate_arcsin(f, x, a1[1]; sK = a1[2], radicand = a1[3], build = build, lift = lift,
-                                        verify = verify)
+                return integrate_arcsin(
+                    f, x, a1[1]; sK = a1[2], radicand = a1[3], build = build, lift = lift,
+                    verify = verify
+                )
             catch e
                 e isa RischNotImplemented || rethrow()
             end
@@ -833,7 +873,7 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
     # one radicand with i written as √-1, no parameter (1 + √-1 x, which step PR does not see: i as the symbol I is
     # a parameter there): step LC
     if !isempty(rads) && all(((_, u),) -> string(u) == string(rads[1][2]), rads) && has_imag_unit(rads[1][2]) &&
-       !has_param(rads[1][2], xk)
+            !has_param(rads[1][2], xk)
         r = try
             T, el = build_tower(rads[1][2], xk)
             (isempty(T.levels) && is_complex_field(ctype(T))) ?
@@ -954,8 +994,10 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
         # a radicand of degree 3 or 4 in tan L with a parameter (cot² √(a + b tan² + c tan⁴), Rubi 4.3.9: elliptic in
         # general): step TQ's answer or refusal is final (in y = d + e x, steps US and MR worked over ℚ(a, …, e) for
         # minutes; with numbers, step TQ's t decides, the hyperelliptic Jacobian test)
-        if !has_imag_unit(f) && any(((e, u),) -> tan_linear_radicand(e, u, f, x; deg = 3) ||
-                                                 tan_linear_radicand(e, u, f, x; deg = 4), rads)
+        if !has_imag_unit(f) && any(
+                ((e, u),) -> tan_linear_radicand(e, u, f, x; deg = 3) ||
+                    tan_linear_radicand(e, u, f, x; deg = 4), rads
+            )
             r = try
                 integrate_tan_radicals(f, x; build = build, lift = lift, verify = verify)
             catch e
@@ -1034,9 +1076,11 @@ function integrate_direct(f, x; build = nothing, lift = nothing, verify::Bool = 
         r === nothing || return r
     end
     T, el = build_tower(f, xk)
-    bd = Builder(build === nothing ? auto_build(f, x) : build,
-                 lift === nothing ? auto_lift(f, x) : lift, x, T.consts)
-    try
+    bd = Builder(
+        build === nothing ? auto_build(f, x) : build,
+        lift === nothing ? auto_lift(f, x) : lift, x, T.consts
+    )
+    return try
         integrate_built(T, el, bd, verify)
     catch e
         # the structure-theorem arguments behind some decisions are for exp/log towers only (TA)
@@ -1067,7 +1111,7 @@ function integrate_complex_parts(T::Tower, el, bd::Builder, verify::Bool, pos)
         G isa IntegralWithRootSums && append!(rss, isim ? Any[ScaledRootSum(bd.lift(im), r) for r in G.rootsums] : G.rootsums)
     end
     E = isempty(terms) ? bd.lift(0) : length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
-    isempty(rss) ? E : IntegralWithRootSums(E, rss, string(bd.x))
+    return isempty(rss) ? E : IntegralWithRootSums(E, rss, string(bd.x))
 end
 
 # a real part (σ-invariant) over the real field: ℚ for ℚ(i), ℚ(t₁, …) for ℚ(i)(t₁, …) with real generators, in a
@@ -1082,7 +1126,7 @@ function integrate_real_over_q(T::Tower, kinds, w, bd::Builder, verify::Bool, po
     T2 = change_constants(T, RC, φ)
     w2 = change_constants(T, T2, w, φ)
     ok[] || return nothing
-    integrate_built(T2, w2, bd, verify; pos = pos)
+    return integrate_built(T2, w2, bd, verify; pos = pos)
 end
 
 # integrate an element of a built tower and return the term (base variable printed as bd.x)
@@ -1117,9 +1161,11 @@ function integrate_built(T::Tower, el, bd::Builder, verify::Bool; pos = nothing)
         end
         isrs(q) = q isa TowerRootSum || q isa BaseRootSum
         any(isrs, res.quads) || return to_term(bd, T, res)
-        rss = Any[q isa BaseRootSum ?
-                  (ctype(T) === Q ? RootSum{Q}(q.rs.poly, q.rs.W, string(bd.x), bd.x) : base_term_rootsum(bd, q.rs)) :
-                  TermRootSum(bd, T, q) for q in res.quads if isrs(q)]
+        rss = Any[
+            q isa BaseRootSum ?
+                (ctype(T) === Q ? RootSum{Q}(q.rs.poly, q.rs.W, string(bd.x), bd.x) : base_term_rootsum(bd, q.rs)) :
+                TermRootSum(bd, T, q) for q in res.quads if isrs(q)
+        ]
         el_part = ElemIntegral(res.v, res.logs, res.atans, Any[q for q in res.quads if !isrs(q)])
         return with_rootsums(bd, to_term(bd, T, el_part), rss)
     end
@@ -1127,9 +1173,12 @@ function integrate_built(T::Tower, el, bd::Builder, verify::Bool; pos = nothing)
     res = integrate_rational(F)
     if !isempty(res.unresolved)
         C = ctype(T)
-        (C === Q || rational_tfield(C)) || throw(RischNotImplemented(
-            "the logarithmic part has residues of degree > 2 over the constant field $C " *
-            "(RootSum is implemented over ℚ and ℚ(t₁, …) only)"))
+        (C === Q || rational_tfield(C)) || throw(
+            RischNotImplemented(
+                "the logarithmic part has residues of degree > 2 over the constant field $C " *
+                    "(RootSum is implemented over ℚ and ℚ(t₁, …) only)"
+            )
+        )
         rss = RootSum[]                 # algebraic residues of degree > 2: RootSum
         for (rest, R, D) in res.unresolved
             append!(rss, root_sums(rest, R, D, string(bd.x); arg = bd.x))
@@ -1147,16 +1196,16 @@ function integrate_built(T::Tower, el, bd::Builder, verify::Bool; pos = nothing)
         verify && !check_result(res, F) &&
             throw(RischError("internal check failed: derivative of the result (real log form) differs from the integrand"))
     end
-    to_term(bd, res)
+    return to_term(bd, res)
 end
 
 # --- iterated integrals (step IT) ----------------------------------------------------
 # a leaf that is a symbol (not a number, e or π)
 has_symbol(t) = safe_iscall(t) && !isempty(arguments(t)) ? any(has_symbol, arguments(t)) :
-                (leaf_rational(t) === nothing && !is_e_const(t) && !(string(t) in ("pi", "π")))
+    (leaf_rational(t) === nothing && !is_e_const(t) && !(string(t) in ("pi", "π")))
 # a root c^(p/q) with q > 2 of a constant (2^(1/4) from step CS): the constant fields hold square roots only
 has_high_root(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-                   ((rp = radical_parts(t); rp !== nothing && denominator(rp[1]) > 2) || any(has_high_root, arguments(t)))
+    ((rp = radical_parts(t); rp !== nothing && denominator(rp[1]) > 2) || any(has_high_root, arguments(t)))
 # f = c·g with c ≠ 1 the product of the factors of f (numerator and denominator of a top-level
 # product or quotient) that are free of x but contain a symbol or a root c^(p/q), q > 2: (c, g, builder), or nothing
 function split_free_factor(f, x, xk::String, build, lift)
@@ -1166,10 +1215,10 @@ function split_free_factor(f, x, xk::String, build, lift)
     n in (:*, :/) || return nothing
     # (nested products flattened: (√d √(sec x)) (b^(5/2) tan(x)^(5/2)) from step RK, as Expr writes it)
     factors(t) = (safe_iscall(t) && !isempty(arguments(t)) && opname(operation(t)) === :*) ?
-                 Any[s for a in arguments(t) for s in factors(a)] : Any[t]
+        Any[s for a in arguments(t) for s in factors(a)] : Any[t]
     isquo(t) = safe_iscall(t) && length(arguments(t)) == 2 && opname(operation(t)) === :/
     if n === :* && (fs = factors(f); count(t -> leaf_rational(t) === nothing, fs) == 1) &&
-       isquo(fs[findfirst(t -> leaf_rational(t) === nothing, fs)])
+            isquo(fs[findfirst(t -> leaf_rational(t) === nothing, fs)])
         # k·(p/q) with k rational (-1·(p/q) from step LS's split of a difference, SymPy #27374): as k p/q. (Not
         # deeper: a quotient beside other factors stays whole, so that step RM's merged call keeps its route)
         qt = fs[findfirst(t -> leaf_rational(t) === nothing, fs)]
@@ -1177,8 +1226,8 @@ function split_free_factor(f, x, xk::String, build, lift)
         dens = Any[factors(arguments(qt)[2])...]
     else
         nums, dens = n === :* ? (factors(f), Any[]) :
-                     length(arguments(f)) == 2 ? (Any[factors(arguments(f)[1])...], Any[factors(arguments(f)[2])...]) :
-                     return nothing
+            length(arguments(f)) == 2 ? (Any[factors(arguments(f)[1])...], Any[factors(arguments(f)[2])...]) :
+            return nothing
     end
     # (also a factor with π or ℯ, √π: beside √2, which fixes the constant field to ℚ(√2), π cannot be a new
     # constant; SymPy #27374)
@@ -1202,7 +1251,7 @@ function split_free_factor(f, x, xk::String, build, lift)
         r = rational_const(el.num.c[1] / el.den.c[1])
         r === nothing || (c = bd.lift(r))
     end
-    (c, g, bd)
+    return (c, g, bd)
 end
 
 # ∫ (E + Σ RootSums) dy for an `IntegralWithRootSums` (e.g. the second integral of
@@ -1235,7 +1284,7 @@ complex_factor(s::ScaledRootSum) = has_imag_unit(s.factor) || complex_factor(s.r
 # steps RK, HT for a radical refused for its radicand, or nothing
 # step HS for sinᵖ cosʳ, through Expr when the term type has no ₂F₁ (SymEngine)
 function trig_symbolic_or_fallback(f, x; build, lift, verify::Bool)
-    try
+    return try
         try_trig_symbolic(f, x; build = build, lift = lift, verify = verify)
     catch e
         (e isa MethodError && any(fn -> e.f === fn, SPECIAL_FNS) && !(f isa Expr)) || rethrow()
@@ -1260,7 +1309,7 @@ function integrate_xl(gσ, x; build, lift, verify::Bool)
         scale_answer(bk, g2[2], risch_integrate(g2[1], x; build = build, lift = lift, verify = verify))
     end
     bd = Builder(build === nothing ? auto_build(g, x) : build, lift === nothing ? auto_lift(g, x) : lift, x)
-    scale_answer(bd, σ, F)
+    return scale_answer(bd, σ, F)
 end
 
 function radicand_fallbacks(f, x; build, lift, verify::Bool)
@@ -1269,16 +1318,16 @@ function radicand_fallbacks(f, x; build, lift, verify::Bool)
     gK === nothing && return radicand_fallbacks(f, nothing, x; build = build, lift = lift, verify = verify)
     r = radicand_fallbacks(f, gK[1], x; build = build, lift = lift, verify = verify)
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
-    r === nothing ? nothing : scale_answer(bd, gK[2], r)
+    return r === nothing ? nothing : scale_answer(bd, gK[2], r)
 end
 # (g: f with step RK's split, or nothing)
 function radicand_fallbacks(f, g, x; build, lift, verify::Bool)
     @nospecialize f g x
     r = g === nothing ? nothing : try
-        risch_integrate(g, x; build = build, lift = lift, verify = verify)
+            risch_integrate(g, x; build = build, lift = lift, verify = verify)
     catch e
-        e isa RischNotImplemented || rethrow()
-        nothing
+            e isa RischNotImplemented || rethrow()
+            nothing
     end
     r === nothing || return r
     h = g === nothing ? f : g
@@ -1312,25 +1361,29 @@ function radicand_fallbacks(f, g, x; build, lift, verify::Bool)
         (e isa RischNotImplemented || (cx && e isa RischError && startswith(e.msg, "a non-real constant"))) || rethrow()
         nothing
     end
-    (r !== nothing || tq1) ? r : tq()
+    return (r !== nothing || tq1) ? r : tq()
 end
 
 function subst_answer(F, back, bd::Builder)
     F isa IntegralWithRootSums || return back(F)
     rss = Any[rootsum_subst(r, back, bd) for r in F.rootsums]
     any(isnothing, rss) && return nothing
-    IntegralWithRootSums(back(F.elementary), rss, F.var)
+    return IntegralWithRootSums(back(F.elementary), rss, F.var)
 end
 rootsum_subst(r::TermRootSum, back, bd::Builder) =
-    TermRootSum(r.poly, Any[c === nothing ? nothing : c isa Tuple ? map(t -> t === nothing ? nothing : back(t), c) : back(c)
-                            for c in r.coeffs], r.var, r.pterms)
+    TermRootSum(
+    r.poly, Any[
+        c === nothing ? nothing : c isa Tuple ? map(t -> t === nothing ? nothing : back(t), c) : back(c)
+            for c in r.coeffs
+    ], r.var, r.pterms
+)
 function rootsum_subst(r::ScaledRootSum, back, bd::Builder)
     s = rootsum_subst(r.rs, back, bd)
-    s === nothing ? nothing : ScaledRootSum(back(r.factor), s)
+    return s === nothing ? nothing : ScaledRootSum(back(r.factor), s)
 end
 function rootsum_subst(r::RootSum{C}, back, bd::Builder) where {C}
     a = back(r.arg === nothing ? bd.x : r.arg)
-    RootSum{C}(r.poly, r.W, safe_iscall(a) ? "($a)" : string(a), a)
+    return RootSum{C}(r.poly, r.W, safe_iscall(a) ? "($a)" : string(a), a)
 end
 rootsum_subst(r, back, bd::Builder) = nothing
 
@@ -1341,15 +1394,17 @@ function add_answers(bd::Builder, Fs, xk::String)
     els = isempty(nz) ? els[1:1] : nz
     E = length(els) == 1 ? els[1] : mk(bd, :+, els...)
     any(F -> F isa IntegralWithRootSums, Fs) || return E
-    IntegralWithRootSums(E, Any[rs for F in Fs if F isa IntegralWithRootSums for rs in F.rootsums], xk)
+    return IntegralWithRootSums(E, Any[rs for F in Fs if F isa IntegralWithRootSums for rs in F.rootsums], xk)
 end
 
 has_leaf(t, yk::String) = safe_iscall(t) && !isempty(arguments(t)) ? any(a -> has_leaf(a, yk), arguments(t)) :
-                          string(t) == yk
+    string(t) == yk
 depends_on(rs::RootSum, yk::String) = rs.var == yk || (rs.arg !== nothing && has_leaf(rs.arg, yk))
 depends_on(rs::TermRootSum, yk::String) =
-    rs.var == yk || any(c -> c !== nothing && (c isa Tuple ? any(t -> t !== nothing && has_leaf(t, yk), c) : has_leaf(c, yk)),
-                        rs.coeffs) || (rs.pterms !== nothing && any(t -> has_leaf(t, yk), rs.pterms))
+    rs.var == yk || any(
+    c -> c !== nothing && (c isa Tuple ? any(t -> t !== nothing && has_leaf(t, yk), c) : has_leaf(c, yk)),
+    rs.coeffs
+) || (rs.pterms !== nothing && any(t -> has_leaf(t, yk), rs.pterms))
 depends_on(s::ScaledRootSum, yk::String) = has_leaf(s.factor, yk) || depends_on(s.rs, yk)
 
 function risch_integrate(F::IntegralWithRootSums, y; build = nothing, lift = nothing, verify::Bool = true)
@@ -1360,16 +1415,19 @@ function risch_integrate(F::IntegralWithRootSums, y; build = nothing, lift = not
             push!(scaled, ScaledRootSum(y, rs))                # ∂/∂y (y·RS) = RS
         elseif rs isa ScaledRootSum && !depends_on(rs.rs, yk)   # c(y)·RS: (∫ c dy)·RS
             nf = risch_integrate(rs.factor, y; build = build, lift = lift, verify = verify)
-            nf isa IntegralWithRootSums && throw(RischNotImplemented(
-                "integrating a RootSum times a factor whose integral is a RootSum"))
+            nf isa IntegralWithRootSums && throw(
+                RischNotImplemented(
+                    "integrating a RootSum times a factor whose integral is a RootSum"
+                )
+            )
             push!(scaled, ScaledRootSum(nf, rs.rs))
         else
             throw(RischNotImplemented("integrating a RootSum whose roots or logarithms depend on $yk"))
         end
     end
     E = risch_integrate(F.elementary, y; build = build, lift = lift, verify = verify)
-    E isa IntegralWithRootSums ? IntegralWithRootSums(E.elementary, vcat(E.rootsums, scaled), yk) :
-                                 IntegralWithRootSums(E, scaled, yk)
+    return E isa IntegralWithRootSums ? IntegralWithRootSums(E.elementary, vcat(E.rootsums, scaled), yk) :
+        IntegralWithRootSums(E, scaled, yk)
 end
 
 # the elementary part with RootSums; RootSums written out as terms (step PQ) join the elementary part
@@ -1377,7 +1435,7 @@ function with_rootsums(bd::Builder, E, rss)
     ts = Any[r for r in rss if !(r isa TermRootSum || r isa RootSum)]
     rs = Any[r for r in rss if r isa TermRootSum || r isa RootSum]
     isempty(ts) || (E = mk(bd, :+, E, ts...))
-    isempty(rs) ? E : IntegralWithRootSums(E, rs, string(bd.x))
+    return isempty(rs) ? E : IntegralWithRootSums(E, rs, string(bd.x))
 end
 
 # step TS2: a trigonometric or hyperbolic function of v + c, c free of x with parameters (sin(x + a)):
@@ -1387,8 +1445,10 @@ const SHIFT_TRIG = (:sin, :cos, :tan, :cot, :sec, :csc, :sinh, :cosh, :tanh, :co
 function expand_trig_shifts(f, x, xk::String, build, lift)
     @nospecialize f x
     has_shift(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-        ((opname(operation(t)) in SHIFT_TRIG && length(arguments(t)) == 1 && shift_split(arguments(t)[1], xk) !== nothing) ||
-         any(has_shift, arguments(t)))
+        (
+        (opname(operation(t)) in SHIFT_TRIG && length(arguments(t)) == 1 && shift_split(arguments(t)[1], xk) !== nothing) ||
+            any(has_shift, arguments(t))
+    )
     has_shift(f) || return nothing
     b = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     function rw(t)
@@ -1406,17 +1466,17 @@ function expand_trig_shifts(f, x, xk::String, build, lift)
         cc, sc = kπ !== nothing ? exact_cos_sin(b, kπ) : (b.build(OPS_HYP[Cs], c), b.build(OPS_HYP[S], c))
         sn = mk(b, :+, mk(b, :*, sv, cc), mk(b, :*, cv, sc))                      # sin(v + c)
         cs = hyp ? mk(b, :+, mk(b, :*, cv, cc), mk(b, :*, sv, sc)) :            # cosh(v + c)
-                   mk(b, :+, mk(b, :*, cv, cc), mk(b, :*, b.lift(-1), sv, sc))  # cos(v + c)
+            mk(b, :+, mk(b, :*, cv, cc), mk(b, :*, b.lift(-1), sv, sc))  # cos(v + c)
         n in (:sin, :sinh) && return sn
         n in (:cos, :cosh) && return cs
         n in (:tan, :tanh) && return mk(b, :/, sn, cs)
         n in (:cot, :coth) && return mk(b, :/, cs, sn)
         n in (:sec, :sech) && return mk(b, :/, b.lift(1), cs)
-        mk(b, :/, b.lift(1), sn)
+        return mk(b, :/, b.lift(1), sn)
     end
-    rw(f)
+    return rw(f)
 end
-const OPS_HYP = Dict{Symbol,Function}(:sin => sin, :cos => cos, :sinh => sinh, :cosh => cosh)
+const OPS_HYP = Dict{Symbol, Function}(:sin => sin, :cos => cos, :sinh => sinh, :cosh => cosh)
 
 # step TD: a trigonometric or hyperbolic argument c·(v + e) with x in v, c free of x, and a parameter shift e,
 # distributed to c v + c e, so that steps SL and TS2 see the shift (sin(a τ) sin(a (t - τ)): in the tower, exp(i a
@@ -1437,11 +1497,13 @@ function distribute_trig_args(f, x, xk::String, build, lift)
                 return nothing
             end
         end
-        (s === nothing || isempty(cs)) ? nothing : (cs, s)
+        return (s === nothing || isempty(cs)) ? nothing : (cs, s)
     end
     has_it(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-        ((opname(operation(t)) in SHIFT_TRIG && length(arguments(t)) == 1 && split_prod(arguments(t)[1]) !== nothing) ||
-         any(has_it, arguments(t)))
+        (
+        (opname(operation(t)) in SHIFT_TRIG && length(arguments(t)) == 1 && split_prod(arguments(t)[1]) !== nothing) ||
+            any(has_it, arguments(t))
+    )
     has_it(f) || return nothing
     b = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     function rw(t)
@@ -1456,9 +1518,9 @@ function distribute_trig_args(f, x, xk::String, build, lift)
             neg = n === :- && (j > 1 || length(arguments(s)) == 1)
             push!(ts, mk(b, :*, (neg ? Any[b.lift(-1)] : Any[])..., cs..., a))
         end
-        term_rebuild(b, t, Any[length(ts) == 1 ? ts[1] : mk(b, :+, ts...)])
+        return term_rebuild(b, t, Any[length(ts) == 1 ? ts[1] : mk(b, :+, ts...)])
     end
-    rw(f)
+    return rw(f)
 end
 
 # step SL: every trigonometric or hyperbolic argument with x is r·(e + f x), r rational, one of them with a
@@ -1486,7 +1548,7 @@ function integrate_linear_shift(f, x; build = nothing, lift = nothing, verify::B
         end
         # (and inverse functions and log of such terms: x² atan(c + (1 + ic) tan(bx + a)), SymPy #26509)
         (n in (:+, :-, :*, :/, :^, :sqrt, :cbrt, :atan, :acot, :asin, :acos, :log) || !has_x(t, xk)) || return false
-        all(collect_args, arguments(t))
+        return all(collect_args, arguments(t))
     end
     collect_args(f) || return nothing
     j = findfirst(a -> (sp = shift_split(a, xk); sp !== nothing && pi_multiple(sp[2]) === nothing), args)
@@ -1497,7 +1559,7 @@ function integrate_linear_shift(f, x; build = nothing, lift = nothing, verify::B
     (pp === nothing || !haskey(pp, 1) || !haskey(pp, 0) || maximum(keys(pp)) != 1) && return nothing
     a, b = pp[1], pp[0]
     # the ratio of each argument to L: a rational constant
-    ratio = Dict{String,Q}()
+    ratio = Dict{String, Q}()
     for u in args
         haskey(ratio, string(u)) && continue
         T, el = try
@@ -1516,11 +1578,11 @@ function integrate_linear_shift(f, x; build = nothing, lift = nothing, verify::B
     function walk(t)
         isnode(t) || return string(t) == xk ? X : t
         if (opname(operation(t)) in SHIFT_TRIG || opname(operation(t)) === :exp) && length(arguments(t)) == 1 &&
-           haskey(ratio, string(arguments(t)[1]))
+                haskey(ratio, string(arguments(t)[1]))
             r = ratio[string(arguments(t)[1])]
             return term_rebuild(bd, t, Any[isone(r) ? y : mk(bd, :*, cterm(bd, r), y)])
         end
-        term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
+        return term_rebuild(bd, t, Any[walk(s) for s in arguments(t)])
     end
     g = mk(bd, :*, mk(bd, :^, a, bd.lift(-1)), walk(f))
     LINEAR_SHIFT[] = true
@@ -1530,7 +1592,7 @@ function integrate_linear_shift(f, x; build = nothing, lift = nothing, verify::B
         LINEAR_SHIFT[] = false
     end
     back(t) = isnode(t) ? term_rebuild(bd, t, Any[back(s) for s in arguments(t)]) : (string(t) == xk ? L : t)
-    subst_answer(G, back, bd)
+    return subst_answer(G, back, bd)
 end
 # step HL: hyperbolic functions of k·log(u), k ∈ ℚ, written with s = uᵏ (= exp(k log u), on the principal branch too):
 # cosh = (s + 1/s)/2, sinh = (s - 1/s)/2, and their quotients; first sech(A)^e = cosh(A)^(-e) (cosh A > 0 for real A),
@@ -1538,8 +1600,10 @@ end
 # f rewritten so, or nothing.
 const HL_HYP = (:sinh, :cosh, :tanh, :coth, :sech, :csch)
 has_op_in_hl(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-    ((opname(operation(t)) in HL_HYP && any(a -> safe_iscall(a) && (opname(operation(a)) === :log || has_op_log(a)), arguments(t))) ||
-     any(has_op_in_hl, arguments(t)))
+    (
+    (opname(operation(t)) in HL_HYP && any(a -> safe_iscall(a) && (opname(operation(a)) === :log || has_op_log(a)), arguments(t))) ||
+        any(has_op_in_hl, arguments(t))
+)
 has_op_log(t) = safe_iscall(t) && !isempty(arguments(t)) && (opname(operation(t)) === :log || any(has_op_log, arguments(t)))
 function rewrite_hyp_log(f, x, build, lift)
     @nospecialize f x
@@ -1553,13 +1617,13 @@ function rewrite_hyp_log(f, x, build, lift)
             if r !== nothing
                 k *= Q(r)^e
             elseif u === nothing && e == 1 && safe_iscall(t) && opname(operation(t)) === :log && length(arguments(t)) == 1 &&
-                   has_x(arguments(t)[1], xk)
+                    has_x(arguments(t)[1], xk)
                 u = arguments(t)[1]
             else
                 return nothing
             end
         end
-        u === nothing ? nothing : (k, u)
+        return u === nothing ? nothing : (k, u)
     end
     changed = false
     function rw(t)
@@ -1568,7 +1632,7 @@ function rewrite_hyp_log(f, x, build, lift)
         n = opname(operation(t))
         rp = radical_parts(t)
         if rp !== nothing && safe_iscall(rp[2]) && opname(operation(rp[2])) === :sech && length(arguments(rp[2])) == 1 &&
-           klog(arguments(rp[2])[1]) !== nothing
+                klog(arguments(rp[2])[1]) !== nothing
             changed = true
             return rw(mk(bd, :^, mk(bd, :cosh, arguments(rp[2])[1]), cterm(bd, -rp[1])))
         end
@@ -1582,13 +1646,13 @@ function rewrite_hyp_log(f, x, build, lift)
                 Sp = mk(bd, :*, h, mk(bd, :+, s, mk(bd, :^, s, bd.lift(-1))))
                 Sm = mk(bd, :*, h, mk(bd, :+, s, mk(bd, :*, bd.lift(-1), mk(bd, :^, s, bd.lift(-1)))))
                 return n === :cosh ? Sp : n === :sinh ? Sm : n === :tanh ? mk(bd, :/, Sm, Sp) :
-                       n === :coth ? mk(bd, :/, Sp, Sm) : n === :sech ? mk(bd, :/, bd.lift(1), Sp) : mk(bd, :/, bd.lift(1), Sm)
+                    n === :coth ? mk(bd, :/, Sp, Sm) : n === :sech ? mk(bd, :/, bd.lift(1), Sp) : mk(bd, :/, bd.lift(1), Sm)
             end
         end
-        term_rebuild(bd, t, Any[rw(a) for a in args])
+        return term_rebuild(bd, t, Any[rw(a) for a in args])
     end
     g = rw(f)
-    changed ? g : nothing
+    return changed ? g : nothing
 end
 
 # step EK: exp(u) with u = p(y) + q, q ≠ 0 free of y (u a polynomial in y over the parameters): exp(q) exp(p(y)), so
@@ -1621,10 +1685,10 @@ function split_exp_constants(f, x, build, lift)
                 return mk(bd, :*, mk(bd, :exp, q), mk(bd, :exp, p))
             end
         end
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
     g = rw(f)
-    changed ? g : nothing
+    return changed ? g : nothing
 end
 
 # step XA: x^(r + L), r ≠ 0 rational and L free of x with a parameter, is x^r x^L (exactly: exp is a homomorphism).
@@ -1635,10 +1699,12 @@ function split_power_rational_part(f, x)
     xs = x isa Symbol ? x : Symbol(string(x))
     xk = string(xs)
     num(e) = e isa Integer ? Rational{BigInt}(e) : e isa Rational ? Rational{BigInt}(e) :
-             (e isa Expr && e.head === :call && length(e.args) == 3 && e.args[1] in (:/, ://) &&
-              (a = num(e.args[2]); b = num(e.args[3]); a !== nothing && b !== nothing && !iszero(b))) ? a / b :
-             (e isa Expr && e.head === :call && length(e.args) == 2 && e.args[1] === :- && (a = num(e.args[2]); a !== nothing)) ? -a :
-             nothing
+        (
+            e isa Expr && e.head === :call && length(e.args) == 3 && e.args[1] in (:/, ://) &&
+            (a = num(e.args[2]); b = num(e.args[3]); a !== nothing && b !== nothing && !iszero(b))
+        ) ? a / b :
+        (e isa Expr && e.head === :call && length(e.args) == 2 && e.args[1] === :- && (a = num(e.args[2]); a !== nothing)) ? -a :
+        nothing
     # (r, L) with e = r + L, L nothing when e is a number
     function lin(e)
         v = num(e)
@@ -1663,14 +1729,14 @@ function split_power_rational_part(f, x)
                 return (c * r1, L1 === nothing ? nothing : Expr(:call, :*, c, L1))
             end
         end
-        (Rational{BigInt}(0), e)
+        return (Rational{BigInt}(0), e)
     end
     changed = false
     function rw(e)
         e isa Expr || return e
         args = Any[rw(a) for a in e.args]
         if e.head === :call && args[1] === :^ && length(args) == 3 && args[2] === xs && !has_x(args[3], xk) &&
-           has_param(args[3], xk)
+                has_param(args[3], xk)
             (r, L) = lin(args[3])
             if L !== nothing && !iszero(r)
                 changed = true
@@ -1678,10 +1744,10 @@ function split_power_rational_part(f, x)
                 return Expr(:call, :*, Expr(:call, :^, xs, rq), Expr(:call, :^, xs, L))
             end
         end
-        Expr(e.head, args...)
+        return Expr(e.head, args...)
     end
     g = rw(f)
-    changed ? g : nothing
+    return changed ? g : nothing
 end
 
 # step XK: a factor (c V)^s of f with s free of x and not a number (a symbolic power), c the factors of its base free
@@ -1713,7 +1779,7 @@ function split_symbolic_power_content(f, x, build, lift)
         push!(gs, pw(t, k))
     end
     isempty(Ks) && return nothing
-    (prod_term(gs), prod_term(Ks))
+    return (prod_term(gs), prod_term(Ks))
 end
 
 
@@ -1738,16 +1804,24 @@ function integrate_opaque_sqrts(f, x; build = nothing, lift = nothing, verify::B
         ev = numeric_evaluator(xk, f)
         n = 0
         for x0 in (0.37, 0.83, 1.29, -0.61)
-            fv = try ev(f, x0) catch; continue end
+            fv = try
+                ev(f, x0)
+            catch
+                continue
+            end
             isfinite(fv) || continue
-            h = 1e-6 * max(1.0, abs(x0))
-            dF = try (F(x0 + h) - F(x0 - h)) / (2h) catch; return nothing end
-            abs(dF - fv) <= 1e-5 * max(1.0, abs(fv)) || return nothing
+            h = 1.0e-6 * max(1.0, abs(x0))
+            dF = try
+                (F(x0 + h) - F(x0 - h)) / (2h)
+            catch
+                return nothing
+            end
+            abs(dF - fv) <= 1.0e-5 * max(1.0, abs(fv)) || return nothing
             (n += 1) == 2 && break
         end
         return F
     end
-    (numeric_antiderivative(f, F, xk) && !hidden_zero(f, F, xk)) ? F : nothing
+    return (numeric_antiderivative(f, F, xk) && !hidden_zero(f, F, xk)) ? F : nothing
 end
 
 # an element of a constant field (ℚ, ℚ(i), parameter fractions over them) that is rational, else nothing
@@ -1766,7 +1840,7 @@ function shift_split(u, xk::String)
         push!(has_x(a, xk) ? vs : cs, (a, sg))
     end
     (isempty(vs) || isempty(cs) || !(any(((c, _),) -> has_param(c, xk), cs) || pi_multiple(cs) !== nothing)) && return nothing
-    vs, cs
+    return vs, cs
 end
 # Σ cs = r·π with r rational, 12r an integer, and an exact cos, sin (multiples of π/6, π/4): 12r, else nothing
 function pi_multiple(cs)
@@ -1776,24 +1850,26 @@ function pi_multiple(cs)
     catch
         return nothing
     end
-    (isfinite(real(v)) && abs(imag(v)) < 1e-12) || return nothing
+    (isfinite(real(v)) && abs(imag(v)) < 1.0e-12) || return nothing
     k = round(Int, 12 * real(v))
-    (abs(12 * real(v) - k) < 1e-9 && (k % 2 == 0 || k % 3 == 0)) || return nothing
-    k
+    (abs(12 * real(v) - k) < 1.0e-9 && (k % 2 == 0 || k % 3 == 0)) || return nothing
+    return k
 end
 # (cos, sin) of kπ/12 (k even or a multiple of 3) as terms q·√s
 function exact_cos_sin(b::Builder, k::Int)
     d = mod(15 * k, 360)
-    base = Dict(0 => ((1, 1), (0, 1)), 30 => ((1 // 2, 3), (1 // 2, 1)), 45 => ((1 // 2, 2), (1 // 2, 2)),
-                60 => ((1 // 2, 1), (1 // 2, 3)), 90 => ((0, 1), (1, 1)))
+    base = Dict(
+        0 => ((1, 1), (0, 1)), 30 => ((1 // 2, 3), (1 // 2, 1)), 45 => ((1 // 2, 2), (1 // 2, 2)),
+        60 => ((1 // 2, 1), (1 // 2, 3)), 90 => ((0, 1), (1, 1))
+    )
     q = d ÷ 90                                          # quadrant: rotate by 90° q times
     (cq, sq) = base[d - 90q]
     for _ in 1:q
         cq, sq = ((-sq[1], sq[2]), cq)
     end
     t((r, sv)) = iszero(r) ? b.lift(0) : isone(sv) ? cterm(b, Q(r)) :
-                 isone(r) ? mk(b, :sqrt, b.lift(sv)) : mk(b, :*, cterm(b, Q(r)), mk(b, :sqrt, b.lift(sv)))
-    t(cq), t(sq)
+        isone(r) ? mk(b, :sqrt, b.lift(sv)) : mk(b, :*, cterm(b, Q(r)), mk(b, :sqrt, b.lift(sv)))
+    return t(cq), t(sq)
 end
 
 # f is a polynomial in x with coefficients involving the radicals of radicand ut only (no other poles)
@@ -1806,7 +1882,7 @@ function poly_times_radicals(f, xk::String, ut)
         (e isa RischNotImplemented || e isa RischError) || rethrow()
         return false
     end
-    isempty(T.levels) && degree(el.den) == 0
+    return isempty(T.levels) && degree(el.den) == 0
 end
 
 function constant_over_poly_radicand(f, x, xk::String, rads, build, lift)
@@ -1831,9 +1907,9 @@ function constant_over_poly_radicand(f, x, xk::String, rads, build, lift)
             k = (denominator(e) == 2 && ke !== nothing) ? bd.lift(ke^Int(numerator(e))) : mk(bd, :^, bd.lift(κ), bd.lift(e))
             return mk(bd, :*, k, mk(bd, :^, V, bd.lift(-e)))
         end
-        bd.build(op_function(t), (walk(a) for a in args)...)
+        return bd.build(op_function(t), (walk(a) for a in args)...)
     end
-    walk(f)
+    return walk(f)
 end
 
 # step SR: x only in c xᵏ (one c with a parameter, one integer k ≥ 1, as 1/(a + b acosh(1 + d x²))², sample 2749): with
@@ -1849,7 +1925,7 @@ function scaled_refusal(f, x, xk::String, build, lift, verify::Bool)
             k = leaf_rational(arguments(t)[2])
             k !== nothing && isone(denominator(k)) && k >= 1 && return Int(k)
         end
-        nothing
+        return nothing
     end
     key = Ref{Any}(nothing)
     ok = Ref(true)
@@ -1869,7 +1945,7 @@ function scaled_refusal(f, x, xk::String, build, lift, verify::Bool)
             end
         end
         xpow(t) !== nothing && (ok[] = false; return t)
-        term_rebuild(bd, t, Any[walk(a) for a in arguments(t)])
+        return term_rebuild(bd, t, Any[walk(a) for a in arguments(t)])
     end
     g = walk(f)
     (ok[] && key[] !== nothing) || return nothing
@@ -1879,5 +1955,5 @@ function scaled_refusal(f, x, xk::String, build, lift, verify::Bool)
         e isa NotElementary && throw(NotElementary("with y = (" * key[][1] * ")^(1/" * string(key[][2]) * ") " * xk * ": " * e.msg))
         (e isa RischNotImplemented || e isa DivideError) || rethrow()
     end
-    nothing
+    return nothing
 end

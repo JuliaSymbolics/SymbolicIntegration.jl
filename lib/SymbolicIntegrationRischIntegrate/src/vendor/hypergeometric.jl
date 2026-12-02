@@ -37,14 +37,16 @@ function Base.show(io::IO, h::HypTerm)
     pw(e) = e == 1 ? h.var : "$(h.var)^$e"
     isone(k) || print(io, k == -1 ? "-" : "($(fr(k)))*")
     isone(h.α) || print(io, "($(fr(h.α)))^($(fr(h.q)))*")
-    print(io, pw(h.m + 1), "*₂F₁(", fr(-h.q), ", ", fr(a), "; ", fr(c), "; ",
-          isone(z) ? "" : z == -1 ? "-" : "($(fr(z)))*", pw(h.n), ")")
+    return print(
+        io, pw(h.m + 1), "*₂F₁(", fr(-h.q), ", ", fr(a), "; ", fr(c), "; ",
+        isone(z) ? "" : z == -1 ? "-" : "($(fr(z)))*", pw(h.n), ")"
+    )
 end
 
 function hyp_value(h::HypTerm, a::Number)
     x = complex(float(a))
     z = -Float64(h.β / h.α) * x^h.n
-    Float64(h.c) * Float64(h.α)^Float64(h.q) * x^(h.m + 1) / (h.m + 1) *
+    return Float64(h.c) * Float64(h.α)^Float64(h.q) * x^(h.m + 1) / (h.m + 1) *
         _₂F₁(-Float64(h.q), (h.m + 1) / h.n, (h.m + 1) / h.n + 1, z)
 end
 rs_value(h::HypTerm, xk::String, a) = hyp_value(h, a)
@@ -57,5 +59,5 @@ function hyp_binomial_terms(b::QX, q::Q, P::QX, xk::String)
     nz = [i for i in eachindex(b.c) if !iszero(b.c[i])]
     (length(nz) == 2 && nz[1] == 1 && b.c[1] > 0) || return nothing
     n = nz[2] - 1
-    Any[HypTerm(P.c[k + 1], k, n, b.c[1], b.c[n + 1], q, xk) for k in 0:degree(P) if !iszero(P.c[k + 1])]
+    return Any[HypTerm(P.c[k + 1], k, n, b.c[1], b.c[n + 1], q, xk) for k in 0:degree(P) if !iszero(P.c[k + 1])]
 end

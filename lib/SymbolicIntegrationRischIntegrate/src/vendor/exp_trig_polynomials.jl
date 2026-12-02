@@ -11,30 +11,34 @@
 # ℚ(i)-tower and raise RischNotImplemented (planned: Stage 5c-ii).
 # ---------------------------------------------------------------------------
 const QIX = UPoly{QI}
-const EP = Dict{QI,QIX}                 # λ => P  meaning  Σ P(x) e^{λx}
+const EP = Dict{QI, QIX}                 # λ => P  meaning  Σ P(x) e^{λx}
 const QI0 = QI(Q(0), Q(0))
 qi(c::Q) = QI(c, Q(0))
 
 function ep_put!(r::EP, λ::QI, P::QIX)
     S = haskey(r, λ) ? r[λ] + P : P
     iszero(S) ? delete!(r, λ) : (r[λ] = S)
-    r
+    return r
 end
 function ep_add(f::EP, g::EP)
     r = copy(f)
     for (λ, P) in g
         ep_put!(r, λ, P)
     end
-    r
+    return r
 end
 function ep_mul(f::EP, g::EP)
     r = EP()
     for (λ1, P1) in f, (λ2, P2) in g
         ep_put!(r, λ1 + λ2, P1 * P2)
     end
-    r
+    return r
 end
-ep_scale(f::EP, c::QI) = (r = EP(); for (λ, P) in f; ep_put!(r, λ, scale(c, P)); end; r)
+ep_scale(f::EP, c::QI) = (
+    r = EP(); for (λ, P) in f
+        ep_put!(r, λ, scale(c, P))
+    end; r
+)
 ep_const(c::QI) = iszero(c) ? EP() : EP(QI0 => QIX(QI[c]))
 ep_one() = ep_const(qi(Q(1)))
 function ep_pow(f::EP, n::Int)
@@ -42,27 +46,40 @@ function ep_pow(f::EP, n::Int)
     for _ in 1:n
         r = ep_mul(r, f)
     end
-    r
+    return r
 end
-ep_deriv(f::EP) = (r = EP(); for (λ, P) in f; ep_put!(r, λ, deriv(P) + scale(λ, P)); end; r)
+ep_deriv(f::EP) = (
+    r = EP(); for (λ, P) in f
+        ep_put!(r, λ, deriv(P) + scale(λ, P))
+    end; r
+)
 
 # constant value of an EP (frequency 0, degree 0), or nothing
 function ep_constant(f::EP)
     isempty(f) && return QI0
-    (length(f) == 1 && haskey(f, QI0) && degree(f[QI0]) <= 0) ? f[QI0].c[1] : nothing
+    return (length(f) == 1 && haskey(f, QI0) && degree(f[QI0]) <= 0) ? f[QI0].c[1] : nothing
 end
 
 # u = c x (linear, no constant term) -> c
 function ep_linear(u::EP)
     isempty(u) && return QI0
-    (length(u) == 1 && haskey(u, QI0)) || throw(RischNotImplemented(
-        "the argument of exp/sin/cos must be a linear function of x for this class of integrands"))
+    (length(u) == 1 && haskey(u, QI0)) || throw(
+        RischNotImplemented(
+            "the argument of exp/sin/cos must be a linear function of x for this class of integrands"
+        )
+    )
     P = u[QI0]
-    degree(P) <= 1 || throw(RischNotImplemented(
-        "exp/sin/cos of a nonlinear argument: not of the form polynomial × exponential × trig (Stage 5c-ii)"))
-    iszero(P.c[1]) || throw(RischNotImplemented(
-        "an argument with a nonzero constant term brings in e^c, sin c or cos c as new constants (Stage 5d)"))
-    length(P.c) == 2 ? P.c[2] : QI0
+    degree(P) <= 1 || throw(
+        RischNotImplemented(
+            "exp/sin/cos of a nonlinear argument: not of the form polynomial × exponential × trig (Stage 5c-ii)"
+        )
+    )
+    iszero(P.c[1]) || throw(
+        RischNotImplemented(
+            "an argument with a nonzero constant term brings in e^c, sin c or cos c as new constants (Stage 5d)"
+        )
+    )
+    return length(P.c) == 2 ? P.c[2] : QI0
 end
 ep_expc(c::QI) = iszero(c) ? ep_one() : EP(c => QIX(QI[qi(Q(1))]))
 const QI_I = QI(Q(0), Q(1))
@@ -85,8 +102,11 @@ function parse_ep(t, xk::String)::EP
             return foldl(ep_mul, a; init = ep_one())
         elseif (n === :/ && length(a) == 2) || (n === :inv && length(a) == 1)
             den = ep_constant(a[end])
-            (den === nothing || iszero(den)) && throw(RischNotImplemented(
-                "division by a non-constant is outside polynomial × exponential × trig (Stage 5c-ii)"))
+            (den === nothing || iszero(den)) && throw(
+                RischNotImplemented(
+                    "division by a non-constant is outside polynomial × exponential × trig (Stage 5c-ii)"
+                )
+            )
             return ep_scale(n === :inv ? ep_one() : a[1], inv(den))
         elseif n === :^ && length(a) == 2
             k = ep_constant(a[2])
@@ -106,8 +126,11 @@ function parse_ep(t, xk::String)::EP
             n === :cosh && return ep_scale(ep_add(ep, em), inv(two))
             return ep_scale(ep_add(ep, ep_scale(em, qi(Q(-1)))), inv(two))
         else
-            throw(RischNotImplemented(
-                "`$n` is outside polynomial × exponential × trig; the full ℚ(i)-tower is planned (Stage 5c-ii)"))
+            throw(
+                RischNotImplemented(
+                    "`$n` is outside polynomial × exponential × trig; the full ℚ(i)-tower is planned (Stage 5c-ii)"
+                )
+            )
         end
     end
     string(t) == xk && return EP(QI0 => QIX(QI[QI0, qi(Q(1))]))
@@ -134,11 +157,11 @@ function ep_integrate(f::EP)
             ep_put!(r, λ, acc)
         end
     end
-    r
+    return r
 end
 
 has_trig(t) = safe_iscall(t) && !isempty(arguments(t)) &&
-              (opname(operation(t)) in (:sin, :cos, :tan, :cot, :sec, :csc) || any(has_trig, arguments(t)))
+    (opname(operation(t)) in (:sin, :cos, :tan, :cot, :sec, :csc) || any(has_trig, arguments(t)))
 
 conj_poly(P::QIX) = QIX(QI[QI(c.re, -c.im) for c in P.c])
 
@@ -151,7 +174,7 @@ function ep_to_term(b::Builder, G::EP)
         parts = Any[]
         isone(p) || push!(parts, poly_term(b, p))
         fac === nothing || push!(parts, fac)
-        isempty(parts) ? b.lift(1) : length(parts) == 1 ? parts[1] : mk(b, :*, parts...)
+        return isempty(parts) ? b.lift(1) : length(parts) == 1 ? parts[1] : mk(b, :*, parts...)
     end
     for λ in sort(collect(keys(G)); by = z -> (z.re, z.im))
         P = G[λ]
@@ -168,13 +191,15 @@ function ep_to_term(b::Builder, G::EP)
                 t = times(p, nothing)
                 t === nothing && continue
                 tr = mk(b, fn, ωx)
-                push!(ts, isone(p) ? (ea === nothing ? tr : mk(b, :*, ea, tr)) :
-                          (ea === nothing ? mk(b, :*, t, tr) : mk(b, :*, t, ea, tr)))
+                push!(
+                    ts, isone(p) ? (ea === nothing ? tr : mk(b, :*, ea, tr)) :
+                        (ea === nothing ? mk(b, :*, t, tr) : mk(b, :*, t, ea, tr))
+                )
             end
         end
     end
     isempty(ts) && return b.lift(0)
-    length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
+    return length(ts) == 1 ? ts[1] : mk(b, :+, ts...)
 end
 
 function integrate_trig(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -182,7 +207,9 @@ function integrate_trig(f, x; build = nothing, lift = nothing, verify::Bool = tr
     F = parse_ep(f, string(x))
     G = ep_integrate(F)
     verify && ep_deriv(G) != F && throw(RischError("internal check failed (trigonometric integral)"))
-    bd = Builder(build === nothing ? auto_build(f, x) : build,
-                 lift === nothing ? auto_lift(f, x) : lift, x)
-    ep_to_term(bd, G)
+    bd = Builder(
+        build === nothing ? auto_build(f, x) : build,
+        lift === nothing ? auto_lift(f, x) : lift, x
+    )
+    return ep_to_term(bd, G)
 end

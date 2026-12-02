@@ -26,9 +26,9 @@ function rewrite_sinc(f, x, build, lift)
             πu = mk(bd, :*, bd.lift(π), args[1])
             return mk(bd, :/, mk(bd, :sin, πu), πu)
         end
-        term_rebuild(bd, t, args)
+        return term_rebuild(bd, t, args)
     end
-    rw(f)
+    return rw(f)
 end
 
 function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::Bool = true)
@@ -37,8 +37,8 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     # the factors: x^e, trig(a x)^k (k ≥ 1, a free of x), and x-free ones (K)
     m = 0
-    Kf = Tuple{Any,Int}[]                               # (b, e), built only once f is of this form
-    trigs = Tuple{Symbol,Any,Int}[]                     # (:sin/:cos, a, k)
+    Kf = Tuple{Any, Int}[]                               # (b, e), built only once f is of this form
+    trigs = Tuple{Symbol, Any, Int}[]                     # (:sin/:cos, a, k)
     for (b, e) in product_factors!(Any[], f, 1)
         if !has_x(b, xk)
             push!(Kf, (b, e))
@@ -80,7 +80,7 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
     ratio(a) = ωq === nothing ? qval(mk(bd, :/, a, ω)) : qval(a)
     ωq === nothing || (ω = bd.lift(1))
     # the product as Σ w trig(r ω x), r ≥ 0: Dict (kind, r) => w
-    S = Dict{Tuple{Symbol,Q},Q}((:cos, Q(0)) => Q(1))
+    S = Dict{Tuple{Symbol, Q}, Q}((:cos, Q(0)) => Q(1))
     add!(d, kind, r, w) = begin
         if r < 0
             r = -r
@@ -96,7 +96,7 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
         r = ratio(a)
         r === nothing && return nothing
         for _ in 1:k
-            S2 = Dict{Tuple{Symbol,Q},Q}()
+            S2 = Dict{Tuple{Symbol, Q}, Q}()
             for ((k1, r1), w) in S
                 h = w / 2
                 if k1 === :cos && kind === :cos          # cos A cos B = (cos(A - B) + cos(A + B))/2
@@ -115,9 +115,13 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
     end
     # ∫ Σ w trig(rωx)/xᵐ: blocks (kind, r, k) for trig(rωx)/xᵏ (k ≥ 1), (:Si, r), (:Ci, r), (:log, 0), (:pow, k) for
     # x^(1-k)/(1-k) ... each with Σ (Q coefficient) ω^p, kept as Dict block => Dict p => Q
-    out = Dict{Tuple{Symbol,Q,Int},Dict{Int,Q}}()
-    acc!(blk, p, c) = (iszero(c) || (d = get!(out, blk, Dict{Int,Q}()); v = get(d, p, Q(0)) + c;
-                                    iszero(v) ? delete!(d, p) : (d[p] = v)))
+    out = Dict{Tuple{Symbol, Q, Int}, Dict{Int, Q}}()
+    acc!(blk, p, c) = (
+        iszero(c) || (
+            d = get!(out, blk, Dict{Int, Q}()); v = get(d, p, Q(0)) + c;
+            iszero(v) ? delete!(d, p) : (d[p] = v)
+        )
+    )
     function integ(kind, r, mm, c, p)                   # c ω^p ∫ trig(rωx)/x^mm
         if iszero(r)                                     # (cos 0 = 1)
             mm == 1 ? acc!((:log, Q(0), 0), p, c) : acc!((:pow, Q(0), mm), p, c / (1 - mm))
@@ -129,7 +133,7 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
         end
         acc!((kind, r, mm - 1), p, -c / (mm - 1))
         # ∓ c r/(mm - 1) ω^(p+1) ∫ (sin|cos)(rωx)/x^(mm-1)
-        if kind === :cos
+        return if kind === :cos
             integ(:sin, r, mm - 1, -c * r / (mm - 1), p + 1)
         else
             integ(:cos, r, mm - 1, c * r / (mm - 1), p + 1)
@@ -142,7 +146,7 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
     pw(t, k) = k == 1 ? t : mk(bd, :^, t, bd.lift(k))
     ωp(p) = (p == 0 || ωq !== nothing) ? nothing : pw(ω, p)
     cx(r) = ωq !== nothing ? (isone(r) ? X : mk(bd, :*, cterm(bd, r), X)) :
-            isone(r) ? mk(bd, :*, ω, X) : mk(bd, :*, cterm(bd, r), ω, X)
+        isone(r) ? mk(bd, :*, ω, X) : mk(bd, :*, cterm(bd, r), ω, X)
     terms = Any[]
     for (blk, cs) in sort!(collect(out); by = b -> (string(b[1][1]), b[1][2], b[1][3]))
         kind, r, k = blk
@@ -154,15 +158,15 @@ function integrate_trig_products(f, x; build = nothing, lift = nothing, verify::
         end
         ct = length(coef) == 1 ? coef[1] : mk(bd, :+, coef...)
         body = kind === :Si ? mk(bd, :Si, cx(r)) : kind === :Ci ? mk(bd, :Ci, cx(r)) :
-               kind === :log ? mk(bd, :log, X) : kind === :pow ? pw(X, 1 - k) :
-               mk(bd, :/, mk(bd, kind, cx(r)), pw(X, k))
+            kind === :log ? mk(bd, :log, X) : kind === :pow ? pw(X, 1 - k) :
+            mk(bd, :/, mk(bd, kind, cx(r)), pw(X, k))
         push!(terms, mk(bd, :*, ct, body))
     end
     isempty(terms) && return nothing
     G = length(terms) == 1 ? terms[1] : mk(bd, :+, terms...)
     isempty(K) || (G = mk(bd, :*, K..., G))
     (verify && !tx_check(f, G, xk)) && return nothing
-    G
+    return G
 end
 
 # G′ = f numerically at points away from 0: near 0 the terms of G, of order x^(1-m) with coefficients up to (Σ rⱼ)^m,
@@ -172,14 +176,14 @@ function tx_check(f, G, xk::String)
     found = 0
     for x0 in (2.3, 3.7, 5.9, 9.1)
         fv, dG = try
-            h = 1e-5 * x0
+            h = 1.0e-5 * x0
             ev(f, x0), (ev(G, x0 + h) - ev(G, x0 - h)) / (2h)
         catch
             continue
         end
         (isfinite(fv) && isfinite(dG)) || continue
-        abs(dG - fv) <= 1e-5 * max(1.0, abs(fv)) || return false
+        abs(dG - fv) <= 1.0e-5 * max(1.0, abs(fv)) || return false
         found += 1
     end
-    found > 0
+    return found > 0
 end
