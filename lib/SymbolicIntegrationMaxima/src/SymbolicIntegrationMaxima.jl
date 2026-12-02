@@ -441,7 +441,7 @@ function extract_result(output::AbstractString, expr::AbstractString, stderr_tex
         diagnostics = isempty(stderr_text) ? output : string(output, '\n', stderr_text)
         for (stream, fallback) in ((output, stderr_text), (stderr_text, output))
             maxima_requested_assumption(stream) && throw_assumption_error(stream, expr, fallback)
-            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * "incorrect syntax:", "m"), stream)
+            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(?:(?:[A-Za-z]:)?[^:\r\n]+:[0-9]+:[0-9]+:)?incorrect syntax:", "m"), stream)
                 message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
                 throw(MaximaError(message, :syntax))
             end

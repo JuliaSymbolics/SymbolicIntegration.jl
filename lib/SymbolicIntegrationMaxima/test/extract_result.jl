@@ -25,6 +25,7 @@ using SymbolicIntegrationMaxima
     evaluation = "expt: undefined: 0 to a negative exponent."
     failed_output = "1/0\n$(evaluation)\n -- an error. To debug this try: debugmode(true);\n"
     syntax = "incorrect syntax: * is not a prefix operator"
+    file_syntax = "stringproc.mac:1:5:$(syntax)"
     syntax_warning = "Ignoring option with incorrect syntax"
     assumption_warning = "Documentation entry: Acceptable answers are ..."
     question = "Is n equal to - 1?"
@@ -41,6 +42,10 @@ using SymbolicIntegrationMaxima
             ("", traced_batch, :protocol, "Could not find the result marker"),
             ("", "$(assumption_abort) was echoed\n", :protocol, "Could not find the result marker"),
             ("", "(%i2) (%i2) $(syntax)\n", :syntax, syntax),
+            (file_syntax, "", :syntax, file_syntax),
+            ("", file_syntax, :syntax, file_syntax),
+            ("(%i2) $(file_syntax)", "", :syntax, file_syntax),
+            ("", "warning: $(file_syntax)", :protocol, file_syntax),
             ("", "(%i2)\t-- an error.\n", :evaluation, "-- an error."),
             ("", question_frame, :assumption, question),
             ("", "$(question_frame)\t$(assumption_abort) \t\r\n", :assumption, question),
@@ -62,6 +67,25 @@ using SymbolicIntegrationMaxima
             @test occursin(detail, err.message)
             if kind !== :assumption
                 @test occursin(strip(stderr), err.message)
+            end
+        end
+    end
+
+    if Sys.which("maxima") !== nothing
+        @testset "Syntax errors from loaded files" begin
+            mktempdir() do dir
+                path = joinpath(dir, "invalid.mac")
+                write(path, "1 + * 2\$\n")
+                for command in ("load", "batchload")
+                    err = try
+                        maxima_call("$(command)($(repr(path)))")
+                    catch caught
+                        caught
+                    end
+                    @test err isa MaximaError
+                    @test err.kind === :syntax
+                    @test occursin(syntax, err.message)
+                end
             end
         end
     end
