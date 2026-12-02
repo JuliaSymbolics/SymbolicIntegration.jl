@@ -1,8 +1,4 @@
-# Vendored verbatim from RischIntegrate.jl (MIT, Copyright (c) 2026
-# jverzani <jverzani@gmail.com> and contributors), upstream commit
-# 1d293b9e9786703e990f65dbad9d0c2fb89cfaa4. The only local edit to the
-# vendored tree is this header replacing the upstream module docstring,
-# which read the upstream README at load time. See ../VENDORING.md.
+# See ../VENDORING.md for the upstream commit, license, and local changes.
 """
     RischIntegrate
 

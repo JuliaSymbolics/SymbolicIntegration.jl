@@ -59,7 +59,7 @@ function op_function(t)
     n = opname(op)
     haskey(OPS, n) && return OPS[n]
     n === :- && return (-)
-    op isa Symbol || return op
+    op isa Union{Symbol, AbstractString} || return op
     for f in values(OPS)
         nameof(f) === n && return f
     end

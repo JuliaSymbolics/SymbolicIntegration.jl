@@ -31,11 +31,21 @@ function derivative_ok(F, f, x, pts, params = Dict(); h = 1.0e-6)
         minus = merge(params, Dict(xt => pt - h))
         d = (eval_term(Ft, plus) - eval_term(Ft, minus)) / (2h)
         v = eval_term(ft, merge(params, Dict(xt => pt)))
-        isapprox(real(d), real(v); rtol = 1.0e-4, atol = 1.0e-7)
+        isapprox(d, v; rtol = 1.0e-4, atol = 1.0e-7)
     end
 end
 
 const Engine = SymbolicIntegrationRischIntegrate.RischIntegrate
+
+module RegisteredFunctions
+    using Symbolics
+
+    sin(x) = 2x
+    @register_symbolic sin(x)
+
+    complex_slope(x) = x + im * x
+    @register_symbolic complex_slope(x)
+end
 
 @testset "SymbolicIntegrationRischIntegrate.jl" begin
     @variables x a b c
@@ -65,10 +75,27 @@ const Engine = SymbolicIntegrationRischIntegrate.RischIntegrate
         @test derivative_ok(integrate(f, x, method), f, x, (0.3, 1.2))
     end
 
+    @testset "Registered operation identity" begin
+        f = RegisteredFunctions.sin(x)
+        @test isequal(integrate(f, x, method), unevaluated_integral(f, x))
+        @test derivative_ok(integrate(Base.sin(x), x, method), Base.sin(x), x, (0.3, 1.2))
+    end
+
+    @testset "Full complex derivative" begin
+        @test !derivative_ok(RegisteredFunctions.complex_slope(x), Num(1), x, (0.3, 1.2))
+    end
+
     @testset "unevaluated fallback" begin
-        F = integrate(x^x, x, method)
-        @test occursin("∫", string(F))
-        @test_throws Exception integrate(x^x, x, RischIntegrateMethod(catch_errors = false))
+        f = x^x
+        F = integrate(f, x, method)
+        @test isequal(F, unevaluated_integral(f, x))
+        @test_throws Engine.NotElementary integrate(f, x, RischIntegrateMethod(catch_errors = false))
+        @test isequal(integrate(f, x, method; timeout = 0), F)
+        @test_throws Engine.TimedOut integrate(f, x, RischIntegrateMethod(catch_errors = false); timeout = 0)
+        @test isequal(
+            collect(SymbolicUtils.arguments(SymbolicUtils.unwrap(F))),
+            SymbolicUtils.unwrap.([f, x])
+        )
         # The engine answers this one only as a callable
         # IntegralWithRootSums (a numeric ₂F₁ term), which has no
         # Symbolics.Num form yet: the method must say so via the
@@ -77,10 +104,24 @@ const Engine = SymbolicIntegrationRischIntegrate.RischIntegrate
             SymbolicUtils.unwrap(1 / sqrt(x^3 + 1)), SymbolicUtils.unwrap(x)
         )
         @test direct isa Engine.IntegralWithRootSums
-        @test occursin("∫", string(integrate(1 / sqrt(x^3 + 1), x, method)))
+        f = 1 / sqrt(x^3 + 1)
+        @test isequal(integrate(f, x, method), unevaluated_integral(f, x))
         @test_throws Engine.RischNotImplemented integrate(
             1 / sqrt(x^3 + 1), x, RischIntegrateMethod(catch_errors = false)
         )
+    end
+
+    @testset "Exponential dilogarithm" begin
+        u = 2x + 1
+        for f in (x / (exp(x) - 1), 3u / (exp(u) - 1))
+            F = integrate(f, x, method)
+            for pt in (-0.6, -1.5, 0.7, 1.9)
+                v = eval_term(SymbolicUtils.unwrap(F), Dict(SymbolicUtils.unwrap(x) => pt))
+                @test isreal(v) && isfinite(v)
+                @test derivative_ok(F, f, x, (pt,))
+            end
+            @test derivative_ok(F, f, x, (complex(-0.6, -0.0),))
+        end
     end
 
     # Each integrand below was checked in its own process on the base
@@ -99,7 +140,6 @@ const Engine = SymbolicIntegrationRischIntegrate.RischIntegrate
             (log(a + b * x) / (1 + x), (0.7, 1.9)),
             (x * (x^3 + 1)^(1 // 3), (0.3, 1.2)),
             (log(sin(x)), (0.7, 1.2)),
-            (x / (exp(x) - 1), (0.7, 1.9)),
             (sinh(x) / x, (0.7, 1.9)),
             (cosh(x) / x, (0.7, 1.9)),
             (exp(x) * log(x), (0.7, 1.9)),

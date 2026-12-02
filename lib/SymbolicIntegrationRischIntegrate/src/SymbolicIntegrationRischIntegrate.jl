@@ -9,6 +9,7 @@ jverzani and contributors, MIT) vendored as an optional backend for
 # Example
 
 ```julia
+using SymbolicIntegration: integrate
 using Symbolics, SymbolicIntegrationRischIntegrate
 
 @variables x
@@ -17,11 +18,10 @@ integrate(exp(x) / (exp(x) + 1)^2, x, RischIntegrateMethod())
 """
 module SymbolicIntegrationRischIntegrate
 
-import SymbolicIntegration
 import SymbolicUtils
 import Symbolics
 
-import SymbolicIntegration: AbstractIntegrationMethod, integrate
+import SymbolicIntegration: AbstractIntegrationMethod, integrate, unevaluated_integral
 
 # The vendored engine: the `RischIntegrate` submodule, MIT-licensed,
 # by jverzani and contributors. See VENDORING.md next to this file.
@@ -55,9 +55,21 @@ wraps the result back into a `Symbolics.Num`.
 
 # Examples
 
-```julia
-@variables x
-integrate(1 / (x^4 + 1), x, RischIntegrateMethod())
+```jldoctest
+julia> using SymbolicIntegration: integrate
+
+julia> using Symbolics, SymbolicIntegrationRischIntegrate
+
+julia> @variables x;
+
+julia> f = exp(x) / (exp(x) + 1)^2;
+
+julia> F = integrate(f, x, RischIntegrateMethod());
+
+julia> dF = expand_derivatives(Differential(x)(F));
+
+julia> F isa Num && iszero(simplify(dF - f; expand = true))
+true
 ```
 """
 struct RischIntegrateMethod <: AbstractIntegrationMethod
@@ -103,6 +115,9 @@ callable form directly.
 # Examples
 
 ```julia
+using SymbolicIntegration: integrate
+using Symbolics, SymbolicIntegrationRischIntegrate
+
 @variables x
 integrate(exp(x) / x, x, RischIntegrateMethod())
 ```
@@ -110,21 +125,18 @@ integrate(exp(x) / x, x, RischIntegrateMethod())
 function integrate(
         f::Symbolics.Num, x::Symbolics.Num, method::RischIntegrateMethod; kwargs...
     )
-    unevaluated = Symbolics.wrap(
-        SymbolicIntegration.∫(SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x))
-    )
     result = try
         RischIntegrate.integrate(
             SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x); kwargs...
         )
     catch err
         if method.catch_errors && any(T -> err isa T, ENGINE_FAILURES)
-            return unevaluated
+            return unevaluated_integral(f, x)
         end
         rethrow()
     end
     if result isa RischIntegrate.IntegralWithRootSums
-        method.catch_errors && return unevaluated
+        method.catch_errors && return unevaluated_integral(f, x)
         throw(
             RischIntegrate.RischNotImplemented(
                 "the antiderivative is an IntegralWithRootSums, which has " *

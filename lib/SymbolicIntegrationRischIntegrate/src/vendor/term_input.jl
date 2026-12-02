@@ -54,18 +54,15 @@ function leaf_gaussian(t)
 end
 
 const OP_ALIASES = Dict(:ln => :log, :// => :/)          # Giac.jl writes log as ln; Expr has 1//3 calls
-function opname(op)
-    n = op isa Symbol ? op : (op isa Function ? nameof(op) : opname_other(op))
-    return get(OP_ALIASES, n, n)
-end
-# other callable operations (e.g. SymEngine's SymFunction("li2")): their name when they have one
-function opname_other(op)
-    n = try
-        nameof(op)
-    catch
-        nothing
-    end
-    return n isa Symbol ? n : Symbol(string(op))
+opname(op) = op
+opname(op::Symbol) = get(OP_ALIASES, op, op)
+opname(op::AbstractString) = opname(Symbol(op))
+function opname(op::Function)
+    op === (//) && return :/
+    n = nameof(op)
+    isdefined(Base, n) && op === getfield(Base, n) && return n
+    isdefined(@__MODULE__, n) && op === getfield(@__MODULE__, n) && return n
+    return op
 end
 
 # the integer value of a constant rational function, or nothing

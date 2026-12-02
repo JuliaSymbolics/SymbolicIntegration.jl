@@ -13,15 +13,17 @@ and re-synced against upstream:
 
 1. Formatting: every file in `vendor/` is formatted with
    [Runic](https://github.com/fredrikekre/Runic.jl) (1.13.0), as the rest of
-   this repository is. This is one mechanical commit ("Format the vendored
-   RischIntegrate tree with Runic"). To re-sync, copy the new upstream `src/`
-   over `vendor/`, redo edit 2, and run
+   this repository is. To re-sync, apply the changes below to the upstream
+   `src/` tree and run
    `julia --project=@runic -m Runic --inplace lib/SymbolicIntegrationRischIntegrate/src/vendor`.
    Runic only reflows code and adds explicit `return` on the last expression
    of a function; it does not rename or reorder anything.
-2. `vendor/RischIntegrate.jl`: the upstream module docstring read the
-   upstream `README.md` at load time; it is replaced by a short header
-   pointing here. No other file is changed.
+2. `vendor/RischIntegrate.jl` points to this record.
+3. `vendor/term_input.jl`, `vendor/term_output.jl`, and
+   `vendor/integrate_macro.jl` preserve the identity of callable operations.
+4. `vendor/polylog_parts.jl` expresses the primitive of a multiple of
+   `u / (exp(u) - 1)` for linear real `u` using a dilogarithm with an
+   argument below its branch cut.
 
 The vendored tree is excluded from the `typos` spell check (see
 `.typos.toml` and `_typos.toml`) because upstream spellings are kept as they

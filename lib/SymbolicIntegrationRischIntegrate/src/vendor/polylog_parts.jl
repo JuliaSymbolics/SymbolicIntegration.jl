@@ -179,11 +179,40 @@ end
 
 # Step XP: ∫ P(x) R(e^(kx)) not elementary (P a polynomial, R rational in exponentials of x with x nowhere else:
 # x/(eˣ - 1), SymPy #30167), by parts with Q = ∫ R elementary: P Q - ∫ P′ Q, the second integral by the usual
-# route (∫ log(1 - eˣ) = -Li₂(eˣ), step 8a). ∫ x/(eˣ - 1) = x (log(eˣ - 1) - x) + x²/2 - ∫ log(eˣ - 1).
+# route (∫ log(1 - eˣ) = -Li₂(eˣ), step 8a).
 # Nothing when f is not of that kind or a part is refused.
 # The hyperbolic functions of x are written with exponentials first (x²/cosh²x, SymPy #6875). Nested calls (∫ P′ Q is
 # again of this kind: x² sech²x, then 2x tanh x) only for a P of lower degree.
 const XP_HYP = (:sinh, :cosh, :tanh, :coth, :sech, :csch)
+
+function exp_minus_one_arg(t)
+    isnode(t) || return nothing
+    op, args = opname(operation(t)), arguments(t)
+    length(args) == 2 || return nothing
+    a, b = args
+    op === :- && leaf_rational(b) == 1 && return exp_arg(a)
+    op === :+ || return nothing
+    leaf_rational(a) == -1 && return exp_arg(b)
+    return leaf_rational(b) == -1 ? exp_arg(a) : nothing
+end
+
+function exp_ratio_dilog(b::Builder, P, exp_den, xk::String)
+    u = exp_minus_one_arg(exp_den)
+    u === nothing && return nothing
+    U = radicand_element(u, xk)
+    (U !== nothing && degree(U.num) == 1 && degree(U.den) == 0) || return nothing
+    p = radicand_element(P, xk)
+    p === nothing && return nothing
+    ratio = p / U
+    (degree(ratio.num) == 0 && degree(ratio.den) == 0) || return nothing
+    du = U.num.c[2] / only(U.den.c)
+    scale = only(ratio.num.c) / only(ratio.den.c) / du
+    # d/du Li₂(1 - exp(-u)) = u/(exp(u) - 1); its argument stays below the cut for real u.
+    em = mk(b, :exp, mk(b, :*, b.lift(-1), u))
+    z = mk(b, :+, b.lift(1), mk(b, :*, b.lift(-1), em))
+    return mk(b, :*, cterm(b, scale), mk(b, :polylog, b.lift(2), z))
+end
+
 function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x
     xk = string(x)
@@ -220,9 +249,11 @@ function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool 
     bd = Builder(build === nothing ? auto_build(f, x) : build, lift === nothing ? auto_lift(f, x) : lift, x)
     pw(t, e) = e == 1 ? t : mk(bd, :^, t, bd.lift(e))
     Ps, Rs = Any[], Any[]
+    exp_den = nothing
     for (t, e) in product_factors!(Any[], f, 1)
         if hasexp(t)
             bare(t) && return nothing
+            e == -1 && (exp_den = t)
             push!(Rs, pw(t, e))
         elseif depends_on(t, xk)
             e >= 1 || return nothing
@@ -247,6 +278,10 @@ function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool 
     catch err
         (err isa RischNotImplemented || err isa RischError) || rethrow()
         return nothing
+    end
+    if degP == 1 && length(Rs) == 1 && exp_den !== nothing
+        F = exp_ratio_dilog(bd, P, exp_den, xk)
+        F === nothing || return F
     end
     old = XPARTS[]
     (old == 0 || degP + 1 < old) || return nothing
