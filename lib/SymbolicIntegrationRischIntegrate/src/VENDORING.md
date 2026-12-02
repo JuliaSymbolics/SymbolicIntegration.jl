@@ -25,9 +25,14 @@ and re-synced against upstream:
 4. `vendor/polylog_parts.jl`, `vendor/term_output.jl`, and
    `vendor/special_fallback.jl` use a dedicated primitive for multiples of
    `u / (exp(u) - 1)` with affine `u`. The primitive pairs the principal
-   logarithm and dilogarithm for complex inputs off the real axis. Real
-   inputs, including either sign of imaginary zero, use the logarithm of
-   `abs(-expm1(-u))` and the real part of `Li₂(exp(-u))`.
+   logarithm and dilogarithm for complex inputs off the real axis. For
+   `abs(exp(-u)) < 1/2`, both forms evaluate the logarithm with
+   `log1p(-exp(-u))` to retain the small contribution. Real inputs,
+   including either sign of imaginary zero, use the real part of
+   `Li₂(exp(-u))` and evaluate the logarithm as `log(abs(-expm1(-u)))`
+   near zero.
+5. `vendor/erf_inputs.jl` embeds the generated `π` as an irrational
+   number so it lifts as a numeric leaf in the caller's term type.
 
 The vendored tree is excluded from the `typos` spell check (see
 `.typos.toml` and `_typos.toml`) because upstream spellings are kept as they

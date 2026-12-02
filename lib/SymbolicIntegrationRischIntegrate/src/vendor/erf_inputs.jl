@@ -83,8 +83,8 @@ function erf_inputs_expr(fe, xs::Symbol; verify::Bool = true)
         b0 = nothing
     end
     dF = haskey(EF_TRIGINT, name) ? :($(EF_TRIGINT[name])($u) / $u) :
-        name === :erf ? :(2 / sqrt(π) * exp(-($u)^2)) : name === :erfi ? :(2 / sqrt(π) * exp(($u)^2)) :
-        name in (:FresnelS, :fresnels) ? :(sin(π * ($u)^2 / 2)) : :(cos(π * ($u)^2 / 2))
+        name === :erf ? :(2 / sqrt($π) * exp(-($u)^2)) : name === :erfi ? :(2 / sqrt($π) * exp(($u)^2)) :
+        name in (:FresnelS, :fresnels) ? :(sin($π * ($u)^2 / 2)) : :(cos($π * ($u)^2 / 2))
     D = leaf_rational(a) == 1 ? dF : :($a * $dF)
     check(G) = !verify || numeric_antiderivative(fresnel_as_erf(f), fresnel_as_erf(noc(G)), xk)   # (erfc as 1 - erf)
     integ(g, v) = try

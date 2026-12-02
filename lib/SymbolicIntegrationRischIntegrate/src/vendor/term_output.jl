@@ -43,13 +43,16 @@ polylog(n::Complex, z::Number) = iszero(imag(n)) ? polylog(real(n), z) : throw(D
 
 function exp_ratio_primitive(u::Real)
     iszero(u) && return -real(li2(one(u)))
-    return u * log(abs(-expm1(-u))) - real(li2(exp(-u)))
+    z = exp(-u)
+    log_value = abs(z) < 1 / 2 ? log1p(-z) : log(abs(-expm1(-u)))
+    return u * log_value - real(li2(z))
 end
 
 function exp_ratio_primitive(u::Complex)
     iszero(imag(u)) && return exp_ratio_primitive(real(u))
     z = exp(-u)
-    return u * log(1 - z) - li2(z)
+    log_value = abs(z) < 1 / 2 ? log1p(-z) : log(1 - z)
+    return u * log_value - li2(z)
 end
 
 const OPS = Dict{Symbol, Function}(

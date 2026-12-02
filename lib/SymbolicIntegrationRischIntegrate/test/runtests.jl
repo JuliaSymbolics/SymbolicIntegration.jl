@@ -20,7 +20,6 @@ function eval_term(t, vals::Dict)
     t isa Number && return t
     v = SymbolicUtils.unwrap_const(t)
     v isa Number && return v
-    string(t) == "π" && return π
     throw(ArgumentError("cannot evaluate leaf $(t)"))
 end
 
@@ -91,8 +90,22 @@ end
     end
 
     @testset "Complementary error function" begin
-        for f in (SpecialFunctions.erfc(x), SpecialFunctions.erfc(2x + 1))
-            @test derivative_ok(integrate(f, x, method), f, x, (-0.4, 0.5))
+        @testset "erfc($u)" for u in (x, 2x + 1)
+            f = SpecialFunctions.erfc(u)
+            F = integrate(f, x, method)
+            for pt in (-0.4, 0.5)
+                vals = Dict(x => pt)
+                @test begin
+                    v = Symbolics.value(Symbolics.substitute(F, vals; fold = Val(true)))
+                    v isa Real && isfinite(v)
+                end
+                @test begin
+                    dF = expand_derivatives(Differential(x)(F))
+                    slope = Symbolics.value(Symbolics.substitute(dF, vals; fold = Val(true)))
+                    arg = Symbolics.value(Symbolics.substitute(u, vals; fold = Val(true)))
+                    slope ≈ SpecialFunctions.erfc(arg)
+                end
+            end
         end
         f = RegisteredFunctions.erfc(x)
         @test isequal(integrate(f, x, method), unevaluated_integral(f, x))
@@ -137,6 +150,14 @@ end
                 @test derivative_ok(F, f, x, (pt,))
             end
         end
+        F = SymbolicUtils.unwrap(integrate(10^18 * x / (exp(x) - 1), x, method))
+        xt = SymbolicUtils.unwrap(x)
+        h = 1.0e-4
+        for pt in (40.0, 40.0 + 0.5im)
+            d = (eval_term(F, Dict(xt => pt + h)) - eval_term(F, Dict(xt => pt - h))) / (2h)
+            @test d ≈ 10^18 * pt / expm1(pt) rtol = 1.0e-6
+        end
+        @test Engine.exp_ratio_primitive(20.0f0) ≈ Engine.exp_ratio_primitive(20.0) rtol = 1.0e-6
     end
 
     # Each integrand below was checked in its own process on the base
