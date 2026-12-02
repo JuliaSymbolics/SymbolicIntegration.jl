@@ -439,8 +439,8 @@ function extract_result(output::AbstractString, expr::AbstractString, stderr_tex
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
         diagnostics = isempty(stderr_text) ? output : string(output, '\n', stderr_text)
-        for stream in (output, stderr_text)
-            maxima_requested_assumption(stream) && throw_assumption_error(diagnostics, expr)
+        for (stream, fallback) in ((output, stderr_text), (stderr_text, output))
+            maxima_requested_assumption(stream) && throw_assumption_error(stream, expr, fallback)
             if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * "incorrect syntax:", "m"), stream)
                 message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
                 throw(MaximaError(message, :syntax))
@@ -456,8 +456,11 @@ function extract_result(output::AbstractString, expr::AbstractString, stderr_tex
     return strip(match_result.captures[1])
 end
 
-function throw_assumption_error(output::AbstractString, expr::AbstractString)
+function throw_assumption_error(output::AbstractString, expr::AbstractString, fallback::AbstractString = "")
     questions = maxima_questions(output)
+    if isempty(questions) && !isempty(fallback)
+        questions = maxima_questions(fallback)
+    end
     detail = isempty(questions) ? "" : "\nMaxima asked:\n  " * join(questions, "\n  ")
     message = "Maxima requires additional assumptions while evaluating: $(expr)$(detail)"
     throw(MaximaError(message, :assumption))
@@ -465,7 +468,9 @@ end
 
 function maxima_questions(output::AbstractString)
     questions = String[]
-    pattern = Regex("$(QUESTION_START)\\s*\\n(.*?)\\n$(QUESTION_END)", "ms")
+    start = MAXIMA_DIAGNOSTIC_PREFIX * QUESTION_START * raw"[ \t]*\r?\n"
+    stop = MAXIMA_DIAGNOSTIC_PREFIX * QUESTION_END * raw"[ \t]*\r?$"
+    pattern = Regex(start * raw"(.*?)\r?\n" * stop, "ms")
     for match_result in eachmatch(pattern, output)
         text = join(split(strip(match_result.captures[1])), " ")
         isempty(text) || push!(questions, text)

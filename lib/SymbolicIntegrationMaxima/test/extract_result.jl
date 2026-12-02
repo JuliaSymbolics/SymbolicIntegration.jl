@@ -32,7 +32,7 @@ using SymbolicIntegrationMaxima
     question_end = SymbolicIntegrationMaxima.QUESTION_END
     assumption_abort = SymbolicIntegrationMaxima.ASSUMPTION_ABORT
     traced_batch = "+ exec maxima --batch-string=:lisp (progn (format t \"$(question_start)~%\") (merror \"$(assumption_abort)\"))"
-    question_frame = " \t(%i2)\t$(question_start) \t\r\n$(question)\n$(question_end)\n"
+    question_frame = " \t(%i2)\t$(question_start) \t\r\n$(question)\r\n \t(%i2)\t$(question_end) \t\r\n"
     for (output, stderr, kind, detail) in (
             (failed_output, syntax_warning, :evaluation, evaluation),
             (failed_output, assumption_warning, :evaluation, evaluation),
@@ -47,6 +47,9 @@ using SymbolicIntegrationMaxima
             ("$(question)\n", " \t(%i2)\t$(assumption_abort) \t\r\n", :assumption, question),
             ("(%i2) $(question)\n", "(%i2) Acceptable answers are yes, y, Y, no, n, N.\n", :assumption, question),
             ("$(question)\nRETRIEVE: End of file encountered.\n", "", :assumption, question),
+            ("debug: $(question_start)\nPrevious run timed out\n$(question_end)\nRETRIEVE: End of file encountered.\n", question_frame, :assumption, question),
+            ("$(question_start)\nPrevious run timed out\n$(question_end) was echoed\n", question_frame, :assumption, question),
+            ("$(question_start)\nPrevious run timed out\n", "$(question_end)\n$(question)\n", :assumption, question),
         )
         @testset "$kind with stderr $(repr(stderr))" begin
             err = try
@@ -60,6 +63,23 @@ using SymbolicIntegrationMaxima
             if kind !== :assumption
                 @test occursin(strip(stderr), err.message)
             end
+        end
+    end
+
+    @testset "Stdout assumption question takes precedence" begin
+        log = "Previous run timed out"
+        stderr = "$(question_start)\n$(log)\n$(question_end)\n"
+        question = "Is n equal to -1?"
+        for diagnostic in ("Acceptable answers are yes, y, Y, no, n, N.", "RETRIEVE: End of file encountered.")
+            err = try
+                SymbolicIntegrationMaxima.extract_result("$(question)\n$(diagnostic)\n", "integrate(x^n,x)", stderr)
+            catch caught
+                caught
+            end
+            @test err isa MaximaError
+            @test err.kind === :assumption
+            @test occursin(question, err.message)
+            @test !occursin(log, err.message)
         end
     end
 end
