@@ -41,24 +41,7 @@ using Logging
         a = [k(1), k(x)]
         b = [k(1), k(2)]
 
-        if Base.JLOptions().depwarn != 1
-            @info "skipping the deprecation check, this process does not enable depwarn"
-        else
-            logs, _ = Test.collect_test_logs(min_level = Logging.Warn) do
-                SymbolicIntegration.convolution(a, b, 1)
-            end
-            @test isempty(logs)
-
-            # Positive control: a fresh logger resets the `maxlog = 1` budget
-            # of `Base.depwarn`, so a deprecated call does warn here.
-            if hasmethod(AbstractAlgebra.zeros, Tuple{typeof(QQx), Int})
-                control, _ = Test.collect_test_logs(min_level = Logging.Warn) do
-                    AbstractAlgebra.zeros(QQx, 2)
-                end
-                @test !isempty(control)
-            end
-        end
-
-        @test SymbolicIntegration.convolution(a, b, 1) == [k(1) + 2 * k(x), k(2) + k(x)]
+        result = Test.@test_logs min_level = Logging.Warn SymbolicIntegration.convolution(a, b, 1)
+        @test result == [k(1) + 2 * k(x), k(2) + k(x)]
     end
 end

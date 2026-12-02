@@ -66,7 +66,8 @@ const MAXIMA_PLACEHOLDER_FUNCTIONS = (
 
 const MAXIMA_INDEXED_PLACEHOLDERS = (:polylog, :assoc_legendre_p, :assoc_legendre_q)
 const MAXIMA_PLAIN_PLACEHOLDERS = Tuple(
-    name for name in MAXIMA_PLACEHOLDER_FUNCTIONS if name ∉ MAXIMA_INDEXED_PLACEHOLDERS)
+    name for name in MAXIMA_PLACEHOLDER_FUNCTIONS if name ∉ MAXIMA_INDEXED_PLACEHOLDERS
+)
 
 """
     MaximaFunction(name)
@@ -100,7 +101,7 @@ end
 (f::MaximaIndexedFunction)(args...) = maxima_symbolic_call(f, args...)
 Base.show(io::IO, f::MaximaFunction) = print(io, f.name)
 function Base.show(io::IO, f::MaximaIndexedFunction)
-    print(io, f.name, "[", join(f.indices, ","), "]")
+    return print(io, f.name, "[", join(f.indices, ","), "]")
 end
 
 # Maxima can return special functions that Symbolics does not define by default.
@@ -216,7 +217,7 @@ maxima_statement(text::AbstractString) = MaximaStatement(String(text))
 
 function maxima_symbolic_call(f, args...)
     symbolic_args = map(unwrap_for_symbolic_call, args)
-    return Symbolics.wrap(SymbolicUtils.term(f, symbolic_args...; type=Number))
+    return Symbolics.wrap(SymbolicUtils.term(f, symbolic_args...; type = Number))
 end
 
 unwrap_for_symbolic_call(arg::Symbolics.Num) = SymbolicUtils.unwrap(arg)
@@ -324,9 +325,9 @@ maxima_available()
 maxima_available("/usr/local/bin/maxima")
 ```
 """
-function maxima_available(command::AbstractString="maxima")
+function maxima_available(command::AbstractString = "maxima")
     try
-        return success(Cmd(`$(command) --version`; ignorestatus=true))
+        return success(Cmd(`$(command) --version`; ignorestatus = true))
     catch
         return false
     end
@@ -364,24 +365,26 @@ assumption, or reports an evaluation/protocol error.
 maxima_call("integrate(x^2, x)")
 ```
 """
-function maxima_call(expr::AbstractString; command::AbstractString="maxima", timeout::Real=5)
+function maxima_call(expr::AbstractString; command::AbstractString = "maxima", timeout::Real = 5)
     timeout > 0 || throw(ArgumentError("`timeout` must be positive."))
     # A batch process must report assumption questions instead of reading stdin.
-    retrieve_interceptor = join((
-        ":lisp (progn ",
-        "(setf (symbol-function 'retrieve) ",
-        "(lambda (msg flag) ",
-        "(format *standard-output* \"$(QUESTION_START)~%\") ",
-        "(cond ((null msg) (format-prompt *standard-output* \"\")) ",
-        "((atom msg) (format-prompt *standard-output* \"~A\" msg)) ",
-        "((eq flag t) (format-prompt *standard-output* \"~{~A~}\" (cdr msg))) ",
-        "(t (format-prompt *standard-output* \"~M\" msg))) ",
-        "(mterpri *standard-output*) ",
-        "(format *standard-output* \"$(QUESTION_END)~%\") ",
-        "(finish-output *standard-output*) ",
-        "(merror \"$(ASSUMPTION_ABORT)\"))) ",
-        "(values))",
-    ))
+    retrieve_interceptor = join(
+        (
+            ":lisp (progn ",
+            "(setf (symbol-function 'retrieve) ",
+            "(lambda (msg flag) ",
+            "(format *standard-output* \"$(QUESTION_START)~%\") ",
+            "(cond ((null msg) (format-prompt *standard-output* \"\")) ",
+            "((atom msg) (format-prompt *standard-output* \"~A\" msg)) ",
+            "((eq flag t) (format-prompt *standard-output* \"~{~A~}\" (cdr msg))) ",
+            "(t (format-prompt *standard-output* \"~M\" msg))) ",
+            "(mterpri *standard-output*) ",
+            "(format *standard-output* \"$(QUESTION_END)~%\") ",
+            "(finish-output *standard-output*) ",
+            "(merror \"$(ASSUMPTION_ABORT)\"))) ",
+            "(values))",
+        )
+    )
     script = """
     $(retrieve_interceptor)
     display2d:false\$
@@ -392,7 +395,7 @@ function maxima_call(expr::AbstractString; command::AbstractString="maxima", tim
     stdout_pipe = Pipe()
     stderr_pipe = Pipe()
     proc = try
-        run(pipeline(cmd; stdin=devnull, stdout=stdout_pipe, stderr=stderr_pipe), wait=false)
+        run(pipeline(cmd; stdin = devnull, stdout = stdout_pipe, stderr = stderr_pipe), wait = false)
     catch
         message = "Could not start Maxima executable `$(command)`. " *
             "Install Maxima or pass `MaximaMethod(command=\"/path/to/maxima\")`."
@@ -428,7 +431,7 @@ function maxima_call(expr::AbstractString; command::AbstractString="maxima", tim
 end
 
 function extract_result(output::AbstractString, expr::AbstractString)
-    pattern = Regex("^$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
+    pattern = Regex("^(?:\\(%i[0-9]+\\)[ \\t]*)*$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
         maxima_requested_assumption(output) && throw_assumption_error(output, expr)
@@ -473,10 +476,12 @@ function maxima_requested_assumption(output::AbstractString)
     return maxima_intercepted_assumption(output) ||
         occursin("Acceptable answers are", output) ||
         occursin("RETRIEVE: End of file encountered", output) ||
-        (occursin("printf(true", output) &&
-         occursin(RESULT_START, output) &&
-         !occursin("incorrect syntax", output) &&
-         !occursin(" -- an error", output))
+        (
+        occursin("printf(true", output) &&
+            occursin(RESULT_START, output) &&
+            !occursin("incorrect syntax", output) &&
+            !occursin(" -- an error", output)
+    )
 end
 
 function maxima_intercepted_assumption(output::AbstractString)
@@ -579,8 +584,11 @@ function maxima_call_syntax(op, args)
 
     name = maxima_function_name(op)
     name === nothing &&
-        throw(MaximaError(
-            "Cannot serialize Symbolics operation `$(op)` to Maxima.", :serialization))
+        throw(
+        MaximaError(
+            "Cannot serialize Symbolics operation `$(op)` to Maxima.", :serialization
+        )
+    )
 
     return string(name, "(", join(to_maxima.(args), ","), ")")
 end
@@ -691,16 +699,22 @@ function from_maxima(text::AbstractString, vars)
     occursin("integrate(", text) &&
         throw(MaximaError("Maxima returned an unevaluated integral: $(text)", :unevaluated))
     occursin("if ", text) &&
-        throw(MaximaError(
+        throw(
+        MaximaError(
             "Maxima returned a conditional expression that is not parsed yet: $(text)",
-            :conditional))
+            :conditional
+        )
+    )
 
     normalized = maxima_to_julia_syntax(text)
-    parsed = Meta.parse(normalized; raise=false)
+    parsed = Meta.parse(normalized; raise = false)
     if parsed isa Expr && parsed.head in (:error, :incomplete)
-        throw(MaximaError(
-            "Could not parse Maxima result `$(text)`. Normalized form: `$(normalized)`.",
-            :conversion))
+        throw(
+            MaximaError(
+                "Could not parse Maxima result `$(text)`. Normalized form: `$(normalized)`.",
+                :conversion
+            )
+        )
     end
     env = variable_environment(vars)
     return Symbolics.wrap(eval_parsed_maxima(parsed, env))
@@ -708,7 +722,8 @@ end
 
 function maxima_to_julia_syntax(text::AbstractString)
     normalized = replace_maxima_bigfloats(text)
-    normalized = replace(normalized,
+    normalized = replace(
+        normalized,
         r"%f(?=\[)" => "maxima_hypergeometric_indexed",
         r"%pi(?![A-Za-z0-9_])" => "pi",
         r"%i(?![A-Za-z0-9_])" => "im",
@@ -717,16 +732,19 @@ function maxima_to_julia_syntax(text::AbstractString)
         r"%e(?![A-Za-z0-9_])" => "__maxima_e",
         r"%gamma(?![A-Za-z0-9_])" => "__maxima_eulergamma",
         r"%phi(?![A-Za-z0-9_])" => "__maxima_golden",
-        r"%catalan(?![A-Za-z0-9_])" => "__maxima_catalan")
+        r"%catalan(?![A-Za-z0-9_])" => "__maxima_catalan"
+    )
     return normalized
 end
 
 function replace_maxima_bigfloats(text::AbstractString)
     pattern = r"(?<![A-Za-z0-9_.])(?:\d+(?:\.\d*)?|\.\d+)[bB][+-]?\d+"
-    return replace(text, pattern => value -> begin
-        decimal = replace(String(value), r"[bB]" => "e")
-        "__maxima_bigfloat__(\"$(decimal)\")"
-    end)
+    return replace(
+        text, pattern => value -> begin
+            decimal = replace(String(value), r"[bB]" => "e")
+            "__maxima_bigfloat__(\"$(decimal)\")"
+        end
+    )
 end
 
 function variable_environment(vars)
@@ -765,9 +783,12 @@ function symbol_value(sym::Symbol, env::Dict{Symbol, Any})
     sym === :Inf && return Inf
     sym === :true && return true
     sym === :false && return false
-    throw(MaximaError(
-        "Maxima returned unknown symbol `$(sym)`. Pass it as a Symbolics variable.",
-        :conversion))
+    throw(
+        MaximaError(
+            "Maxima returned unknown symbol `$(sym)`. Pass it as a Symbolics variable.",
+            :conversion
+        )
+    )
 end
 
 function eval_call(args, env)
@@ -810,8 +831,11 @@ function eval_indexed_call(op::Expr, args, env)
         return call_parsed_function(:assoc_legendre_q, vcat(indices, values))
     if name === :maxima_hypergeometric_indexed
         length(values) == 3 ||
-            throw(MaximaError(
-                "Unsupported indexed Maxima hypergeometric expression `$(op)`.", :conversion))
+            throw(
+            MaximaError(
+                "Unsupported indexed Maxima hypergeometric expression `$(op)`.", :conversion
+            )
+        )
         return call_parsed_function(:hypergeometric, values)
     end
     return MaximaIndexedFunction(name, Tuple(indices))(values...)
@@ -892,8 +916,10 @@ end
 parse_maxima_bigfloat(text::AbstractString) = parse(BigFloat, text)
 
 function supports_symbolic_fallback(op::Symbol)
-    native = (:erf, :erfc, :erfi, :gamma, :log_gamma, :polygamma, :beta,
-        :bessel_j, :bessel_y, :bessel_i, :bessel_k, :airy_ai, :airy_bi)
+    native = (
+        :erf, :erfc, :erfi, :gamma, :log_gamma, :polygamma, :beta,
+        :bessel_j, :bessel_y, :bessel_i, :bessel_k, :airy_ai, :airy_bi,
+    )
     return op in native || op in MAXIMA_PLACEHOLDER_FUNCTIONS
 end
 
@@ -926,10 +952,10 @@ maxima_integrate(exp(x), x)
 maxima_integrate(x, x, 0, 1)
 ```
 """
-maxima_integrate(f, x; method::MaximaMethod=MaximaMethod(), kwargs...) =
+maxima_integrate(f, x; method::MaximaMethod = MaximaMethod(), kwargs...) =
     integrate(f, x, method; kwargs...)
 
-maxima_integrate(f, x, a, b; method::MaximaMethod=MaximaMethod(), kwargs...) =
+maxima_integrate(f, x, a, b; method::MaximaMethod = MaximaMethod(), kwargs...) =
     integrate(f, x, a, b, method; kwargs...)
 
 """
@@ -964,22 +990,28 @@ A `Symbolics.Num` antiderivative or definite integral result.
 integrate(exp(x), x, MaximaMethod())
 ```
 """
-function integrate(f::Symbolics.Num, x::Symbolics.Num, method::MaximaMethod;
-        validate=method.validate, kwargs...)
+function integrate(
+        f::Symbolics.Num, x::Symbolics.Num, method::MaximaMethod;
+        validate = method.validate, kwargs...
+    )
     result = maxima_integral(f, x, nothing, nothing, method; kwargs...)
     validate && validate_indefinite(f, x, result)
     return result
 end
 
-function integrate(f::Symbolics.Num, x::Symbolics.Num, a, b, method::MaximaMethod;
-        validate=method.validate, kwargs...)
+function integrate(
+        f::Symbolics.Num, x::Symbolics.Num, a, b, method::MaximaMethod;
+        validate = method.validate, kwargs...
+    )
     result = maxima_integral(f, x, a, b, method; kwargs...)
     return result
 end
 
-function maxima_integral(f, x, a, b, method::MaximaMethod; assumptions=method.assumptions,
-        timeout=method.timeout, simplify_result=method.simplify_result,
-        expand_special_functions=method.expand_special_functions)
+function maxima_integral(
+        f, x, a, b, method::MaximaMethod; assumptions = method.assumptions,
+        timeout = method.timeout, simplify_result = method.simplify_result,
+        expand_special_functions = method.expand_special_functions
+    )
     integrand = to_maxima(f)
     variable = to_maxima(x)
     command = if a === nothing && b === nothing
@@ -988,18 +1020,22 @@ function maxima_integral(f, x, a, b, method::MaximaMethod; assumptions=method.as
         "integrate($(integrand),$(variable),$(to_maxima(a)),$(to_maxima(b)))"
     end
 
-    command = prepare_maxima_result(command;
-        simplify_result=simplify_result,
-        expand_special_functions=expand_special_functions)
+    command = prepare_maxima_result(
+        command;
+        simplify_result = simplify_result,
+        expand_special_functions = expand_special_functions
+    )
     variables = collect_variables(f, x, a, b, assumptions)
     parameters = filter(var -> !isequal(var, x), collect_variables(f, a, b))
 
-    raw = run_maxima(command, method, assumptions, parameters; timeout=timeout)
+    raw = run_maxima(command, method, assumptions, parameters; timeout = timeout)
     return from_maxima(raw, variables)
 end
 
-function prepare_maxima_result(command::AbstractString;
-        simplify_result::Bool, expand_special_functions::Bool)
+function prepare_maxima_result(
+        command::AbstractString;
+        simplify_result::Bool, expand_special_functions::Bool
+    )
     if expand_special_functions
         command = "ev($(command),gamma_expand=true,beta_expand=true,besselexpand=true)"
     end
@@ -1007,11 +1043,13 @@ function prepare_maxima_result(command::AbstractString;
     return command
 end
 
-function run_maxima(command::AbstractString, method::MaximaMethod, assumptions, parameters;
-        timeout=method.timeout)
+function run_maxima(
+        command::AbstractString, method::MaximaMethod, assumptions, parameters;
+        timeout = method.timeout
+    )
     contextual_command = wrap_assumptions(command, assumptions)
     try
-        return maxima_call(contextual_command; command=method.command, timeout=timeout)
+        return maxima_call(contextual_command; command = method.command, timeout = timeout)
     catch err
         if err isa MaximaError && err.kind === :assumption
             throw(add_assumption_guidance(err, parameters))
@@ -1030,11 +1068,11 @@ function add_assumption_guidance(err::MaximaError, parameters)
         name = only(names)
         guidance *= """
 
-Retry with the mathematically valid branch, for example:
-  assumptions=($(name) > 0,)
-  assumptions=($(name) < 0,)
-  assumptions=(maxima_notequal($(name), 0),)
-Do not choose an assumption solely to force a result; improper integrals can diverge on other branches."""
+        Retry with the mathematically valid branch, for example:
+          assumptions=($(name) > 0,)
+          assumptions=($(name) < 0,)
+          assumptions=(maxima_notequal($(name), 0),)
+        Do not choose an assumption solely to force a result; improper integrals can diverge on other branches."""
     else
         guidance *= "\nPass the required sign, nonzero, or integer facts " *
             "through `assumptions=(...)`."
@@ -1072,14 +1110,18 @@ The simplified result as a `Symbolics.Num`.
 maxima_simplify((x + 1)^2)
 ```
 """
-function maxima_simplify(expr; method::MaximaMethod=MaximaMethod(),
-        assumptions=method.assumptions, timeout=method.timeout,
-        expand_special_functions=method.expand_special_functions)
-    command = prepare_maxima_result(to_maxima(expr);
-        simplify_result=true,
-        expand_special_functions=expand_special_functions)
+function maxima_simplify(
+        expr; method::MaximaMethod = MaximaMethod(),
+        assumptions = method.assumptions, timeout = method.timeout,
+        expand_special_functions = method.expand_special_functions
+    )
+    command = prepare_maxima_result(
+        to_maxima(expr);
+        simplify_result = true,
+        expand_special_functions = expand_special_functions
+    )
     variables = collect_variables(expr, assumptions)
-    raw = run_maxima(command, method, assumptions, collect_variables(expr); timeout=timeout)
+    raw = run_maxima(command, method, assumptions, collect_variables(expr); timeout = timeout)
     return from_maxima(raw, variables)
 end
 
@@ -1120,8 +1162,10 @@ maxima_numeric(sin(pi / 4)^2)
 maxima_numeric(1 / 3; digits=32)
 ```
 """
-function maxima_numeric(expr; method::MaximaMethod=MaximaMethod(),
-        assumptions=method.assumptions, timeout=method.timeout, digits::Integer=16)
+function maxima_numeric(
+        expr; method::MaximaMethod = MaximaMethod(),
+        assumptions = method.assumptions, timeout = method.timeout, digits::Integer = 16
+    )
     digits >= 2 || throw(ArgumentError("`digits` must be at least 2."))
     command = if digits <= 16
         "ev($(to_maxima(expr)),nouns,numer)"
@@ -1129,7 +1173,7 @@ function maxima_numeric(expr; method::MaximaMethod=MaximaMethod(),
         "block([fpprec:$(digits)],bfloat(ev($(to_maxima(expr)),nouns)))"
     end
     variables = collect_variables(expr, assumptions)
-    raw = run_maxima(command, method, assumptions, collect_variables(expr); timeout=timeout)
+    raw = run_maxima(command, method, assumptions, collect_variables(expr); timeout = timeout)
     if digits <= 16
         value = numeric_value(from_maxima(raw, variables), expr)
         return convert_numeric(value, Float64)
@@ -1143,15 +1187,21 @@ end
 
 function numeric_value(value::Symbolics.Num, original)
     variables = Symbolics.get_variables(value)
-    isempty(variables) || throw(MaximaError(
-        "Maxima could not reduce `$(original)` to a number. Substitute all free variables first.",
-        :numeric))
+    isempty(variables) || throw(
+        MaximaError(
+            "Maxima could not reduce `$(original)` to a number. Substitute all free variables first.",
+            :numeric
+        )
+    )
 
     literal = Symbolics.value(value)
     literal isa Number && return literal
-    throw(MaximaError(
-        "Maxima could not reduce `$(original)` to a numeric value; it returned `$(value)`.",
-        :numeric))
+    throw(
+        MaximaError(
+            "Maxima could not reduce `$(original)` to a numeric value; it returned `$(value)`.",
+            :numeric
+        )
+    )
 end
 
 function numeric_value(value::Complex, original)
@@ -1161,8 +1211,11 @@ function numeric_value(value::Complex, original)
 end
 
 numeric_value(value::Number, original) = value
-numeric_value(value, original) = throw(MaximaError(
-    "Maxima could not reduce `$(original)` to a number; it returned `$(value)`.", :numeric))
+numeric_value(value, original) = throw(
+    MaximaError(
+        "Maxima could not reduce `$(original)` to a number; it returned `$(value)`.", :numeric
+    )
+)
 
 convert_numeric(value::Real, ::Type{T}) where {T <: AbstractFloat} = T(value)
 function convert_numeric(value::Complex, ::Type{T}) where {T <: AbstractFloat}
@@ -1246,7 +1299,7 @@ Print the backend and Maxima versions and return whether Maxima is available.
 maxima_status(MaximaMethod(timeout=10))
 ```
 """
-function maxima_status(method::MaximaMethod=MaximaMethod(); io::IO=stdout)
+function maxima_status(method::MaximaMethod = MaximaMethod(); io::IO = stdout)
     if !maxima_available(method.command)
         println(io, "SymbolicIntegrationMaxima ", Base.pkgversion(@__MODULE__))
         println(io, "Maxima executable not found: ", method.command)
@@ -1280,27 +1333,29 @@ Print a compact REPL guide. Julia's help mode also provides detailed entries:
 maxima_help()
 ```
 """
-function maxima_help(io::IO=stdout)
-    print(io, """
-SymbolicIntegrationMaxima quick help
+function maxima_help(io::IO = stdout)
+    print(
+        io, """
+        SymbolicIntegrationMaxima quick help
 
-  M = MaximaMethod(timeout=10)
-  integrate(f, x, M)                         # indefinite
-  integrate(f, x, a, b, M)                   # definite
-  integrate(f, x, 0, Inf, M; assumptions=(a > 0,))
+          M = MaximaMethod(timeout=10)
+          integrate(f, x, M)                         # indefinite
+          integrate(f, x, a, b, M)                   # definite
+          integrate(f, x, 0, Inf, M; assumptions=(a > 0,))
 
-  maxima_simplify(expr)                       # exact simplification
-  maxima_numeric(expr)                        # Float64 / ComplexF64
-  maxima_status(M)                            # installation check
+          maxima_simplify(expr)                       # exact simplification
+          maxima_numeric(expr)                        # Float64 / ComplexF64
+          maxima_status(M)                            # installation check
 
-Reusable assumptions:
+        Reusable assumptions:
 
-  M = MaximaMethod(assumptions=(a > 0, maxima_declare(n, :integer)))
-  maxima_notequal(n, -1)                      # notequal(n,-1)
-  maxima_statement("domain:complex")          # expert Maxima context
+          M = MaximaMethod(assumptions=(a > 0, maxima_declare(n, :integer)))
+          maxima_notequal(n, -1)                      # notequal(n,-1)
+          maxima_statement("domain:complex")          # expert Maxima context
 
-Use `?MaximaMethod` or `?maxima_numeric` for full docstrings.
-""")
+        Use `?MaximaMethod` or `?maxima_numeric` for full docstrings.
+        """
+    )
     return nothing
 end
 
