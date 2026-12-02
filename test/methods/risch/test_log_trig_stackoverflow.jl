@@ -5,10 +5,6 @@ using AbstractAlgebra
 import Nemo
 import SymbolicIntegration as SI
 
-# Regression test for the StackOverflowError on integrate(log(sin(x)), x)
-# and integrate(log(cos(x)), x): PolyRischDE claimed q=0 solved D(q)=1,
-# so LimitedIntegrate returned a bogus solution and
-# IntegratePrimitivePolynomial recursed on the unchanged polynomial.
 @testset "[Risch] log(sin(x)) / log(cos(x)) do not stack-overflow" begin
     @testset "PolyRischDE NoCancel2 branch" begin
         QQx, x = polynomial_ring(Nemo.QQ, :x)
@@ -16,7 +12,6 @@ import SymbolicIntegration as SI
         kt, t = polynomial_ring(k, :t)
         D = SI.ExtensionDerivation(kt, SI.BasicDerivation(k), 1 + t^2)
 
-        # b=0, c=1, degree bound 0: q=x solves D(q)=1 in the base field
         q, ρ = SI.PolyRischDE(zero(kt), one(kt), D, 0)
         @test ρ == 1
         @test iszero(D(q) - one(kt))
@@ -30,8 +25,18 @@ import SymbolicIntegration as SI
             @test iszero(D(q) + b * q - c)
         end
 
-        # no solution must be reported as such, not as q=0 with ρ=1:
-        # over QQ[t] with D=d/dt there is no q of degree <= 0 with D(q)=1
+        c = 2t^3 + 2t + 1
+        q, ρ = SI.PolyRischDE(zero(kt), c, D, 2)
+        @test ρ == 1
+        @test degree(q) <= 2
+        @test iszero(D(q) - c)
+
+        w = (1 + t^2) // (t + 2)
+        v, coefficient, ρ = SI.LimitedIntegrate(c // one(kt), w, D)
+        @test ρ == 1
+        @test D(v) + coefficient * w == c
+
+        # Degree-zero polynomials over QQ have zero derivative.
         QQtt, tt = polynomial_ring(Nemo.QQ, :tt)
         Dd = SI.BasicDerivation(QQtt)
         q, ρ = SI.PolyRischDE(zero(QQtt), one(QQtt), Dd, 0)

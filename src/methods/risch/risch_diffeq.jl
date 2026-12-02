@@ -693,9 +693,9 @@ function PolyRischDENoCancel2(b::P, c::P, D::Derivation, n::Int = typemax(Int)) 
         if n == 0
             m = 0
         else
-            m = degree(c) - δ + 1
+            m = max(0, degree(c) - δ + 1)
         end
-        if n < 0 || m < 0 || m > n
+        if n < 0 || m > n
             return no_solution
         end
         if m > 0
