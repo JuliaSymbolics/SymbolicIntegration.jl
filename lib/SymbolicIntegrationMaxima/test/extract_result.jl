@@ -21,4 +21,35 @@ using SymbolicIntegrationMaxima
     end
     @test protocol_error isa MaximaError
     @test protocol_error.kind === :protocol
+
+    evaluation = "expt: undefined: 0 to a negative exponent."
+    failed_output = "1/0\n$(evaluation)\n -- an error. To debug this try: debugmode(true);\n"
+    syntax = "incorrect syntax: * is not a prefix operator"
+    syntax_warning = "Ignoring option with incorrect syntax"
+    assumption_warning = "Documentation entry: Acceptable answers are ..."
+    question = "Is n equal to - 1?"
+    for (output, stderr, kind, detail) in (
+            (failed_output, syntax_warning, :evaluation, evaluation),
+            (failed_output, assumption_warning, :evaluation, evaluation),
+            (failed_output, syntax, :evaluation, evaluation),
+            ("", "$(syntax_warning)\n$(assumption_warning)", :protocol, syntax_warning),
+            ("", "(%i2) (%i2) $(syntax)\n", :syntax, syntax),
+            ("", "(%i2)\t-- an error.\n", :evaluation, "-- an error."),
+            ("(%i2) $(question)\n", "(%i2) Acceptable answers are yes, y, Y, no, n, N.\n", :assumption, question),
+            ("$(question)\nRETRIEVE: End of file encountered.\n", "", :assumption, question),
+        )
+        @testset "$kind with stderr $(repr(stderr))" begin
+            err = try
+                SymbolicIntegrationMaxima.extract_result(output, "1/0", stderr)
+            catch caught
+                caught
+            end
+            @test err isa MaximaError
+            @test err.kind === kind
+            @test occursin(detail, err.message)
+            if kind !== :assumption
+                @test occursin(strip(stderr), err.message)
+            end
+        end
+    end
 end

@@ -50,6 +50,8 @@ const RESULT_END = "__SYMBOLIC_INTEGRATION_MAXIMA_RESULT_END__"
 const QUESTION_START = "__SYMBOLIC_INTEGRATION_MAXIMA_QUESTION_START__"
 const QUESTION_END = "__SYMBOLIC_INTEGRATION_MAXIMA_QUESTION_END__"
 const ASSUMPTION_ABORT = "__SYMBOLIC_INTEGRATION_MAXIMA_ASSUMPTION_REQUIRED__"
+const MAXIMA_INPUT_PROMPTS = raw"(?:\(%i[0-9]+\)[ \t]*)*"
+const MAXIMA_DIAGNOSTIC_PREFIX = raw"^[ \t]*" * MAXIMA_INPUT_PROMPTS
 
 const MAXIMA_PLACEHOLDER_FUNCTIONS = (
     :gamma_incomplete, :gamma_incomplete_lower, :gamma_incomplete_regularized,
@@ -357,7 +359,9 @@ The extracted one-line Maxima result as a `String`.
 # Throws
 
 `MaximaError` when Maxima cannot be started, times out, requests an unsupported
-assumption, or reports an evaluation/protocol error.
+assumption, or reports a syntax, evaluation, or protocol error. When result
+extraction fails, recognized diagnostics on stdout take precedence over stderr.
+Syntax, evaluation, and protocol error messages include both streams.
 
 # Examples
 
@@ -431,17 +435,19 @@ function maxima_call(expr::AbstractString; command::AbstractString = "maxima", t
 end
 
 function extract_result(output::AbstractString, expr::AbstractString, stderr_text::AbstractString = "")
-    pattern = Regex("^(?:\\(%i[0-9]+\\)[ \\t]*)*$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
+    pattern = Regex("^$(MAXIMA_INPUT_PROMPTS)$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
         diagnostics = isempty(stderr_text) ? output : string(output, '\n', stderr_text)
-        maxima_requested_assumption(diagnostics) && throw_assumption_error(diagnostics, expr)
-        if occursin("incorrect syntax", diagnostics)
-            message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
-            throw(MaximaError(message, :syntax))
-        end
-        if occursin(" -- an error", diagnostics)
-            throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(diagnostics)", :evaluation))
+        for stream in (output, stderr_text)
+            maxima_requested_assumption(stream) && throw_assumption_error(diagnostics, expr)
+            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * "incorrect syntax:", "m"), stream)
+                message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
+                throw(MaximaError(message, :syntax))
+            end
+            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"-- an error\.", "m"), stream)
+                throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(diagnostics)", :evaluation))
+            end
         end
         message = "Could not find the result marker in Maxima output for: $(expr)\n$(diagnostics)"
         throw(MaximaError(message, :protocol))
@@ -466,17 +472,16 @@ function maxima_questions(output::AbstractString)
     end
 
     isempty(questions) || return unique(questions)
-    for line in eachline(IOBuffer(output))
-        text = strip(line)
-        startswith(text, "Is ") && endswith(text, "?") && push!(questions, text)
+    pattern = Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(Is [^\r\n]*\?)[ \t]*\r?$", "m")
+    for match_result in eachmatch(pattern, output)
+        push!(questions, match_result.captures[1])
     end
     return unique(questions)
 end
 
 function maxima_requested_assumption(output::AbstractString)
     return maxima_intercepted_assumption(output) ||
-        occursin("Acceptable answers are", output) ||
-        occursin("RETRIEVE: End of file encountered", output)
+        occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(?:Acceptable answers are|RETRIEVE: End of file encountered)\b", "m"), output)
 end
 
 function maxima_intercepted_assumption(output::AbstractString)
