@@ -79,12 +79,22 @@ integrate(1/(x^2 + 1), x, RischMethod())   # atan(x)
 integrate(1/(x^2 - 2), x, RischMethod())   # logarithms of x ± sqrt(2)
 ```
 
-!!! warning
-    `use_algebraic_closure=true` currently throws
-    `DomainError: comparing nonreal numbers` for most integrands whose roots are
-    not real, including `1/(x^2 + 1)`, and `catch_errors` does not intercept it.
-    See [issue #13](https://github.com/JuliaSymbolics/SymbolicIntegration.jl/issues/13).
-    Leave the option at its default unless the roots are known to be real.
+For example, `use_algebraic_closure=true` integrates `1/(x^2 + 1)` into a
+pair of conjugate logarithmic terms.
+
+```jldoctest
+julia> using SymbolicIntegration, Symbolics
+
+julia> @variables x;
+
+julia> result = integrate(1 / (x^2 + 1), x, RischMethod(use_algebraic_closure = true, catch_errors = false));
+
+julia> !isempty(string(result))
+true
+```
+
+Results containing higher-degree nonreal `Root` placeholders can fail during
+display and numerical code generation.
 
 #### `catch_errors::Bool` (default: `true`)
 Controls error handling behavior.
@@ -176,9 +186,8 @@ For these cases, the algorithm will:
 
 - **Research/verification**: `catch_errors=false` for strict algorithmic behavior
 - **Production applications**: `catch_errors=true` for robust operation
-- **Roots known to be real**: `use_algebraic_closure=true` to get the complex
-  logarithmic form instead of arctangent terms; it raises `DomainError` otherwise
-  (see the warning above)
+- **Complex logarithms**: `use_algebraic_closure=true` requests logarithmic
+  forms instead of arctangent terms (see the limitation above)
 
 ### Complexity
 - **Polynomial functions**: O(n) where n is degree
