@@ -247,8 +247,11 @@ include("extract_result.jl")
             expr = from_maxima("%i * expintegral_ei(%i * x)", [x])
             @test !occursin("im", to_maxima(expr))
 
-            constant_expr = from_maxima("%i * expintegral_ei(%i)", [])
+            constant_source = "%i * expintegral_ei(%i)"
+            constant_expr = from_maxima(constant_source, [])
             @test isequal(maxima_simplify(constant_expr), constant_expr)
+            @test maxima_call("ratsimp(($(to_maxima(constant_expr))) - ($constant_source))") == "0"
+            @test maxima_call("ratsimp(($(to_maxima(im))) - %i)") == "0"
         end
 
         @testset "Maxima parser errors" begin

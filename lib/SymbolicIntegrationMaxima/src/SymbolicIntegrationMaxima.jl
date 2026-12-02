@@ -527,6 +527,7 @@ to_maxima(expr::Irrational{:γ}) = "%gamma"
 to_maxima(expr::Irrational{:φ}) = "%phi"
 to_maxima(expr::Irrational{:catalan}) = "%catalan"
 to_maxima(expr::Complex) = "($(to_maxima(real(expr)))+$(to_maxima(imag(expr)))*%i)"
+to_maxima(expr::Complex{Bool}) = to_maxima(Complex{Int}(expr))
 
 function to_maxima(expr)
     if SymbolicUtils.iscall(expr)
