@@ -7,8 +7,10 @@ file_rules = [
         :(sinint((~!a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) &&
                 !eq((~b), 0) ?
-                (((~a) + (~b) * (~x)) * SymbolicUtils.sinint((~a) + (~b) * (~x)) +
-                    cos((~a) + (~b) * (~x))) ⨸ (~b) : nothing
+                (
+                    ((~a) + (~b) * (~x)) * SymbolicUtils.sinint((~a) + (~b) * (~x)) +
+                    cos((~a) + (~b) * (~x))
+                ) ⨸ (~b) : nothing
         ),
     )
 
@@ -17,8 +19,10 @@ file_rules = [
         :(cosint((~!a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) &&
                 !eq((~b), 0) ?
-                (((~a) + (~b) * (~x)) * SymbolicUtils.cosint((~a) + (~b) * (~x)) -
-                    sin((~a) + (~b) * (~x))) ⨸ (~b) : nothing
+                (
+                    ((~a) + (~b) * (~x)) * SymbolicUtils.cosint((~a) + (~b) * (~x)) -
+                    sin((~a) + (~b) * (~x))
+                ) ⨸ (~b) : nothing
         ),
     )
 

@@ -4,7 +4,7 @@
 [default.extend-identifiers]
 # Package names and Julia ecosystem
 SymbolicIntegration = "SymbolicIntegration"
-SymbolicUtils = "SymbolicUtils" 
+SymbolicUtils = "SymbolicUtils"
 Symbolics = "Symbolics"
 RUBI = "RUBI"
 Mathematica = "Mathematica"
@@ -16,7 +16,7 @@ oooomm = "oooomm"  # only one out of multiple matches
 
 # Mathematical function names
 sinh = "sinh"
-cosh = "cosh" 
+cosh = "cosh"
 tanh = "tanh"
 asinh = "asinh"
 acosh = "acosh"

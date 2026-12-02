@@ -7,8 +7,10 @@ file_rules = [
         :(erf((~!a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) &&
                 !eq((~b), 0) ?
-                (((~a) + (~b) * (~x)) * SymbolicUtils.erf((~a) + (~b) * (~x)) +
-                    exp(-((~a) + (~b) * (~x))^2) ⨸ sqrt(π)) ⨸ (~b) : nothing
+                (
+                    ((~a) + (~b) * (~x)) * SymbolicUtils.erf((~a) + (~b) * (~x)) +
+                    exp(-((~a) + (~b) * (~x))^2) ⨸ sqrt(π)
+                ) ⨸ (~b) : nothing
         ),
     )
 
@@ -17,8 +19,10 @@ file_rules = [
         :(erfi((~!a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) &&
                 !eq((~b), 0) ?
-                (((~a) + (~b) * (~x)) * SymbolicUtils.erfi((~a) + (~b) * (~x)) -
-                    exp(((~a) + (~b) * (~x))^2) ⨸ sqrt(π)) ⨸ (~b) : nothing
+                (
+                    ((~a) + (~b) * (~x)) * SymbolicUtils.erfi((~a) + (~b) * (~x)) -
+                    exp(((~a) + (~b) * (~x))^2) ⨸ sqrt(π)
+                ) ⨸ (~b) : nothing
         ),
     )
 
@@ -27,8 +31,10 @@ file_rules = [
         :(expinti((~!a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) &&
                 !eq((~b), 0) ?
-                (((~a) + (~b) * (~x)) * SymbolicUtils.expinti((~a) + (~b) * (~x)) -
-                    exp((~a) + (~b) * (~x))) ⨸ (~b) : nothing
+                (
+                    ((~a) + (~b) * (~x)) * SymbolicUtils.expinti((~a) + (~b) * (~x)) -
+                    exp((~a) + (~b) * (~x))
+                ) ⨸ (~b) : nothing
         ),
     )
 

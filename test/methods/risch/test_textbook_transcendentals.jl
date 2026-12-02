@@ -13,21 +13,21 @@ using Symbolics
     @variables x
 
     cases = Any[
-        x*log(x),
-        x^2*log(x)^2,
-        x^3*log(x)^3,
-        x*log(x)^2,
+        x * log(x),
+        x^2 * log(x)^2,
+        x^3 * log(x)^3,
+        x * log(x)^2,
         log(x)^2,
-        log(1 - x)/(1 - x),
-        1/(x*log(x)),
-        x*exp(x),
-        x^2*exp(x),
-        x^2*exp(x^3),
-        1/(1 + exp(x)),
-        x^2/exp(x),
-        x^3/exp(x),
-        x*atan(x),
-        x*atan(x)^2,
+        log(1 - x) / (1 - x),
+        1 / (x * log(x)),
+        x * exp(x),
+        x^2 * exp(x),
+        x^2 * exp(x^3),
+        1 / (1 + exp(x)),
+        x^2 / exp(x),
+        x^3 / exp(x),
+        x * atan(x),
+        x * atan(x)^2,
     ]
 
     for integrand in cases
@@ -36,7 +36,7 @@ using Symbolics
             @test !occursin('∫', string(r))
             # Verify by differentiation, not equality of antiderivatives —
             # different but equivalent forms are common.
-            @test isequal(simplify(Symbolics.derivative(r, x) - integrand; expand=true), 0)
+            @test isequal(simplify(Symbolics.derivative(r, x) - integrand; expand = true), 0)
         end
     end
 end
