@@ -9,4 +9,16 @@ using SymbolicIntegrationMaxima
         output = "$(prefix)$(start)\n2\n$(stop)\n"
         @test SymbolicIntegrationMaxima.extract_result(output, "1+1") == "2"
     end
+
+    echoed_script = """
+    printf(true, "$(start)~%~a~%$(stop)~%", string(1+1))
+    some other failure
+    """
+    protocol_error = try
+        SymbolicIntegrationMaxima.extract_result(echoed_script, "1+1")
+    catch err
+        err
+    end
+    @test protocol_error isa MaximaError
+    @test protocol_error.kind === :protocol
 end

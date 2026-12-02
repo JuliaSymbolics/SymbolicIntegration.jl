@@ -427,22 +427,23 @@ function maxima_call(expr::AbstractString; command::AbstractString = "maxima", t
         throw(MaximaError(message, :process))
     end
 
-    return extract_result(stdout_text, expr)
+    return extract_result(stdout_text, expr, stderr_text)
 end
 
-function extract_result(output::AbstractString, expr::AbstractString)
+function extract_result(output::AbstractString, expr::AbstractString, stderr_text::AbstractString = "")
     pattern = Regex("^(?:\\(%i[0-9]+\\)[ \\t]*)*$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
-        maxima_requested_assumption(output) && throw_assumption_error(output, expr)
-        if occursin("incorrect syntax", output)
-            message = "Maxima rejected the generated syntax for: $(expr)\n$(output)"
+        diagnostics = isempty(stderr_text) ? output : string(output, '\n', stderr_text)
+        maxima_requested_assumption(diagnostics) && throw_assumption_error(diagnostics, expr)
+        if occursin("incorrect syntax", diagnostics)
+            message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
             throw(MaximaError(message, :syntax))
         end
-        if occursin(" -- an error", output)
-            throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(output)", :evaluation))
+        if occursin(" -- an error", diagnostics)
+            throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(diagnostics)", :evaluation))
         end
-        message = "Could not find the result marker in Maxima output for: $(expr)\n$(output)"
+        message = "Could not find the result marker in Maxima output for: $(expr)\n$(diagnostics)"
         throw(MaximaError(message, :protocol))
     end
     match_result = last(matches)
@@ -475,13 +476,7 @@ end
 function maxima_requested_assumption(output::AbstractString)
     return maxima_intercepted_assumption(output) ||
         occursin("Acceptable answers are", output) ||
-        occursin("RETRIEVE: End of file encountered", output) ||
-        (
-        occursin("printf(true", output) &&
-            occursin(RESULT_START, output) &&
-            !occursin("incorrect syntax", output) &&
-            !occursin(" -- an error", output)
-    )
+        occursin("RETRIEVE: End of file encountered", output)
 end
 
 function maxima_intercepted_assumption(output::AbstractString)
