@@ -21,7 +21,7 @@
 #
 # Engine improvements should tighten the codes here on the same PR.
 
-const DIFFICULT_BASELINE = NTuple{2,Int}[
+const DIFFICULT_BASELINE = NTuple{2, Int}[
     (0, 0),  #   1  2x
     (0, 0),  #   2  1 / (1 + x^2)
     (0, 0),  #   3  sin(x)
