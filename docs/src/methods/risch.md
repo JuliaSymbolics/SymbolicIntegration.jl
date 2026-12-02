@@ -180,9 +180,14 @@ integrate(1/(x^4 + 1), x, RischMethod())
 #     (1//8)*log(1 + sqrt(2)*x + x^2)*sqrt(2)
 ```
 
-Radicals are reported in lowest terms, so the largest perfect square factor is
-pulled out of the radicand: a coefficient of `sqrt(12//49)` is returned as
-`(2//7)*sqrt(3)`.
+As written with real logarithms, the first formula applies on
+`-sqrt(2) < x < sqrt(2)` and the second on `x < 1`. Using `log(abs(argument))`
+for the real logarithms gives a real antiderivative on each interval that
+excludes a pole.
+
+The simplifier extracts square factors it finds in a radicand. For example, a
+coefficient of `sqrt(12//49)` is returned as `(2//7)*sqrt(3)`. A simplified
+radicand may still contain square factors.
 
 Radical forms are only produced for algebraic numbers of degree at most two.
 A coefficient of higher degree is kept exact as a `Root` placeholder holding

@@ -27,9 +27,9 @@ function translate_mathematica_to_julia(expr::String)
         ("AiryAi", "SymbolicIntegration.SpecialFunctions.airyai", 1),
         ("AiryBi", "SymbolicIntegration.SpecialFunctions.airybi", 1),
         # taken from other julia packages
-        ("EllipticE", "SymbolicIntegration.elliptic_e", (1,2)),
+        ("EllipticE", "SymbolicIntegration.elliptic_e", (1, 2)),
         ("EllipticF", "SymbolicIntegration.elliptic_f", 2),
-        ("EllipticPi", "SymbolicIntegration.elliptic_pi", (2,3)),
+        ("EllipticPi", "SymbolicIntegration.elliptic_pi", (2, 3)),
         ("Hypergeometric2F1", "SymbolicIntegration.hypergeometric2f1", 4),
         ("AppellF1", "SymbolicIntegration.appell_f1", 6),
         ("PolyLog", "PolyLog.reli", 2),
@@ -84,7 +84,7 @@ function translate_mathematica_to_julia(expr::String)
     for (mathematica_func, julia_func) in associations
         expr = replace(expr, mathematica_func => julia_func)
     end
-    
+
     return expr
 end
 
@@ -95,7 +95,7 @@ function parse_mathematica_line(line::String)
     line = strip(line)
     # Skip empty lines and comments
     (isempty(line) || startswith(line, "(*") || startswith(line, "//") || !startswith(line, "{") || !startswith(line, "{") || !endswith(line, "}")) && return nothing
-    content = line[2:end-1] # Remove the outer braces
+    content = line[2:(end - 1)] # Remove the outer braces
     parts = split_outside_brackets(content, ',')
     # We expect exactly 4 parts: integrand, result, variable, number
     length(parts) != 4 && return nothing
@@ -108,31 +108,31 @@ function translate_integral_file(input_filename::String, output_filename::String
     if !isfile(input_filename)
         error("Input file '$input_filename' not found!")
     end
-    
+
     println("Translating...")
-    
+
     integral_count = 0
 
     open(output_filename, "w") do outfile
         # Write header
         write(outfile, "# Each tuple is (integrand, result, integration variable, mystery value)\n")
         write(outfile, "file_tests = [\n")
-        
-        
+
+
         open(input_filename, "r") do infile
             for (line_num, line) in enumerate(eachline(infile))
                 parts = parse_mathematica_line(line)
-                
+
                 if parts !== nothing
                     integral_count += 1
-                    
+
                     try
                         # Translate each part
                         integrand_julia = translate_mathematica_to_julia(parts[1])
                         variable_julia = translate_mathematica_to_julia(parts[2])
                         number_julia = parts[3]  # Numbers usually don't need translation
                         result_julia = translate_mathematica_to_julia(parts[4])
-                        
+
                         # Write the translated integral
                         # TODO what si mystery val?
                         julia_line = "($integrand_julia, $result_julia, $variable_julia, $number_julia),\n"
@@ -159,12 +159,12 @@ function translate_integral_file(input_filename::String, output_filename::String
                 end
             end
         end
-        
+
         write(outfile, "]\n# Total integrals translated: $integral_count\n")
     end
-    
+
     println("Translation complete! Translated $integral_count integrals.")
-    println("Output written to: $output_filename")
+    return println("Output written to: $output_filename")
 end
 
 if length(ARGS) < 1

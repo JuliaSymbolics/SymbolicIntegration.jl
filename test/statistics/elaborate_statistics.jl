@@ -27,21 +27,21 @@ function main()
             # Split into identifier and integral
             # Assuming the first part is the identifier and the rest is the integral
             # They seem to be separated by a space
-            parts = split(line, " ", limit=2)
-            
+            parts = split(line, " ", limit = 2)
+
             if length(parts) >= 2
                 id = parts[1]
                 integral = parts[2]
-                
+
                 if !haskey(data, id)
                     data[id] = String[]
                 end
                 push!(data[id], integral)
             elseif length(parts) == 1
-                 # Handle case where there might be an ID but no integral, or just noise
-                 # Based on user description, we expect "ID Integral"
-                 # We will skip lines that don't match
-                 continue
+                # Handle case where there might be an ID but no integral, or just noise
+                # Based on user description, we expect "ID Integral"
+                # We will skip lines that don't match
+                continue
             end
         end
     end
@@ -55,7 +55,7 @@ function main()
         catch
             # If parsing fails (e.g. non-numeric parts), return an empty array or handle gracefully
             # For sorting purposes, we can return a representation that puts them at the end or sorts lexicographically
-            return [typemax(Int)] 
+            return [typemax(Int)]
         end
     end
 
@@ -71,7 +71,7 @@ function main()
     # Sort by count
     sort!(output_list, by = x -> -x[2])
 
-    open(OUTPUT_FILE, "w") do io
+    return open(OUTPUT_FILE, "w") do io
         println(io, "Elaborated Statistics Report")
         println(io, "Generated on: ", Dates.now())
         println(io, "-----------------------------------\n")
@@ -82,7 +82,7 @@ function main()
         # Check for missing identifiers
         println(io, "\nMissing identifiers (=never used rules):")
         missing_ids = setdiff(SymbolicIntegration.IDENTIFIERS, keys(data))
-        sorted_missing = sort(collect(missing_ids), by=parse_id)
+        sorted_missing = sort(collect(missing_ids), by = parse_id)
         for id in sorted_missing
             println(io, id)
         end

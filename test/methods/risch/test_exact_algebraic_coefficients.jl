@@ -68,8 +68,8 @@ end
             x / (x^4 + 1),
         ]
         for f in integrands
-            result = integrate(f, x, RischMethod())
-            @test !isnothing(result)
+            result = integrate(f, x, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(result)
             @test !contains_inexact_number(result)
         end
     end

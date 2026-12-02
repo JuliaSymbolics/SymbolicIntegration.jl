@@ -81,9 +81,9 @@ integrate(1 / (x^2 + 1), x, method)
 struct RischMethod <: AbstractIntegrationMethod
     use_algebraic_closure::Bool
     catch_errors::Bool
-    
-    function RischMethod(; use_algebraic_closure::Bool=false, catch_errors::Bool=true)
-        new(use_algebraic_closure, catch_errors)
+
+    function RischMethod(; use_algebraic_closure::Bool = false, catch_errors::Bool = true)
+        return new(use_algebraic_closure, catch_errors)
     end
 end
 
@@ -112,9 +112,9 @@ integrate(sqrt(1 + x), x, method)
 struct RuleBasedMethod <: AbstractIntegrationMethod
     use_gamma::Bool
     verbose::Bool
-    
-    function RuleBasedMethod(; use_gamma::Bool=false, verbose::Bool=false)
-        new(use_gamma, verbose)
+
+    function RuleBasedMethod(; use_gamma::Bool = false, verbose::Bool = false)
+        return new(use_gamma, verbose)
     end
 end
 
@@ -148,20 +148,20 @@ integrate(2x, x)
 integrate(exp(x), x)
 ```
 """
-function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose=false, kwargs...)
-    result = integrate_rule_based(f.val, x.val; verbose=verbose, kwargs...)
+function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
+    result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
     !contains_int(result) && return Symbolics.wrap(result)
 
-    verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n";color=:red)
-    verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color=:red)
-    
+    verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
+    verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
+
     result = integrate_risch(f.val, x.val; kwargs...)
     !contains_int(result) && return result
-    
-    verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n";color=:red)
-    verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n";color=:red)
-    
-    return ∫(f,x)
+
+    verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)
+    verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n"; color = :red)
+
+    return ∫(f, x)
 end
 
 """
@@ -196,7 +196,7 @@ a warning when it has zero or multiple variables.
 integrate(exp(x))
 ```
 """
-function integrate(f::Symbolics.Num, method::M=nothing; kwargs...) where M<:Union{AbstractIntegrationMethod,Nothing}
+function integrate(f::Symbolics.Num, method::M = nothing; kwargs...) where {M <: Union{AbstractIntegrationMethod, Nothing}}
     vars = Symbolics.get_variables(f)
     if length(vars) > 1
         @warn "Multiple symbolic variables detect. Please pass the integration variable to the `integrate` function as second argument."
@@ -208,7 +208,7 @@ function integrate(f::Symbolics.Num, method::M=nothing; kwargs...) where M<:Unio
         return nothing
     end
 
-    method===nothing && return integrate(f, Num(integration_variable); kwargs...)
+    method === nothing && return integrate(f, Num(integration_variable); kwargs...)
     return integrate(f, Num(integration_variable), method; kwargs...)
 end
 
@@ -243,11 +243,13 @@ integrate(1 / (x^2 + 1), x, method)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischMethod; kwargs...)
     # Call renamed Risch function with method options
-    return integrate_risch(f, x;
-        useQQBar=method.use_algebraic_closure,
-        catchNotImplementedError=method.catch_errors,
-        catchAlgorithmFailedError=method.catch_errors,
-        kwargs...)
+    return integrate_risch(
+        f, x;
+        useQQBar = method.use_algebraic_closure,
+        catchNotImplementedError = method.catch_errors,
+        catchAlgorithmFailedError = method.catch_errors,
+        kwargs...
+    )
 end
 
 """
@@ -280,5 +282,5 @@ integrate(1 / sqrt(1 + x), x, method)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
-    return Symbolics.wrap(integrate_rule_based(f.val, x.val; verbose=method.verbose, use_gamma=method.use_gamma, kwargs...))
+    return Symbolics.wrap(integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...))
 end
