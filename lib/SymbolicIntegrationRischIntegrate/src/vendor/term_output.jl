@@ -40,6 +40,18 @@ function polylog(n::Real, z::Number)
 end
 # (a numeric check in complex values: the order n as a complex number with a zero imaginary part)
 polylog(n::Complex, z::Number) = iszero(imag(n)) ? polylog(real(n), z) : throw(DomainError(n, "polylog: non-real order"))
+
+function exp_ratio_primitive(u::Real)
+    iszero(u) && return -real(li2(one(u)))
+    return u * log(abs(-expm1(-u))) - real(li2(exp(-u)))
+end
+
+function exp_ratio_primitive(u::Complex)
+    iszero(imag(u)) && return exp_ratio_primitive(real(u))
+    z = exp(-u)
+    return u * log(1 - z) - li2(z)
+end
+
 const OPS = Dict{Symbol, Function}(
     :+ => +, :* => *, :/ => /, :^ => ^, :exp => exp,
     :log => log, :atan => atan, :sqrt => sqrt,
@@ -49,7 +61,7 @@ const OPS = Dict{Symbol, Function}(
     # SpecialFunctions (Step 8a): Ei, Si, Ci, erf, erfi
     :Ei => expinti, :Si => sinint, :Ci => cosint, :erf => erf, :erfi => erfi,
     # PolyLog (step DL): the dilogarithm Li₂
-    :li2 => li2, :polylog => polylog
+    :li2 => li2, :polylog => polylog, :exp_ratio_primitive => exp_ratio_primitive
 )
 mk(b::Builder, name::Symbol, args...) = b.build(OPS[name], args...)
 # the function of a term's operation; the operation of an Expr is a Symbol: the function of OPS or

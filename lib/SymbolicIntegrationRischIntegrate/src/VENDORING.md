@@ -18,12 +18,16 @@ and re-synced against upstream:
    `julia --project=@runic -m Runic --inplace lib/SymbolicIntegrationRischIntegrate/src/vendor`.
    Runic only reflows code and adds explicit `return` on the last expression
    of a function; it does not rename or reorder anything.
-2. `vendor/RischIntegrate.jl` points to this record.
+2. `vendor/RischIntegrate.jl` points to this record and imports
+   `SpecialFunctions.erfc` for callable identity matching.
 3. `vendor/term_input.jl`, `vendor/term_output.jl`, and
    `vendor/integrate_macro.jl` preserve the identity of callable operations.
-4. `vendor/polylog_parts.jl` expresses the primitive of a multiple of
-   `u / (exp(u) - 1)` for linear real `u` using a dilogarithm with an
-   argument below its branch cut.
+4. `vendor/polylog_parts.jl`, `vendor/term_output.jl`, and
+   `vendor/special_fallback.jl` use a dedicated primitive for multiples of
+   `u / (exp(u) - 1)` with affine `u`. The primitive pairs the principal
+   logarithm and dilogarithm for complex inputs off the real axis. Real
+   inputs, including either sign of imaginary zero, use the logarithm of
+   `abs(-expm1(-u))` and the real part of `Li₂(exp(-u))`.
 
 The vendored tree is excluded from the `typos` spell check (see
 `.typos.toml` and `_typos.toml`) because upstream spellings are kept as they

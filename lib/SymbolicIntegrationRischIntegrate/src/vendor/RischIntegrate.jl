@@ -10,7 +10,7 @@ module RischIntegrate
 
 # Write your package code here.
 using TermInterface: iscall, operation, arguments, maketerm
-using SpecialFunctions: expinti, sinint, cosint, erf, erfi
+using SpecialFunctions: expinti, sinint, cosint, erf, erfi, erfc
 using PolyLog: li2
 import PolyLog
 using PrecompileTools: @setup_workload, @compile_workload

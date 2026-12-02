@@ -1,4 +1,5 @@
 using Test
+import SpecialFunctions
 using SymbolicIntegration
 using SymbolicIntegrationRischIntegrate
 using SymbolicUtils
@@ -19,6 +20,7 @@ function eval_term(t, vals::Dict)
     t isa Number && return t
     v = SymbolicUtils.unwrap_const(t)
     v isa Number && return v
+    string(t) == "π" && return π
     throw(ArgumentError("cannot evaluate leaf $(t)"))
 end
 
@@ -42,6 +44,9 @@ module RegisteredFunctions
 
     sin(x) = 2x
     @register_symbolic sin(x)
+
+    erfc(x) = 2x
+    @register_symbolic erfc(x)
 
     complex_slope(x) = x + im * x
     @register_symbolic complex_slope(x)
@@ -85,6 +90,14 @@ end
         @test !derivative_ok(RegisteredFunctions.complex_slope(x), Num(1), x, (0.3, 1.2))
     end
 
+    @testset "Complementary error function" begin
+        for f in (SpecialFunctions.erfc(x), SpecialFunctions.erfc(2x + 1))
+            @test derivative_ok(integrate(f, x, method), f, x, (-0.4, 0.5))
+        end
+        f = RegisteredFunctions.erfc(x)
+        @test isequal(integrate(f, x, method), unevaluated_integral(f, x))
+    end
+
     @testset "unevaluated fallback" begin
         f = x^x
         F = integrate(f, x, method)
@@ -120,7 +133,9 @@ end
                 @test isreal(v) && isfinite(v)
                 @test derivative_ok(F, f, x, (pt,))
             end
-            @test derivative_ok(F, f, x, (complex(-0.6, -0.0),))
+            for pt in (complex(-0.6, 0.0), complex(-0.6, -0.0), 0.5 + 4im, 0.5 - 4im)
+                @test derivative_ok(F, f, x, (pt,))
+            end
         end
     end
 

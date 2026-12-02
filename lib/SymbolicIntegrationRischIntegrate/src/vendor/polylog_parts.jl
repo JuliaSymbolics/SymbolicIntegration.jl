@@ -207,10 +207,7 @@ function exp_ratio_dilog(b::Builder, P, exp_den, xk::String)
     (degree(ratio.num) == 0 && degree(ratio.den) == 0) || return nothing
     du = U.num.c[2] / only(U.den.c)
     scale = only(ratio.num.c) / only(ratio.den.c) / du
-    # d/du Li₂(1 - exp(-u)) = u/(exp(u) - 1); its argument stays below the cut for real u.
-    em = mk(b, :exp, mk(b, :*, b.lift(-1), u))
-    z = mk(b, :+, b.lift(1), mk(b, :*, b.lift(-1), em))
-    return mk(b, :*, cterm(b, scale), mk(b, :polylog, b.lift(2), z))
+    return mk(b, :*, cterm(b, scale), mk(b, :exp_ratio_primitive, u))
 end
 
 function try_poly_exp_parts(f, x; build = nothing, lift = nothing, verify::Bool = true)
