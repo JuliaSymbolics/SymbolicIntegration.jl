@@ -124,8 +124,8 @@ function translate_file(input_filename, output_filename)
             continue
         end
         !startswith(line, "Int[") && continue
-        
-        rules_big_string *= translate_line(line, "$(file_index)_$n_rules")*"\n"
+
+        rules_big_string *= translate_line(line, "$(file_index)_$n_rules") * "\n"
         n_rules += 1
     end
     rules_big_string *= "\n]\n"
@@ -133,36 +133,36 @@ function translate_file(input_filename, output_filename)
     open(output_filename, "w") do f
         write(f, rules_big_string)
     end
-    println("\n", n_rules-1, " rules translated\n")
+    return println("\n", n_rules - 1, " rules translated\n")
 end
 
 # gets as input a line and returns  integrand, conditions and result
 function translate_line(line, index)
     if occursin("Module", line)
         @warn "[$index] Line has \"Module\" keyword, skipping it because I dont know how to translate it"
-        return "# Rule skipped because of \"Module\":\n# "*line*"\n"
+        return "# Rule skipped because of \"Module\":\n# " * line * "\n"
     end
     # Separate the integrand and result
     parts = split(line, " := ")
     if length(parts) < 2
         throw("Line does not contain a valid rule: $line")
     end
-    
+
     integrand = parts[1]
     result_and_conds = parts[2]
     vardefs, conds, wconds, result = translate_With_syntax(parts[2])
-    
-    if vardefs!==nothing
-        var_names = [strip(split(v,"=")[1]) for v in vardefs]
-        var_exprs = [result_substitutions(strip(split(v,'=')[2]), vardefs) for v in vardefs]
+
+    if vardefs !== nothing
+        var_names = [strip(split(v, "=")[1]) for v in vardefs]
+        var_exprs = [result_substitutions(strip(split(v, '=')[2]), vardefs) for v in vardefs]
         julia_vardefs = ""
         for i in 1:length(var_names)
-            julia_vardefs = julia_vardefs*var_names[i]*" = "*var_exprs[i]*"\n"*" "^4
+            julia_vardefs = julia_vardefs * var_names[i] * " = " * var_exprs[i] * "\n" * " "^4
         end
 
         # conditions present both inside with block and outside
-        if conds!==nothing && wconds!==nothing
-            julia_rule = 
+        if conds !== nothing && wconds !== nothing
+            julia_rule =
             """
             (\"$index\",
             @rule $(translate_integrand(integrand)) =>
@@ -173,8 +173,8 @@ function translate_line(line, index)
                 $(translate_result(result, index, vardefs)) : nothing
             end : nothing)
             """
-        elseif conds!==nothing && wconds===nothing
-            julia_rule = 
+        elseif conds !== nothing && wconds === nothing
+            julia_rule =
             """
             (\"$index\",
             @rule $(translate_integrand(integrand)) =>
@@ -184,8 +184,8 @@ function translate_line(line, index)
                 $(translate_result(result, index, vardefs))
             end : nothing)
             """
-        elseif conds===nothing && wconds!==nothing
-            julia_rule = 
+        elseif conds === nothing && wconds !== nothing
+            julia_rule =
             """
             (\"$index\",
             @rule $(translate_integrand(integrand)) =>
@@ -197,31 +197,31 @@ function translate_line(line, index)
             """
         end
     else
-        if count("/;", result_and_conds)==1
+        if count("/;", result_and_conds) == 1
             tmp = split(result_and_conds, "/;")
             result = tmp[1]
             julia_conditions = translate_conditions(tmp[2], nothing)
-        elseif count("/;", result_and_conds)==0
+        elseif count("/;", result_and_conds) == 0
             # I think only rule 1_1_1_1_1 has no conditions
             result = result_and_conds
             julia_conditions = nothing
         else
             @warn "[$index] Too many /; in line $line"
-            return "# Error in translation of the line:\n# "*line*"\n"
+            return "# Error in translation of the line:\n# " * line * "\n"
         end
-        
+
         julia_integrand = translate_integrand(integrand)
         julia_result = translate_result(result, index, nothing)
 
         if julia_conditions === nothing
-            julia_rule = 
+            julia_rule =
             """
             (\"$index\",
             @rule $julia_integrand =>
             $julia_result)
             """
         else
-            julia_rule = 
+            julia_rule =
             """
             (\"$index\",
             @rule $julia_integrand =>
@@ -232,7 +232,7 @@ function translate_line(line, index)
     end
 
     if findfirst("Unintegrable", julia_rule) !== nothing
-        julia_rule = "# "*replace(strip(julia_rule), "\n"=>"\n# ")*"\n"
+        julia_rule = "# " * replace(strip(julia_rule), "\n" => "\n# ") * "\n"
         # skip the other checks
         return julia_rule
     end
@@ -254,12 +254,11 @@ function translate_line(line, index)
 end
 
 
-
 # assumes all integrals in the rules are in the x variable
 function translate_integrand(integrand)
     simple_substitutions = [
         ("Log", "log"),
-        
+
         ("sin", "sin"), ("Sin", "sin"),
         ("cos", "cos"), ("Cos", "cos"),
         ("tan", "tan"), ("Tan", "tan"),
@@ -301,10 +300,10 @@ function translate_integrand(integrand)
     associations = [
         ("Int[", "∫("), # Handle common Int[...] integrands
         (r",\s?x_Symbol\]", ",(~x))"),
-        
+
         (r"(?<!\w)Pi(?!\w)", "π"),
         (r"(?<!\w)E\^", "ℯ^"), # this works only for E^, not E used in other contexts like multiplications.
-        
+
         (r"(?<!\w)([a-zA-Z]{1,2}\d*)_\.(?!\w)", s"(~!\1)"), # default slot
         (r"(?<!\w)([a-zA-Z]{1,2}\d*)_(?!\w)", s"(~\1)"), # slot
         (r"(?<=\d)/(?=\d)", "//"),
@@ -313,7 +312,7 @@ function translate_integrand(integrand)
     for (mathematica, julia) in associations
         integrand = replace(integrand, mathematica => julia)
     end
-   
+
     return integrand
 end
 
@@ -375,9 +374,9 @@ function result_substitutions(result, vardefs)
         ("AiryAi", "SpecialFunctions.airyai", 1),
         ("AiryBi", "SpecialFunctions.airybi", 1),
         # taken from other julia packages
-        ("EllipticE", "elliptic_e", (1,2)),
+        ("EllipticE", "elliptic_e", (1, 2)),
         ("EllipticF", "elliptic_f", 2),
-        ("EllipticPi", "elliptic_pi", (2,3)),
+        ("EllipticPi", "elliptic_pi", (2, 3)),
         ("Hypergeometric2F1", "hypergeometric2f1", 4),
         ("PolyLog", "PolyLog.reli", 2),
         ("FresnelC", "FresnelIntegrals.fresnelc", 1),
@@ -406,19 +405,19 @@ function result_substitutions(result, vardefs)
         ("FullSimplify", "simplify", 1),
         ("SimplifyIntegrand", "ext_simplify", 2), # TODO is this enough?
         ("Simplify", "simplify", 1),
-        ("Simp", "simp", (1,2)),
+        ("Simp", "simp", (1, 2)),
 
         ("IntHide", "∫"),
         ("Int", "∫"),
-        ("Coefficient", "ext_coeff", (2,3)),
-        ("Coeff", "ext_coeff", (2,3)),
-        
-        ("ExpandTrig", "ext_expand", (2,3)),
-        ("ExpandIntegrand", "ext_expand", (2,3)),
-        ("ExpandToSum", "expand_to_sum", (2,3)),
+        ("Coefficient", "ext_coeff", (2, 3)),
+        ("Coeff", "ext_coeff", (2, 3)),
+
+        ("ExpandTrig", "ext_expand", (2, 3)),
+        ("ExpandIntegrand", "ext_expand", (2, 3)),
+        ("ExpandToSum", "expand_to_sum", (2, 3)),
         ("Expand", "ext_expand"),
         ("ExpandLinearProduct", "expand_linear_product", 5),
-        ("ExpandTrigReduce", "expand_trig_reduce",(2,3))
+        ("ExpandTrigReduce", "expand_trig_reduce", (2, 3)),
     ]
 
     for (mathematica, julia, n_args...) in simple_substitutions
@@ -430,7 +429,7 @@ function result_substitutions(result, vardefs)
         (r"RemoveContent\[(.*?),\s*x\]", s"\1"), (r"Log\[(.*?)\]", s"log(\1)"),
 
         (r"LogIntegral\[(.*?)\]", s"SymbolicUtils.expinti(log(\1))"), # TODO use it from SpecialFunctions.jl once pr is merged
-        
+
         (r"PolynomialRemainder\[(.*?),(.*?)\]", s"poly_remainder(\1,\2)"),
         (r"PolynomialQuotient\[(.*?),(.*?)\]", s"poly_quotient(\1,\2)"),
         (r"PolynomialDivide\[(.*?),(.*?),(.*?)\]", s"polynomial_divide(\1,\2,\3)"),
@@ -458,7 +457,7 @@ end
 # handle slots translation in result or conditions
 function translate_slots_in_result(result, vardefs)
     # if there are variables to exclude
-    if vardefs===nothing
+    if vardefs === nothing
         # else use a regex that:
         # - matches one or two letters optionally followed by a digit
         # - that are not before a "[" as they would be a function call
@@ -481,9 +480,9 @@ end
 function translate_result(result, index, vardefs)
     # Remove trailing symbol if present
     if endswith(result, "/;") || endswith(result, "//;")
-        result = result[1:end-2]
+        result = result[1:(end - 2)]
     end
-    
+
     # substitution with integral inside
     # from 2/Sqrt[b]* Subst[Int[1/Sqrt[b*c - a*d + d*x^2], x], x, Sqrt[a + b*x]]
     # to 2/Sqrt[b]* int_and_subst(1/Sqrt[b*c - a*d + d*x^2], x, x, Sqrt[a + b*x], "1_1_1_2_23")
@@ -493,12 +492,12 @@ function translate_result(result, index, vardefs)
         if full_str === ""
             error("Could not find closing bracket for 'Subst[Int[' in: $result")
         end
-        int, from, to = split_outside_brackets(full_str[7:end-1] , ',') # remove "Subst[" and "]"
-        integrand, intvar = split(int[5:end-1], ",", limit=2) # remove "Int[" and "]"
+        int, from, to = split_outside_brackets(full_str[7:(end - 1)], ',') # remove "Subst[" and "]"
+        integrand, intvar = split(int[5:(end - 1)], ",", limit = 2) # remove "Int[" and "]"
         result = replace(result, full_str => "int_and_subst($integrand, $intvar, $from, $to, \"$index\")")
         m = match(r"Subst\[Int\[", result)
     end
-   
+
     return strip(result_substitutions(result, vardefs))
 end
 
@@ -517,54 +516,54 @@ function translate_conditions(conditions, vardefs)
         ("ILtQ", "ilt", 2),
         ("ILeQ", "ile", 2),
 
-        ("GtQ", "gt", (2,3)),
-        ("GeQ", "ge", (2,3)),
-        ("LtQ", "lt", (2,3)),
-        ("LeQ", "le", (2,3)),
+        ("GtQ", "gt", (2, 3)),
+        ("GeQ", "ge", (2, 3)),
+        ("LtQ", "lt", (2, 3)),
+        ("LeQ", "le", (2, 3)),
 
         ("GCD", "gcd"),
         ("LinearPairQ", "linear_pair"),
         ("PolyQ", "poly"),
         ("PolynomialQ", "poly"),
         ("InverseFunctionFreeQ", "!contains_inverse_function"),
-        ("ExpandIntegrand", "ext_expand", (2,3)),
+        ("ExpandIntegrand", "ext_expand", (2, 3)),
         ("PerfectSquareQ", "perfect_square"),
         ("NiceSqrtQ", "nice_sqrt", 1),
-        ("Coefficient", "ext_coeff", (2,3)),
-        ("Coeff", "ext_coeff", (2,3)),
+        ("Coefficient", "ext_coeff", (2, 3)),
+        ("Coeff", "ext_coeff", (2, 3)),
         ("LeafCount", "expression_node_count"),
         ("Expon", s"exponent_of", 2),
         ("FullSimplify", "simplify", 1),
 
 
-        ("BinomialDegree", "binomial_degree", (2,3)),
+        ("BinomialDegree", "binomial_degree", (2, 3)),
         ("BinomialQ", "isbinomial"),
         ("BinomialMatchQ", "isbinomial_without_simplify"),
 
-        ("GeneralizedBinomialDegree", "generalized_binomial_degree", (2,3)),
-        ("GeneralizedBinomialQ", "generalized_binomial",2),
-        ("GeneralizedBinomialMatchQ", "generalized_binomial_without_simplify",2),
-        
-        ("TrinomialDegree", "trinomial_degree", (2,3)),
+        ("GeneralizedBinomialDegree", "generalized_binomial_degree", (2, 3)),
+        ("GeneralizedBinomialQ", "generalized_binomial", 2),
+        ("GeneralizedBinomialMatchQ", "generalized_binomial_without_simplify", 2),
+
+        ("TrinomialDegree", "trinomial_degree", (2, 3)),
         ("TrinomialQ", "trinomial"),
         ("TrinomialMatchQ", "trinomial_without_simplify"),
-        
-        ("GeneralizedTrinomialDegree", "generalized_trinomial_degree", (2,3)),
+
+        ("GeneralizedTrinomialDegree", "generalized_trinomial_degree", (2, 3)),
         ("GeneralizedTrinomialQ", "generalized_trinomial"),
         ("GeneralizedTrinomialMatchQ", "generalized_trinomial_without_simplify"),
 
 
-        ("AlgebraicFunctionQ", "algebraic_function", (2,3)),
+        ("AlgebraicFunctionQ", "algebraic_function", (2, 3)),
         ("RationalFunctionQ", "rational_function", 2),
         ("QuadraticQ", "quadratic", 2),
         ("QuadraticMatchQ", "quadratic_without_simplify", 2),
         ("IntegralFreeQ", "contains_int", 1),
         ("FunctionOfExponentialQ", "function_of_exponential", 2),
-        
+
         ("IntLinearQ", "int_linear", 7),
         ("IntBinomialQ", "int_binomial", (7, 8, 10)),
         ("IntQuadraticQ", "int_quadratic", 8),
-        
+
         ("ComplexFreeQ", "complexfree", 1),
         ("FractionQ", "isfraction"), #called with one or more arguments
         ("RationalQ", "isrational"),
@@ -620,7 +619,7 @@ function translate_conditions(conditions, vardefs)
         (r"Simplify\[(.*?)\]", s"simplify(\1)"), # TODO is this enough?
         (r"Simp\[(.*?)\]", s"simplify(\1)"), # TODO is this enough?
         (r"AtomQ\[(.*?)\]", s"atom(\1)"),
-        
+
         (r"PolynomialRemainder\[(.*?),(.*?)\]", s"poly_remainder(\1,\2)"),
         (r"PolynomialQuotient\[(.*?),(.*?)\]", s"poly_quotient(\1,\2)"),
         (r"Expon\[(.*?),(.*?)\]", s"exponent_of(\1,\2)"),
@@ -630,7 +629,7 @@ function translate_conditions(conditions, vardefs)
 
         ("{", "["), # to transform lists syntax
         ("}", "]"),
-        
+
         # ("/", "⨸"), # custom division not necessary i think
 
     ]
@@ -640,16 +639,15 @@ function translate_conditions(conditions, vardefs)
     end
 
     conditions = translate_slots_in_result(conditions, vardefs)
- 
+
     conditions = pretty_indentation(conditions) # improve readability
- 
+
     if conditions[end] == '\r' || conditions[end] == '\n'
-        conditions = conditions[1:end-1] # remove trailing newline
+        conditions = conditions[1:(end - 1)] # remove trailing newline
     end
-   
+
     return conditions
 end
-
 
 
 # main

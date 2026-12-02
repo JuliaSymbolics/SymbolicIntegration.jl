@@ -5,10 +5,12 @@ const TEST_GROUP = lowercase(get(ENV, "TEST_GROUP", "all"))
 if TEST_GROUP == "qa"
     using Pkg
     Pkg.activate(joinpath(@__DIR__, "qa"))
-    Pkg.develop([
-        Pkg.PackageSpec(path = dirname(dirname(dirname(@__DIR__)))),
-        Pkg.PackageSpec(path = dirname(@__DIR__)),
-    ])
+    Pkg.develop(
+        [
+            Pkg.PackageSpec(path = dirname(dirname(dirname(@__DIR__)))),
+            Pkg.PackageSpec(path = dirname(@__DIR__)),
+        ]
+    )
     Pkg.instantiate()
     include("qa/qa.jl")
     exit()
@@ -33,7 +35,7 @@ const RESULT_ASSUMPTION_NEEDED = 4
 const RESULT_EXCEPTION = 5
 
 const ALL_COMPARISON_METHODS = (
-    ("MaximaMethod", MaximaMethod(timeout=10, validate=false)),
+    ("MaximaMethod", MaximaMethod(timeout = 10, validate = false)),
     ("RuleBasedMethod", RuleBasedMethod()),
     ("RischMethod", RischMethod()),
 )
@@ -63,7 +65,7 @@ function include_difficult_comparison()
 
     print_comparison_summary(rows)
     print_exception_examples(rows)
-    @test !isempty(rows)
+    return @test !isempty(rows)
 end
 
 function load_difficult_tests(relative_path)
@@ -83,8 +85,12 @@ function compare_testset(testset_path, tests)
         variable = item[3]
         for (method_name, method) in COMPARISON_METHODS
             result = run_comparison_case(integrand, variable, expected, method)
-            push!(rows, (testset=testset_path, index=index, method=method_name,
-                         code=result.code, elapsed=result.elapsed, error=result.error))
+            push!(
+                rows, (
+                    testset = testset_path, index = index, method = method_name,
+                    code = result.code, elapsed = result.elapsed, error = result.error,
+                )
+            )
         end
     end
     return rows
@@ -93,14 +99,14 @@ end
 function run_comparison_case(integrand, variable, expected, method)
     try
         elapsed = @elapsed computed = integrate(integrand, variable, method)
-        return (code=classify_result(computed, expected), elapsed=elapsed, error="")
+        return (code = classify_result(computed, expected), elapsed = elapsed, error = "")
     catch err
         err isa InterruptException && rethrow()
         is_unevaluated_integral_error(err) &&
-            return (code=RESULT_UNEVALUATED, elapsed=NaN, error=exception_summary(err))
+            return (code = RESULT_UNEVALUATED, elapsed = NaN, error = exception_summary(err))
         is_assumption_needed_error(err) &&
-            return (code=RESULT_ASSUMPTION_NEEDED, elapsed=NaN, error=exception_summary(err))
-        return (code=RESULT_EXCEPTION, elapsed=NaN, error=exception_summary(err))
+            return (code = RESULT_ASSUMPTION_NEEDED, elapsed = NaN, error = exception_summary(err))
+        return (code = RESULT_EXCEPTION, elapsed = NaN, error = exception_summary(err))
     end
 end
 
@@ -122,7 +128,7 @@ end
 function classify_result(computed, expected)
     SymbolicIntegration.contains_int(computed) && return RESULT_FAIL
     try
-        residual = simplify(computed - expected; expand=true)
+        residual = simplify(computed - expected; expand = true)
         isequal(residual, 0) && return RESULT_OK
         return RESULT_MAYBE_FAIL
     catch
@@ -142,17 +148,20 @@ function print_comparison_summary(rows)
         unevaluated = count(row -> row.code == RESULT_UNEVALUATED, method_rows)
         assumption_needed = count(row -> row.code == RESULT_ASSUMPTION_NEEDED, method_rows)
         exceptions = count(row -> row.code == RESULT_EXCEPTION, method_rows)
-        println(rpad(method_name, 16), " ok=", ok,
-                " maybe=", maybe,
-                " fail=", fail,
-                " unevaluated=", unevaluated,
-                " assumption_needed=", assumption_needed,
-                " exception=", exceptions,
-                " total_time=", round(total_time; digits=3), "s")
+        println(
+            rpad(method_name, 16), " ok=", ok,
+            " maybe=", maybe,
+            " fail=", fail,
+            " unevaluated=", unevaluated,
+            " assumption_needed=", assumption_needed,
+            " exception=", exceptions,
+            " total_time=", round(total_time; digits = 3), "s"
+        )
     end
+    return
 end
 
-function print_exception_examples(rows; limit=10)
+function print_exception_examples(rows; limit = 10)
     unevaluated_rows = filter(row -> row.method == "MaximaMethod" && row.code == RESULT_UNEVALUATED, rows)
     if !isempty(unevaluated_rows)
         println("\nMaximaMethod unevaluated integral examples")
@@ -189,13 +198,15 @@ end
 
 @variables x a b c d e f g h k m n p t z A B C D I L
 
+include("extract_result.jl")
+
 @testset "SymbolicIntegrationMaxima.jl" begin
     if TEST_GROUP == "all" || TEST_GROUP == "basic"
         @testset "Maxima availability" begin
             @test maxima_available()
             @test !maxima_available("maxima-command-that-does-not-exist")
             launch_error = try
-                maxima_call("1 + 1"; command="maxima-command-that-does-not-exist")
+                maxima_call("1 + 1"; command = "maxima-command-that-does-not-exist")
             catch err
                 err
             end
@@ -203,7 +214,7 @@ end
             @test launch_error.kind === :process
 
             status_output = IOBuffer()
-            @test maxima_status(MaximaMethod(); io=status_output)
+            @test maxima_status(MaximaMethod(); io = status_output)
             @test occursin("Maxima", String(take!(status_output)))
         end
 
@@ -288,36 +299,38 @@ end
         end
 
         @testset "Indefinite integrals" begin
-            method = MaximaMethod(timeout=10)
+            method = MaximaMethod(timeout = 10)
             @test isequal(Symbolics.simplify(integrate(sin(x), x, method) + cos(x)), 0)
             @test isequal(Symbolics.simplify(integrate(x^2, x, method) - (x^3) / 3), 0)
             @test isequal(Symbolics.simplify(integrate(exp(a * x), x, method) - exp(a * x) / a), 0)
             @test isequal(Symbolics.simplify(integrate(exp(-(x^2)), x, method) - sqrt(Num(π)) * erf(x) / 2), 0)
             @test occursin("sqrt", string(integrate(exp(-(x^2)), x, method)))
-            @test occursin("expintegral", string(integrate(sin(x) / x, x, method; validate=false)))
-            @test occursin("expintegral", string(integrate(cos(x) / x, x, method; validate=false)))
-            @test occursin("expintegral", string(integrate(1 / log(x), x, method; validate=false)))
-            @test occursin("erf", string(integrate(exp(x^2), x, method; validate=false)))
-            @test occursin("erf", string(integrate(erf(x), x, method; validate=false)))
-            @test occursin("polylog", string(integrate(log(x) / (1 - x), x, method; validate=false)))
-            parametric = integrate(x^n * log(a * x), x, method;
-                assumptions=(maxima_notequal(n, -1), a > 0), validate=false)
+            @test occursin("expintegral", string(integrate(sin(x) / x, x, method; validate = false)))
+            @test occursin("expintegral", string(integrate(cos(x) / x, x, method; validate = false)))
+            @test occursin("expintegral", string(integrate(1 / log(x), x, method; validate = false)))
+            @test occursin("erf", string(integrate(exp(x^2), x, method; validate = false)))
+            @test occursin("erf", string(integrate(erf(x), x, method; validate = false)))
+            @test occursin("polylog", string(integrate(log(x) / (1 - x), x, method; validate = false)))
+            parametric = integrate(
+                x^n * log(a * x), x, method;
+                assumptions = (maxima_notequal(n, -1), a > 0), validate = false
+            )
             expected = ((n + 1) * x^(n + 1) * log(a * x) - x^(n + 1)) / (n + 1)^2
-            @test isequal(Symbolics.simplify(parametric - expected; expand=true), 0)
+            @test isequal(Symbolics.simplify(parametric - expected; expand = true), 0)
         end
 
         @testset "Definite integrals" begin
-            method = MaximaMethod(timeout=10, validate=false)
+            method = MaximaMethod(timeout = 10, validate = false)
             @test isequal(Symbolics.simplify(integrate(sin(x), x, 0, π, method) - 2), 0)
             @test isequal(Symbolics.simplify(integrate(exp(x), x, 0, 1, method) - (Num(ℯ) - 1)), 0)
             @test isequal(Symbolics.simplify(integrate(x, x, 0, a, method) - (a^2) / 2), 0)
             @test isequal(Symbolics.simplify(integrate(exp(-x), x, 0, Inf, method) - 1), 0)
             @test isequal(Symbolics.simplify(integrate(exp(-(x^2)), x, 0, Inf, method) - sqrt(Num(π)) / 2), 0)
             @test isequal(Symbolics.simplify(integrate(sin(x) / x, x, 0, Inf, method) - π / 2), 0)
-            @test isequal(Symbolics.simplify(integrate(sin(π * x / L)^2, x, 0, L, method; assumptions=(L > 0,)) - L / 2), 0)
-            @test isequal(Symbolics.simplify(integrate(exp(-a * x), x, 0, Inf, method; assumptions=(a > 0,)) - 1 / a), 0)
-            @test isequal(integrate((C * x - 2) * x * exp(-C * x), x, 0, Inf, method; assumptions=(C > 0,)), 0)
-            positive_method = MaximaMethod(timeout=10, assumptions=(C > 0,))
+            @test isequal(Symbolics.simplify(integrate(sin(π * x / L)^2, x, 0, L, method; assumptions = (L > 0,)) - L / 2), 0)
+            @test isequal(Symbolics.simplify(integrate(exp(-a * x), x, 0, Inf, method; assumptions = (a > 0,)) - 1 / a), 0)
+            @test isequal(integrate((C * x - 2) * x * exp(-C * x), x, 0, Inf, method; assumptions = (C > 0,)), 0)
+            positive_method = MaximaMethod(timeout = 10, assumptions = (C > 0,))
             @test isequal(integrate((C * x - 2) * x * exp(-C * x), x, 0, Inf, positive_method), 0)
             assumption_error = try
                 integrate((C * x - 2) * x * exp(-C * x), x, 0, Inf, method)
@@ -332,8 +345,8 @@ end
             gamma_result = integrate(x^2 * exp(-x), x, 2, Inf, method)
             @test !(gamma_result isa AbstractFloat)
             @test isequal(Symbolics.simplify(gamma_result - 10 * exp(Num(-2))), 0)
-            @test isapprox(maxima_numeric(gamma_result), 10 * exp(-2); rtol=1e-14)
-            atan_form = integrate(1 / (a + b * x^2), x, method; assumptions=(a > 0, b > 0))
+            @test isapprox(maxima_numeric(gamma_result), 10 * exp(-2); rtol = 1.0e-14)
+            atan_form = integrate(1 / (a + b * x^2), x, method; assumptions = (a > 0, b > 0))
             @test isequal(Symbolics.simplify(atan_form - atan(sqrt(b) * x / sqrt(a)) / (sqrt(a) * sqrt(b))), 0)
         end
 
@@ -341,16 +354,16 @@ end
             exact = maxima_simplify(gamma_incomplete(3, 2))
             @test !(exact isa AbstractFloat)
             @test isequal(Symbolics.simplify(exact - 10 * exp(Num(-2))), 0)
-            @test isapprox(maxima_numeric(gamma_incomplete(3, 2)), 10 * exp(-2); rtol=1e-14)
-            high_precision = maxima_numeric(gamma_incomplete(3, 2); digits=40)
+            @test isapprox(maxima_numeric(gamma_incomplete(3, 2)), 10 * exp(-2); rtol = 1.0e-14)
+            high_precision = maxima_numeric(gamma_incomplete(3, 2); digits = 40)
             @test high_precision isa BigFloat
-            @test isapprox(high_precision, 10 * exp(big(-2)); rtol=big"1e-38")
+            @test isapprox(high_precision, 10 * exp(big(-2)); rtol = big"1e-38")
             @test maxima_numeric(2) === 2.0
             @test maxima_numeric(im) === 0.0 + 1.0im
-            @test maxima_numeric(im; digits=40) isa Complex{BigFloat}
+            @test maxima_numeric(im; digits = 40) isa Complex{BigFloat}
             @test_throws MaximaError maxima_numeric(1 / a)
-            @test_throws ArgumentError maxima_numeric(1; digits=1)
-            @test_throws ArgumentError maxima_call("1"; timeout=0)
+            @test_throws ArgumentError maxima_numeric(1; digits = 1)
+            @test_throws ArgumentError maxima_call("1"; timeout = 0)
 
             help_output = IOBuffer()
             @test isnothing(maxima_help(help_output))
