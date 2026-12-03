@@ -55,3 +55,26 @@ end
     t, coefficient, h = -0.8, 3, 1.0e-6
     @test (f(t + h, coefficient) - f(t - h, coefficient)) / (2h) ≈ -t / (coefficient * expm1(t)) atol = 1.0e-8
 end
+
+@testset "Scaled exponential quotients with opposite coefficients" begin
+    @variables x a
+    coefficient = 3
+    cases = (
+        ("symbolic", x / (a - a * exp(2x)), coefficient),
+        ("literal", x / (1 - exp(2x)), 1),
+    )
+    for (name, integrand, scale) in cases
+        for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+            @testset "$name, $method" begin
+                F = integrate(integrand, x, args...)
+                f = Symbolics.build_function(F, x, a; expression = Val(false))
+                h = 1.0e-6
+                for t in (0.6, -0.6)
+                    @test isfinite(f(t, coefficient))
+                    derivative = (f(t + h, coefficient) - f(t - h, coefficient)) / (2h)
+                    @test derivative ≈ -t / (scale * expm1(2t)) atol = 1.0e-8
+                end
+            end
+        end
+    end
+end
