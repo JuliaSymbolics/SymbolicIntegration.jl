@@ -88,6 +88,7 @@ end
             include("methods/risch/test_zero_array.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_log_trig_stackoverflow.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_rule2.jl")
@@ -95,6 +96,9 @@ end
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")
             include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
+            include("methods/rule_based/test_cos_recurrence_sign.jl")
+            include("methods/rule_based/test_repeated_prewalk_cycle.jl")
+            include("methods/rule_based/test_rule_cache_invalidation.jl")
 
         end
     end
