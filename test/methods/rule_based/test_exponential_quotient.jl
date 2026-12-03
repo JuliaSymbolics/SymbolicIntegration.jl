@@ -30,6 +30,24 @@ end
     end
 end
 
+@testset "Shifted and scaled exponential quotients" begin
+    @variables x
+    cases = (
+        (x / (exp(x + 1) - 1), t -> t / expm1(t + 1), (-1.6, 0.7)),
+        (x / (exp(2x) - 1), t -> t / expm1(2t), (-0.6, 0.7)),
+        (x / (2^x - 1), t -> t / expm1(t * log(2)), (-0.6, 0.7)),
+    )
+    for (integrand, reference, points) in cases
+        F = integrate(integrand, x, RuleBasedMethod())
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        for t in points
+            h = 1.0e-6
+            @test isfinite(f(t))
+            @test (f(t + h) - f(t - h)) / (2h) ≈ reference(t) atol = 1.0e-8
+        end
+    end
+end
+
 @testset "Exponential quotient with symbolic coefficient" begin
     @variables x a
     F = integrate(x / (a - a * exp(x)), x, RuleBasedMethod())
