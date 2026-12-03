@@ -29,3 +29,11 @@ end
         end
     end
 end
+
+@testset "Exponential quotient with symbolic coefficient" begin
+    @variables x a
+    F = integrate(x / (a - a * exp(x)), x, RuleBasedMethod())
+    f = Symbolics.build_function(F, x, a; expression = Val(false))
+    t, coefficient, h = -0.8, 3, 1.0e-6
+    @test (f(t + h, coefficient) - f(t - h, coefficient)) / (2h) ≈ -t / (coefficient * expm1(t)) atol = 1.0e-8
+end
