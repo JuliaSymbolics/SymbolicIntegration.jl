@@ -206,3 +206,18 @@ end
     @test SymbolicIntegration.rule3(rule, (2 + 3x)^(3 // 2) * (4 - 6x)^(5 // 2), x) === nothing
     @test RepeatedSlotCounter[] == 0
 end
+
+@testset "Quadratic reciprocal antiderivative across real poles" begin
+    @variables x
+    integrand = 1 / ((x + 1)^2 * (x - 1)^2)
+    for method in (nothing, SymbolicIntegration.RuleBasedMethod())
+        F = isnothing(method) ? SymbolicIntegration.integrate(integrand, x) :
+            SymbolicIntegration.integrate(integrand, x, method)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        for t in (-1.3, 0.6, 1.25, 0.2 + 0.3im)
+            h = 1.0e-6
+            @test isfinite(f(t))
+            @test (f(t + h) - f(t - h)) / (2h) ≈ 1 / ((t + 1)^2 * (t - 1)^2) rtol = 1.0e-8
+        end
+    end
+end
