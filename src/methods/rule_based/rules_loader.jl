@@ -1,3 +1,34 @@
+"""
+    exact_roots_in_rhs(rhs)
+
+Rewrite `sqrt` calls in the replacement side of a rule into [`rubi_sqrt`](@ref).
+
+Only the replacement side may be rewritten. `sqrt` also appears in the *match*
+side of rules such as `1/sqrt((~a) + (~b)*(~x)^2)`, and the matcher compares
+those by name (`rule.args[1] === :sqrt` in `check_expr_r`), so renaming it there
+would stop every integrand containing a square root from matching.
+"""
+function exact_roots_in_rhs(rhs::Expr)
+    args = Any[exact_roots_in_rhs(a) for a in rhs.args]
+    if rhs.head === :call && !isempty(args) && args[1] === :sqrt
+        args[1] = :rubi_sqrt
+    end
+    return Expr(rhs.head, args...)
+end
+
+exact_roots_in_rhs(x) = x
+
+"""
+    exact_roots_in_rule(rule)
+
+Apply [`exact_roots_in_rhs`](@ref) to the replacement side of `rule`.
+
+Every path that puts a rule into the table goes through this, so `load_rules`
+and `reload_rules` cannot drift apart and reintroduce floating point roots.
+"""
+exact_roots_in_rule(rule::Pair) = rule.first => exact_roots_in_rhs(rule.second)
+exact_roots_in_rule(rule) = rule
+
 # Utility function to load all rules in rules_paths
 # to the global `RULES` and `IDENTIFIERS` array
 # If called with no arguments loads all rules from the default paths
@@ -31,7 +62,9 @@ function load_rules(rules_paths)
         Base.include_dependency(file)
         Base.include_string(@__MODULE__, read(file, String), file)
         local_file_rules = Base.invokelatest(() -> file_rules) # Use Base.invokelatest to handle world age issues in Julia 1.12+
-        append!(RULES, [x[2] for x in local_file_rules])
+        # Rewrite literal square roots on the replacement side only; the match
+        # side must keep the `sqrt` the matcher looks for by name.
+        append!(RULES, [exact_roots_in_rule(x[2]) for x in local_file_rules])
         append!(IDENTIFIERS, [x[1] for x in local_file_rules])
     end
     print("\e[1A\e[2K\e[1A\e[2K")
@@ -92,24 +125,27 @@ function reload_rules(path; verbose = true)
 
     for r in local_file_rules
         idx = findfirst(i -> identifier_ge(i, r[1]), IDENTIFIERS)
+        # Same rewrite as in `load_rules`: a replacement side installed raw would
+        # build its square roots with Julia's `sqrt` and return floats.
+        rule = exact_roots_in_rule(r[2])
 
         # if there is a identifier >= of r[1]
         if idx !== nothing
             # if r[1] is already in the identifiers
             if IDENTIFIERS[idx] == r[1]
                 # replace rule
-                RULES[idx] = r[2]
+                RULES[idx] = rule
                 verbose && printstyled("replaced rule $(r[1]) at index $idx\n"; color = :yellow)
                 # else add it at idx
             else
                 insert!(IDENTIFIERS, idx, r[1])
-                insert!(RULES, idx, r[2])
+                insert!(RULES, idx, rule)
                 verbose && printstyled("Inserted rule $(r[1]) at index $idx\n"; color = :green)
             end
             # else add it at the end
         else
             push!(IDENTIFIERS, r[1])
-            push!(RULES, r[2])
+            push!(RULES, rule)
             verbose && printstyled("Appended rule $(r[1]) at the end of RULES (index $(length(RULES)))\n"; color = :magenta)
         end
     end

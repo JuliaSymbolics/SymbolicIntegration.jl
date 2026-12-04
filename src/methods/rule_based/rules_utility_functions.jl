@@ -58,6 +58,121 @@ end
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
+const CONSTANT_OPERATIONS = (+, -, *, /, ^, sqrt, exp, log)
+
+"""
+    is_constant(u)
+
+`true` when `u` is built only from numbers and [`CONSTANT_OPERATIONS`](@ref).
+
+Rule replacements carry exact radicals such as `sqrt(2)`, which are symbolic
+objects that still denote a number. The classification is structural: no
+operation of `u` is called.
+"""
+function is_constant(u)
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Number && return !(u isa Complex{Num})
+    SymbolicUtils.iscall(u) || return false
+    op = SymbolicUtils.operation(u)
+    return any(f -> f === op, CONSTANT_OPERATIONS) && all(is_constant, SymbolicUtils.arguments(u))
+end
+
+"""
+    algebraic_constant_value(u)
+
+Value of the constant `u` in the field of algebraic numbers, `NaN` when `u`
+is undefined because it divides by zero, or `nothing` when `u` is not built from
+rational literals, `+`, `-`, `*`, `/`, integer powers and square roots.
+"""
+function algebraic_constant_value(u, QQBar::QQBarField = algebraic_closure(Nemo.QQ))
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Integer && return QQBar(u)
+    u isa Rational && return iszero(denominator(u)) ? NaN : QQBar(numerator(u)) / QQBar(denominator(u))
+    if u isa Complex
+        re, im = algebraic_constant_value(real(u), QQBar), algebraic_constant_value(imag(u), QQBar)
+        return re isa QQBarFieldElem && im isa QQBarFieldElem ? re + im * sqrt(QQBar(-1)) : nothing
+    end
+    SymbolicUtils.iscall(u) || return nothing
+    op = SymbolicUtils.operation(u)
+    vals = [algebraic_constant_value(a, QQBar) for a in SymbolicUtils.arguments(u)]
+    any(v -> v === NaN, vals) && return NaN
+    op === (/) && vals[2] !== nothing && iszero(vals[2]) && return NaN
+    any(isnothing, vals) && return nothing
+    if op === sqrt
+        return sqrt(vals[1])
+    elseif op === log
+        return iszero(vals[1]) ? NaN : nothing
+    elseif op === (^)
+        e = SymbolicUtils.unwrap_const(SymbolicUtils.arguments(u)[2])
+        e isa Integer && return iszero(vals[1]) && e < 0 ? NaN : vals[1]^e
+        return e == 1 // 2 ? sqrt(vals[1]) : nothing
+    elseif op === (/)
+        return vals[1] / vals[2]
+    elseif op === (-)
+        return length(vals) == 1 ? -vals[1] : vals[1] - vals[2]
+    elseif op === (+) || op === (*)
+        return reduce(op, vals)
+    end
+    return nothing
+end
+
+# Only for a `u` that satisfies `is_constant`. Complex arithmetic lets the fold
+# pass through nonreal intermediate values without a `DomainError`.
+function approximate_constant_value(u)
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Number && return ComplexF64(u)
+    return SymbolicUtils.operation(u)(map(approximate_constant_value, SymbolicUtils.arguments(u))...)
+end
+
+"""
+    compare_constants(u, v)
+
+`-1`, `0` or `1` for the comparison of two real constants, `NaN` when either is
+undefined, so that every ordering test on the result is false, and `nothing` when
+either is not a real constant.
+
+The comparison is exact, over the algebraic numbers, whenever both are built
+from rationals, arithmetic and square roots. These predicates choose rule
+branches, and no floating point threshold is safe: with `p^2 - 2q^2 == 1`,
+`p - q*rubi_sqrt(2)` folds to `-0.00390625` although it is positive. Only other
+constants (`π`, `exp`, `log`, a float literal) are compared in floating point.
+"""
+function compare_constants(u, v)
+    (is_constant(u) && is_constant(v)) || return nothing
+    a, b = algebraic_constant_value(u), algebraic_constant_value(v)
+    (a === NaN || b === NaN) && return NaN
+    if a !== nothing && b !== nothing
+        return Nemo.is_real(a) && Nemo.is_real(b) ? cmp(a, b) : nothing
+    end
+    c, d = approximate_constant_value(u), approximate_constant_value(v)
+    all(w -> isreal(w) && isfinite(w), (c, d)) || return nothing
+    return cmp(real(c), real(d))
+end
+
+constant_sign(u) = compare_constants(u, 0)
+
+"""
+    fold_zero_constants(u)
+
+Replace every constant coefficient of `u` that is exactly zero, such as
+`sqrt(2)*sqrt(3) - sqrt(6)`, by `0`, except where that would divide by zero.
+"""
+function fold_zero_constants(u)
+    SymbolicUtils.iscall(u) || return u
+    if is_constant(u)
+        v = algebraic_constant_value(u)
+        return v isa QQBarFieldElem && iszero(v) ? zero(u) : u
+    end
+    op = SymbolicUtils.operation(u)
+    any(f -> f === op, (+, -, *, /, ^, sqrt)) || return u
+    args = SymbolicUtils.arguments(u)
+    folded = map(fold_zero_constants, args)
+    all(splat(===), zip(args, folded)) && return u
+    op === (/) && symbolic_iszero(folded[2]) && return u
+    op === (^) && symbolic_iszero(folded[1]) && return u
+    return op(folded...)
+end
+
 function eq(a, b)
     a = SymbolicUtils.unwrap_const(a)
     b = SymbolicUtils.unwrap_const(b)
@@ -255,25 +370,37 @@ end
 function gt(u, v)
     u = SymbolicUtils.unwrap_const(u)
     v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u > v
+    (s(u) || s(v)) || return u > v
+    c = compare_constants(u, v)
+    c === nothing && return false
+    return c > 0
 end
 gt(u, v, w) = gt(u, v) && gt(v, w)
 function ge(u, v)
     u = SymbolicUtils.unwrap_const(u)
     v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u >= v
+    (s(u) || s(v)) || return u >= v
+    c = compare_constants(u, v)
+    c === nothing && return false
+    return c >= 0
 end
 ge(u, v, w) = ge(u, v) && ge(v, w)
 function lt(u, v)
     u = SymbolicUtils.unwrap_const(u)
     v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u < v
+    (s(u) || s(v)) || return u < v
+    c = compare_constants(u, v)
+    c === nothing && return false
+    return c < 0
 end
 lt(u, v, w) = lt(u, v) && lt(v, w)
 function le(u, v)
     u = SymbolicUtils.unwrap_const(u)
     v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u <= v
+    (s(u) || s(v)) || return u <= v
+    c = compare_constants(u, v)
+    c === nothing && return false
+    return c <= 0
 end
 le(u, v, w) = le(u, v) && le(v, w)
 
@@ -283,14 +410,41 @@ ige(a, b) = ext_isinteger(a) && ge(a, b)
 ilt(a, b) = ext_isinteger(a) && lt(a, b)
 ile(a, b) = ext_isinteger(a) && le(a, b)
 
+"""
+    rubi_sqrt(u)
+
+Square root used in the replacement side of the rule table.
+
+The rules are written with literal square roots such as `sqrt(3)`, and the
+replacement side is `eval`ed once a rule fires, so `sqrt` would be Julia's and
+would return a float for an exact argument, making the whole antiderivative
+inexact. An exact argument therefore becomes an unevaluated `sqrt` term put
+through `simplify`, which keeps it exact and reduces the radicand to lowest
+terms, so `rubi_sqrt(12//49)` gives `(2//7)*sqrt(3)` and `rubi_sqrt(4)` gives
+`2`. This is the same construction the Risch backend uses in
+`to_symb(::QQBarFieldElem)`, and it relies on the `simplify` rule that shipped
+in SymbolicUtils 4.46.8.
+
+Everything else, in particular the symbolic arguments of rules like
+`sqrt((~a) + (~b)*(~x)^2)`, falls back to `sqrt` unchanged.
+"""
+rubi_sqrt(u) = sqrt(u)
+function rubi_sqrt(u::Union{Integer, Rational})
+    u >= 0 && return SymbolicUtils.simplify(SymbolicUtils.term(sqrt, u))
+    # `typemin` is its own negative in fixed-width arithmetic.
+    magnitude = numerator(u) == -numerator(u) ? -big(u) : -u
+    return SymbolicUtils.simplify(SymbolicUtils.term(sqrt, magnitude)) * im
+end
+
 # returns the simplest nth root of u
 # TODO this doesnt allow for exact simplification of roots, maybe use SymbolicUtils.Pow{Real}(u, 1⨸n)?
 function rt(u, n::Integer)
     ext_isodd(n) && lt(u, 0) && return -((-u)^(1 ⨸ n))
+    n == 2 && isrational(u) && return rubi_sqrt(u)
     if !s(u) && u < 0
         u = Complex(u)
     end
-    n == 2 && return sqrt(u)
+    n == 2 && return rubi_sqrt(u)
     return u^(1 ⨸ n)
 end
 
@@ -298,12 +452,22 @@ end
 function pos(u)
     u = SymbolicUtils.unwrap(u)
     !s(u) && return !eq(u, 0) && (u > 0)
+    sg = constant_sign(u)
+    sg === nothing || return sg > 0
     u = simplify(u)
     atom(u) && return true
     (isprod(u) || isdiv(u)) && return all(pos(arg) for arg in Symbolics.arguments(u))
     return true
 end
-neg(u) = !pos(u) && !eq(u, 0)
+function neg(u)
+    # A certified sign settles it; `eq` goes through `simplify`, which misses
+    # zeros such as `sqrt(2)*sqrt(3) - sqrt(6)`.
+    if s(SymbolicUtils.unwrap(u))
+        sg = constant_sign(u)
+        sg === nothing || return sg < 0
+    end
+    return !pos(u) && !eq(u, 0)
+end
 
 # extended denominator
 ext_den(u::Union{Num, SymbolicUtils.BasicSymbolic, Rational, Integer}) = denominator(u)
