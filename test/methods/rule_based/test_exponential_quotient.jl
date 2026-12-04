@@ -78,3 +78,30 @@ end
         end
     end
 end
+
+@testset "Exponential quotients with symbolic real exponents" begin
+    @variables x a k p
+    h = 1.0e-6
+    for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+        @testset "Symbolic rate, $method" begin
+            F = integrate(x / (a - a * exp(k * x)), x, args...)
+            f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+            coefficient = 3
+            for rate in (2, -2), t in (0.6, -0.6)
+                @test isfinite(f(t, coefficient, rate))
+                derivative = (f(t + h, coefficient, rate) - f(t - h, coefficient, rate)) / (2h)
+                @test derivative ≈ -t / (coefficient * expm1(rate * t)) atol = 1.0e-8
+            end
+        end
+        @testset "Symbolic shift, $method" begin
+            F = integrate(x / (exp(x + p) - 1), x, args...)
+            f = Symbolics.build_function(F, x, p; expression = Val(false))
+            shift = 1
+            for t in (-1.6, 0.7)
+                @test isfinite(f(t, shift))
+                derivative = (f(t + h, shift) - f(t - h, shift)) / (2h)
+                @test derivative ≈ t / expm1(t + shift) atol = 1.0e-8
+            end
+        end
+    end
+end
