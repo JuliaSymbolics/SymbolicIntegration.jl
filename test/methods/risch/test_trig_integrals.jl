@@ -23,9 +23,9 @@ using Symbolics
         sin(x),
         cos(x),
         sin(x)^2,
-        sin(x)*cos(x),
-        x*sin(x),
-        1/(1 + cos(x)),
+        sin(x) * cos(x),
+        x * sin(x),
+        1 / (1 + cos(x)),
     ]
 
     sample_points = [-1.31, -0.55, 0.13, 0.71, 1.41, 2.07]
@@ -35,9 +35,9 @@ using Symbolics
             r = integrate(integrand, x, RischMethod())
             @test !occursin('∫', string(r))
             residual = Symbolics.derivative(r, x) - integrand
-            f = Symbolics.build_function(residual, x; expression=Val(false))
+            f = Symbolics.build_function(residual, x; expression = Val(false))
             for v in sample_points
-                @test isapprox(Float64(f(v)), 0.0; atol=1e-10)
+                @test isapprox(Float64(f(v)), 0.0; atol = 1.0e-10)
             end
         end
     end
