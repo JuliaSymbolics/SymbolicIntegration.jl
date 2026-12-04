@@ -105,3 +105,25 @@ end
         end
     end
 end
+
+@testset "Exponential quotients with unequal coefficients" begin
+    @variables x a k
+    coefficient, rate, h = 3, 2, 1.0e-6
+    cases = (
+        ("scaled", x / (a - 2a * exp(k * x)), coefficient),
+        ("normalized", x / (1 - 2exp(k * x)), 1),
+    )
+    for (name, integrand, scale) in cases
+        for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+            @testset "$name, $method" begin
+                F = integrate(integrand, x, args...)
+                f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+                for t in (-0.6, 0.65)
+                    @test isfinite(f(t, coefficient, rate))
+                    derivative = (f(t + h, coefficient, rate) - f(t - h, coefficient, rate)) / (2h)
+                    @test derivative ≈ t / (scale * (1 - 2exp(rate * t))) atol = 1.0e-8
+                end
+            end
+        end
+    end
+end
