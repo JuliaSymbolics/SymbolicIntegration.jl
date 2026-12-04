@@ -20,6 +20,24 @@ function has_inexact_number(ex)
     return any(has_inexact_number, SymbolicUtils.arguments(v))
 end
 
+function evaluate_constant(v)
+    v = SymbolicUtils.unwrap_const(Symbolics.value(v))
+    v isa Number && return ComplexF64(v)
+    return SymbolicUtils.operation(v)(map(evaluate_constant, SymbolicUtils.arguments(v))...)
+end
+
+function is_antiderivative(F, f, x; points = (1 // 4, 1 // 2, 5 // 4))
+    residual = Symbolics.expand_derivatives(Differential(x)(F)) - f
+    return all(p -> abs(evaluate_constant(substitute(residual, Dict(x => p)))) < 1.0e-10, points)
+end
+
+const COUNTED_CALLS = Ref(0)
+function counted_constant(n)
+    COUNTED_CALLS[] += 1
+    return -3
+end
+@register_symbolic counted_constant(n)
+
 @testset "[RuleBased] Exact roots" begin
     @variables x
 
@@ -35,16 +53,17 @@ end
 
     @testset "antiderivatives are exact" begin
         for f in [1 / (x^2 - 2), 1 / (x^2 + 2), 1 / sqrt(2 + x^2), sqrt(3 - x^2)]
-            result = integrate(f, x)
-            @test !isnothing(result)
+            result = integrate(f, x, RuleBasedMethod())
+            @test !SI.contains_int(result)
             @test !has_inexact_number(result)
+            @test is_antiderivative(result, f, x)
         end
     end
 
     @testset "a cancelling constant does not get the wrong sign" begin
-        # `constant_value` folds the expression in floating point, where these
-        # two nearly equal terms cancel to `0.0`. The exact value is about
-        # 5.0e-9, so it is positive, and these predicates choose rule branches.
+        # In floating point these two nearly equal terms cancel to `0.0`. The
+        # exact value is about 5.0e-9, so it is positive, and these predicates
+        # choose rule branches.
         u = SI.rubi_sqrt(10^16 + 1) - 10^8
 
         @test SI.pos(u)
@@ -76,7 +95,7 @@ end
         q = 21300003689580
         @test big(p)^2 - 2 * big(q)^2 == 1
         u = p - q * SI.rubi_sqrt(2)
-        @test SI.exact_sign(u) == 1
+        @test SI.constant_sign(u) == 1
 
         @test SI.pos(u)
         @test !SI.neg(u)
@@ -96,7 +115,7 @@ end
         # sqrt(2)*sqrt(3) - sqrt(6) is exactly zero, but `eq` compares it
         # through `simplify`, which does not see that.
         z = SI.rubi_sqrt(2) * SI.rubi_sqrt(3) - SI.rubi_sqrt(6)
-        @test SI.exact_sign(z) == 0
+        @test SI.constant_sign(z) == 0
         @test !SI.pos(z)
         @test !SI.neg(z)
         @test SI.ge(z, 0)
@@ -105,9 +124,54 @@ end
         @test !SI.lt(z, 0)
     end
 
-    @testset "known limitation: a cubic denominator is not exact yet" begin
-        # The roots of x^3 - 1 still reach the result in floating point.
-        @test_broken !has_inexact_number(integrate(1 / (x^3 - 1), x))
+    @testset "a zero coefficient does not abort the integration" begin
+        z = SymbolicUtils.term(sqrt, 2) * SymbolicUtils.term(sqrt, 3) - SymbolicUtils.term(sqrt, 6)
+        @test !SI.pos(1 / z)
+        @test !SI.neg(1 / z)
+        @test !SI.pos(SymbolicUtils.term(exp, 1) / z)
+
+        f = 1 / (1 + Num(z) * x^2)
+        @test isequal(integrate(f, x), x)
+        @test isequal(integrate(f, x, RuleBasedMethod()), x)
+    end
+
+    @testset "registered functions are not executed" begin
+        a = Num(SymbolicUtils.term(counted_constant, 77; type = Real))
+        COUNTED_CALLS[] = 0
+        integrate(1 / (1 + a * x^2), x, RuleBasedMethod())
+        @test COUNTED_CALLS[] == 0
+
+        @test SI.neg(1 - SymbolicUtils.term(exp, 1))
+        @test SI.gt(SymbolicUtils.term(exp, 1), 2)
+    end
+
+    @testset "exact operands of a comparison do not overflow" begin
+        a = typemax(Int) + SymbolicUtils.term(sqrt, 2)
+        @test SI.gt(a, -2)
+        @test !SI.lt(a, -2)
+        @test SI.lt(-2, a)
+
+        b = SymbolicUtils.term(^, SymbolicUtils.term(sqrt, -2), 2)
+        @test !SI.pos(b)
+        @test SI.neg(b)
+        @test SI.lt(b, 0)
+    end
+
+    @testset "the root of typemin is the principal one" begin
+        for u in (typemin(Int), typemin(Int) // 3)
+            for root in (SI.rubi_sqrt(u), SI.rt(u, 2))
+                @test !has_inexact_number(root)
+                @test imag(evaluate_constant(root)) > 0
+                @test SI.algebraic_constant_value(root)^2 == SI.algebraic_constant_value(u)
+            end
+        end
+    end
+
+    @testset "a cubic denominator is integrated correctly" begin
+        f = 1 / (x^3 - 1)
+        result = integrate(f, x, RuleBasedMethod())
+        @test !SI.contains_int(result)
+        @test is_antiderivative(result, f, x)
     end
 
     @testset "ordinary constants keep their decisions" begin
@@ -127,7 +191,10 @@ end
         # rule development silently reintroduces floating point roots.
         # Reloading a file unchanged is idempotent, so this does not disturb the
         # rest of the suite.
-        before = integrate(1 / sqrt(2 + x^2), x)
+        f = 1 / sqrt(2 + x^2)
+        before = integrate(f, x, RuleBasedMethod())
+        @test !SI.contains_int(before)
+        @test is_antiderivative(before, f, x)
         @test !has_inexact_number(before)
 
         path = joinpath(
@@ -139,7 +206,7 @@ end
         @test isfile(path)
         SI.reload_rules(path; verbose = false)
 
-        after = integrate(1 / sqrt(2 + x^2), x)
+        after = integrate(f, x, RuleBasedMethod())
         @test !has_inexact_number(after)
         @test isequal(after, before)
     end

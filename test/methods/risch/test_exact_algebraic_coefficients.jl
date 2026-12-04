@@ -42,6 +42,10 @@ function fold(v)
     v isa Number && return float(v)
     SymbolicUtils.iscall(v) ||
         error("cannot evaluate $v numerically, it still contains a symbol")
+    if SymbolicUtils.operation(v) === SymbolicIntegration.Root
+        root = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(v)))
+        return Float64(real(SymbolicIntegration.Nemo.AcbField(64)(root)))
+    end
     return SymbolicUtils.operation(v)(map(fold, SymbolicUtils.arguments(v))...)
 end
 
@@ -69,8 +73,12 @@ end
         ]
         for f in integrands
             result = integrate(f, x, RischMethod())
-            @test !isnothing(result)
+            @test !SymbolicIntegration.contains_int(result)
             @test !contains_inexact_number(result)
+            residual = Symbolics.expand_derivatives(Differential(x)(result)) - f
+            for x0 in [3 // 10, 17 // 10, 5, -12 // 5]
+                @test isapprox(evaluate_at(residual, x, x0), 0; atol = 1.0e-10)
+            end
         end
     end
 
@@ -85,25 +93,15 @@ end
         @test occursin("sqrt(3)", string(result))
     end
 
-    @testset "Antiderivatives remain correct" begin
-        # Exactness must not come at the cost of a wrong result: differentiating
-        # the antiderivative has to give the integrand back.
-        #
-        # `simplify` does not always cancel that residual to zero — for
+    @testset "Simplified residuals stay exact" begin
+        # `simplify` does not always cancel the residual to zero: for
         # `1/(x^2 - 2)` and `1/(x^2 - 3)` it stops at an uncancelled product of
-        # conjugate factors — so correctness is checked by evaluating the
-        # residual numerically at a few points. The simplified residual must
-        # also contain no floating point number, which is what the
-        # `SymbolicUtils ≥ 4.49` bound guarantees: a float there would mean the
-        # exact radicals had leaked back into inexact ones.
+        # conjugate factors, but it must not turn the radicals into floats.
         D = Differential(x)
         for f in [1 / (x^2 - 2), 1 / (x^3 - 1), 1 / (x^4 + 1), 1 / (x^2 - 3)]
             result = integrate(f, x, RischMethod())
             residual = Symbolics.expand_derivatives(D(result)) - f
             @test !contains_inexact_number(Symbolics.simplify(residual; expand = true))
-            for x0 in [3 // 10, 17 // 10, 5, -12 // 5]
-                @test isapprox(evaluate_at(residual, x, x0), 0; atol = 1.0e-10)
-            end
         end
     end
 end

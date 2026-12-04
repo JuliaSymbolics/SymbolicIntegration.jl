@@ -321,10 +321,11 @@ of `-sqrt(2)*x`. Multiplying the constant factors together restores the shape
 the pattern expects, letting a slot bind the whole coefficient.
 """
 function collapsed_constants_match(arg_data, arg_rule, matches::MatchDict)::MatchDict
+    length(arg_data) < length(arg_rule) && return FAIL_DICT::MatchDict
     consts = SymsType[]
     others = SymsType[]
     for a in arg_data
-        push!(constant_value(a) === nothing ? others : consts, a)
+        push!(is_constant(a) ? consts : others, a)
     end
     (length(consts) < 2 || length(others) + 1 != length(arg_rule)) &&
         return FAIL_DICT::MatchDict

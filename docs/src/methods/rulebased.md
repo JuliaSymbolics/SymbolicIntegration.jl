@@ -55,7 +55,7 @@ The infix operator `⨸` is used to represent a custom division function, if cal
 ## Exact roots and sign conditions
 Square roots written in a rule, such as `sqrt(3)`, are built with `rubi_sqrt`, which keeps an exact argument exact: `integrate(1/(x^2 - 2), x)` contains `sqrt(2)`, not `1.4142135623730951`.
 
-Rule conditions then have to decide the sign of such constants (`pos`, `neg`, `gt`, `ge`, `lt`, `le`). They do so exactly, over the algebraic numbers, whenever the constant is built from rationals, arithmetic and square roots, because floating point can give the wrong sign after cancellation: `p - q*sqrt(2)` with `p^2 - 2q^2 = 1` is positive, but evaluates to `-0.0039` when `p` is about `3e13`. Only constants outside that class, such as ones involving `π` or `exp`, are decided on their floating point value.
+Rule conditions then have to decide the sign of such constants (`pos`, `neg`, `gt`, `ge`, `lt`, `le`). They do so exactly, over the algebraic numbers, whenever the constant is built from rationals, arithmetic and square roots, because floating point can give the wrong sign after cancellation: `p - q*sqrt(2)` with `p^2 - 2q^2 = 1` is positive, but evaluates to `-0.0039` when `p` is about `3e13`. Other constants built from numbers, arithmetic, `sqrt`, `exp` and `log`, such as `π - exp(1)`, are decided on their floating point value. Any other function is left uninterpreted and is never called.
 
 Known limitation: not every result is exact yet. `integrate(1/(x^3 - 1), x)` still contains floating point coefficients (`0.3333333333333333`, `1.7320508075688776`): the roots of the cubic are not yet carried through exactly.
 

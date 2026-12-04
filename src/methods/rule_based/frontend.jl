@@ -149,5 +149,5 @@ end
 function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     global VERBOSE
     VERBOSE = verbose
-    return repeated_prewalk(∫(integrand, int_var))
+    return repeated_prewalk(∫(fold_zero_constants(integrand), int_var))
 end
