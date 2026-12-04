@@ -17,11 +17,12 @@ end
 struct TestIntegrationMethod <: AbstractIntegrationMethod end
 
 function SymbolicIntegration.integrate(
-        f::Symbolics.Num, x::Symbolics.Num, ::TestIntegrationMethod; kwargs...)
-    f * x
+        f::Symbolics.Num, x::Symbolics.Num, ::TestIntegrationMethod; kwargs...
+    )
+    return f * x
 end
 
-struct TestDerivation{R,T} <: Derivation
+struct TestDerivation{R, T} <: Derivation
     domain::R
     monomial_derivative::T
 end
@@ -32,7 +33,7 @@ SymbolicIntegration.constant_field(D::TestDerivation) = base_ring(D.domain)
 
 function (D::TestDerivation)(p::AbstractAlgebra.PolyRingElem)
     iscompatible(p, D) || error("p not in domain of D")
-    derivative(p)
+    return derivative(p)
 end
 
 @testset "SymbolicIntegration.jl" begin
@@ -57,9 +58,9 @@ end
 
     @testset "Precompile workload" begin
         @variables x
-        @test isequal(simplify(integrate(x, x) - x^2 / 2; expand=true), 0)
-        @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand=true), 0)
-        @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand=true), 0)
+        @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
+        @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
+        @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
     end
 
     if TEST_GROUP == "all" || TEST_GROUP == "easy"
@@ -68,15 +69,15 @@ end
                 @test SymbolicIntegration isa Module
                 @test isdefined(SymbolicIntegration, :integrate)
             end
-            
+
             @testset "[Both methods] Integration of simple functions" begin
                 @variables x
-                
-                @test isequal(simplify(integrate(x, x)      - (1//2)*(x^2)    ;expand=true), 0)
-                @test isequal(simplify(integrate(x^2, x)    - (1//3)*(x^3)    ;expand=true), 0)
-                @test isequal(simplify(integrate(1/x, x)    - log(x)          ;expand=true), 0)
-                @test isequal(simplify(integrate(exp(x), x) - exp(x)          ;expand=true), 0)
-                @test isequal(simplify(integrate(log(x), x) - (-x + x*log(x)) ;expand=true), 0)
+
+                @test isequal(simplify(integrate(x, x) - (1 // 2) * (x^2); expand = true), 0)
+                @test isequal(simplify(integrate(x^2, x) - (1 // 3) * (x^3); expand = true), 0)
+                @test isequal(simplify(integrate(1 / x, x) - log(x); expand = true), 0)
+                @test isequal(simplify(integrate(exp(x), x) - exp(x); expand = true), 0)
+                @test isequal(simplify(integrate(log(x), x) - (-x + x * log(x)); expand = true), 0)
             end
 
             # Include Risch method test suites
@@ -87,12 +88,19 @@ end
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
             include("methods/risch/test_exact_algebraic_coefficients.jl")
+            include("methods/risch/test_log_trig_stackoverflow.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_rule2.jl")
             include("methods/rule_based/test_special_functions.jl")
             include("methods/rule_based/test_exact_roots.jl")
+            include("methods/rule_based/test_exponential_quotient.jl")
             include("methods/rule_based/test_substitution_domain.jl")
+            include("methods/rule_based/test_two_arg_simplify_rules.jl")
+            include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
+            include("methods/rule_based/test_cos_recurrence_sign.jl")
+            include("methods/rule_based/test_repeated_prewalk_cycle.jl")
+            include("methods/rule_based/test_rule_cache_invalidation.jl")
 
         end
     end
