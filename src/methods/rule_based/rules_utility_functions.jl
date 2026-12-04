@@ -436,36 +436,6 @@ function rubi_sqrt(u::Union{Integer, Rational})
     return SymbolicUtils.simplify(SymbolicUtils.term(sqrt, magnitude)) * im
 end
 
-"""
-    exact_roots_in_rhs(rhs)
-
-Rewrite `sqrt` calls in the replacement side of a rule into [`rubi_sqrt`](@ref).
-
-Only the replacement side may be rewritten. `sqrt` also appears in the *match*
-side of rules such as `1/sqrt((~a) + (~b)*(~x)^2)`, and the matcher compares
-those by name (`rule.args[1] === :sqrt` in `check_expr_r`), so renaming it there
-would stop every integrand containing a square root from matching.
-"""
-function exact_roots_in_rhs(rhs::Expr)
-    args = Any[exact_roots_in_rhs(a) for a in rhs.args]
-    if rhs.head === :call && !isempty(args) && args[1] === :sqrt
-        args[1] = :rubi_sqrt
-    end
-    return Expr(rhs.head, args...)
-end
-
-exact_roots_in_rhs(x) = x
-
-"""
-    exact_roots_in_rule(rule)
-
-Apply [`exact_roots_in_rhs`](@ref) to the replacement side of `rule`.
-
-Every path that puts a rule into the table goes through this, so `load_rules`
-and `reload_rules` cannot drift apart and reintroduce floating point roots.
-"""
-exact_roots_in_rule(rule::Pair) = rule.first => exact_roots_in_rhs(rule.second)
-
 # returns the simplest nth root of u
 # TODO this doesnt allow for exact simplification of roots, maybe use SymbolicUtils.Pow{Real}(u, 1⨸n)?
 function rt(u, n::Integer)
