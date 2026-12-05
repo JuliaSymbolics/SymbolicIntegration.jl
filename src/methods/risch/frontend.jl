@@ -653,6 +653,9 @@ integrate(log(x), x)  # -x + x*log(x)
 ```
 """
 function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
+    if isempty(Symbolics.get_variables(f, [Symbolics.unwrap(x)]))
+        return f * x
+    end
     # Extract SymbolicUtils expressions from Symbolics.Num wrappers
     result_symbolic = integrate_risch(f.val, x.val; kwargs...)
     # Wrap result back in Symbolics.Num
