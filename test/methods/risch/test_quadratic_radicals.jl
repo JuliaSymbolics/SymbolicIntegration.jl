@@ -3,11 +3,7 @@
     evaluate(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
     cases = (
         ("positive radicand", 1 / sqrt(x^2 + 1), (-1.0e9, -1.0, 0.0, 1.0, 10.0)),
-        ("split domain", 1 / sqrt(x^2 - 2x - 3), (-7.0, -2.0, 4.0, 9.0)),
-        ("bounded domain", 1 / sqrt(-x^2 + 2x), (0.1, 0.75, 1.0, 1.25, 1.9)),
         ("irrational leading root", 1 / sqrt(2x^2 + 1), (-3.0, -0.5, 0.0, 0.5, 3.0)),
-        ("irrational vertex root", 1 / sqrt(2 - x^2), (-1.3, -0.5, 0.0, 0.5, 1.3)),
-        ("irrational bounded radicand with a denominator", 1 / (2 + sqrt(2 - x^2)), (-1.3, -0.5, 0.0, 0.5, 1.3)),
         ("positive half-integer power", (x^2 + 1)^(3 // 2), (-2.0, -0.5, 0.0, 0.5, 2.0)),
         (
             "mixed rational expression",
@@ -69,19 +65,103 @@
     end
 
     method = RischMethod(catch_errors = false)
-    @testset "Finite primitives at radicand zeros" begin
-        for (integrand, interior) in ((sqrt(x^2 - 1), (-1.5, 1.5)), (sqrt(1 - x^2), (-0.5, 0.5)))
-            result = integrate(integrand, x, method)
-            @test all(point -> isfinite(evaluate(result, point)), (-1, 1))
-            derivative = Symbolics.expand_derivatives(Differential(x)(result))
-            for point in interior
-                @test evaluate(derivative, point) ≈ evaluate(integrand, point)
-            end
-        end
-
+    @testset "Perfect square at its zero" begin
         result = integrate(1 / (x + sqrt(x^2 - 2x + 1)), x, method)
         step = 1 // 10_000
         @test (evaluate(result, 1) - evaluate(result, 1 - step)) / step ≈ 1
+    end
+end
+
+@testset "Quadratic radicand classes" begin
+    @variables x
+    evaluate(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    # Radicand, whether RischMethod integrates its square root, and a point of its domain.
+    classes = (
+        ("two zeros, a > 0, rational", x^2 - 2x - 3, false, nothing),
+        ("two zeros, a > 0, irrational", x^2 - 2, false, nothing),
+        ("two zeros, a < 0, rational", -x^2 + 2x, false, nothing),
+        ("two zeros, a < 0, irrational", 2 - x^2, false, nothing),
+        ("no zero, a > 0, rational scale", x^2 + 2x + 5, true, 0.5),
+        ("no zero, a > 0, irrational scale", 2x^2 + 1, true, 0.5),
+        ("no zero, a < 0", -x^2 - 1, false, nothing),
+        ("repeated zero, a > 0", x^2 - 2x + 1, true, 2.0),
+        ("repeated zero, a < 0", -x^2 + 2x - 1, false, nothing),
+        ("repeated zero, center not a binary float", 9x^2 - 6x + 1, false, nothing),
+        ("no zero, binary center, narrow vertex", x^2 - 2x + (1 + 1 // big(10)^300), true, 1.5),
+        ("no zero, center not a binary float, wide vertex", x^2 - 2x / 3 + (1 // 9 + 1 // 10^8), true, 0.5),
+        ("no zero, center not a binary float, narrow vertex", x^2 - 2x / 3 + (1 // 9 + 1 // big(10)^30), false, nothing),
+        ("constant", (x^2 - 1) / (x^2 - 1), false, nothing),
+    )
+    @testset "$label, $shape, catch_errors=$catch_errors" for (label, radicand, supported, point) in classes,
+            (shape, integrand) in (("1/sqrt(Q)", 1 / sqrt(radicand)), ("sqrt(Q)/(1 + x^2)", sqrt(radicand) / (1 + x^2))),
+            catch_errors in (false, true)
+        method = RischMethod(; catch_errors)
+        if supported
+            result = integrate(integrand, x, method)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            @test evaluate(derivative, point) ≈ evaluate(integrand, point)
+        elseif catch_errors
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, method)))
+        else
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
+        end
+    end
+end
+
+@testset "Radicands without real zeros across vertex sizes and precisions" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    # Integrands, primitives and their logarithm coefficients in s = x - center and
+    # r = sqrt(a*s^2 + v).
+    shapes = (
+        ("1/sqrt(Q)", (s, r, a, v) -> 1 / r, (s, r, a, v) -> asinh(sqrt(a / v) * s) / sqrt(a), (a, v) -> 1 / sqrt(a)),
+        (
+            "sqrt(Q)", (s, r, a, v) -> r, (s, r, a, v) -> (s * r + v / sqrt(a) * asinh(sqrt(a / v) * s)) / 2,
+            (a, v) -> v / (2sqrt(a)),
+        ),
+    )
+    # (center, e) with v/a = 10^e; a center that is not a binary float needs a wide vertex.
+    vertices = vcat(
+        [(c, e) for c in (0, 1, -10^4) for e in (-300, -30, 0, 30, 200)], [(1 // 3, e) for e in (-8, 0, 30)]
+    )
+    @testset "a=$a, center=$center, v/a=1e$e, $label" for a in (1, 2), (center, e) in vertices, (label, g, G, k) in shapes
+        a, center = Rational{BigInt}(a), Rational{BigInt}(center)
+        v = a * (big(10) // 1)^e
+        radicand = a * x^2 - 2a * center * x + (a * center^2 + v)
+        F = integrate(g(x - center, sqrt(radicand), a, v), x, RischMethod(catch_errors = false))
+        dF = Symbolics.derivative(F, x)
+        exact(p) = (s = big(p) - center; r = sqrt(a * s^2 + v); (G(s, r, a, v), g(s, r, a, v)))
+        offset = setprecision(() -> value_at(F, big(center)) - first(exact(center)), 4096)
+        for precision in (53, 64, 256)
+            T = precision == 53 ? Float64 : BigFloat
+            tol = 2.0^(1 - precision)
+            # Rounding the center perturbs x - center by up to tol*|center|.
+            shift = Float64(center) == center ? 0.0 : Float64(tol * abs(center) / sqrt(v / a))
+            values = setprecision(max(precision, 256)) do
+                h, c = sqrt(BigFloat(v / a)), BigFloat(center)
+                setprecision(() -> T.((c, nextfloat(T(c)), nextfloat(T(c), 4), c - h, c + h, c + 1000h)), precision)
+            end
+            # Float64 points evaluate with the default BigFloat precision.
+            points, Fs, dFs, scales = setprecision(T === Float64 ? 256 : precision) do
+                terms = Symbolics.terms(Symbolics.unwrap(F))
+                values, value_at.(Ref(F), values), value_at.(Ref(dF), values),
+                    map(p -> sum(t -> abs(value_at(t, p)), terms), values)
+            end
+            reference = setprecision(() -> map(p -> exact(p) .+ (offset, 0), points), 4096)
+            @test all(isfinite, Fs) && all(isfinite, dFs)
+            for (dFp, (_, fp)) in zip(dFs, reference)
+                @test isapprox(dFp, fp; rtol = 64tol + shift)
+            end
+            # Increments allow for rounding of the two primitive values, whose logarithm has an
+            # absolute rounding error of tol times its coefficient.
+            for (i, j) in ((1, 2), (1, 3), (4, 5), (5, 6))
+                @test isapprox(
+                    Fs[j] - Fs[i], first(reference[j]) - first(reference[i]);
+                    rtol = 64tol + shift, atol = 8tol * (scales[i] + scales[j] + 2k(a, v))
+                )
+            end
+        end
     end
 end
 
@@ -134,7 +214,7 @@ end
     end
 
     @testset "Euler scales at increased precision" begin
-        cases = (1 + x^2, 1 + 2x^2, 4 - x^2, 2 - x^2)
+        cases = (1 + x^2, 1 + 2x^2)
         for radicand in cases
             @testset "$radicand" begin
                 integrand = 1 / sqrt(radicand)
@@ -404,95 +484,36 @@ end
         ("1/(1 + sqrt(Q))", (x, s, r) -> 1 / (1 + r), true),
         ("1/((x - center) sqrt(Q))", (x, s, r) -> 1 / (s * r), false),
     )
-    # Intervals in units of the half-width sqrt(v/|a|) from the center.
-    positive_sides = (
+    # Intervals in units of the half-width sqrt(v/a) from the center.
+    sides = (
         ("at the vertex", 1.0e-6, 1.0e-3), ("above", 0.01, 1.0), ("below", -1.0, -0.01),
         ("far below", -1.0e9, -0.9e9), ("far above", 1.1e6, 1.2e6), ("across", -0.5, 0.7),
     )
-    negative_sides = (
-        ("at the vertex", 1.0e-6, 1.0e-3), ("above", 0.1, 0.5), ("below", -0.9, -0.5),
-        ("near the left zero", -0.999, -0.99), ("near the right zero", 0.99, 0.999), ("across", -0.5, 0.7),
-    )
-    for a in (1, 2, 1 // 9, -1, -3), center in (0, 1 // 3, 10^4, -10^6), height in (1 // 10^8, 1, 10^6)
+    for a in (1, 2, 1 // 9), center in (0, 1 // 3, 10^4, -10^6), height in (1 // 10^8, 1, 10^6)
         a, center, height = Rational{BigInt}.((a, center, height))
-        v = abs(a) * height
+        v = a * height
         root = sqrt(a * x^2 - 2a * center * x + (a * center^2 + v))
         width = setprecision(() -> sqrt(big(height)), 256)
         for (label, g, regular_at_center) in shapes
             F = integrate(g(x, x - center, root), x, RischMethod(catch_errors = false))
             dF = Symbolics.derivative(F, x)
-            @testset "a=$a, center=$center, height=$height, $label, $side" for (side, lo, hi) in (a > 0 ? positive_sides : negative_sides)
+            @testset "a=$a, center=$center, height=$height, $label, $side" for (side, lo, hi) in sides
                 side == "across" && !regular_at_center && continue
                 xa, xb = Float64.(center .+ (lo, hi) .* width)
                 fa, fb = value_at(F, xa), value_at(F, xb)
                 slopes = (value_at(dF, xa), value_at(dF, xb))
-                increment, expected_slopes, slope_scales = setprecision(256) do
-                    s(t) = a > 0 ? width * sinh(t) : width * sin(t)
-                    ds(t) = a > 0 ? width * cosh(t) : width * cos(t)
-                    t(z) = a > 0 ? asinh((big(z) - center) / width) : asin((big(z) - center) / width)
+                increment, expected_slopes = setprecision(256) do
+                    s(t) = width * sinh(t)
+                    ds(t) = width * cosh(t)
+                    t(z) = asinh((big(z) - center) / width)
                     f(z) = g(z, z - center, sqrt(a * (z - center)^2 + v))
-                    scale(z) = sum(term -> abs(value_at(term, big(z))), Symbolics.terms(Symbolics.unwrap(dF)))
-                    quadrature(τ -> f(center + s(τ)) * ds(τ), t(xa), t(xb)), f.(big.((xa, xb))), scale.((xa, xb))
+                    quadrature(τ -> f(center + s(τ)) * ds(τ), t(xa), t(xb)), f.(big.((xa, xb)))
                 end
                 @test all(isfinite, (fa, fb, slopes...))
                 @test isapprox(fb - fa, increment; rtol = 1.0e-12)
-                # Near the zeros of a bounded radicand the derivative's terms cancel each other,
-                # so each term may carry Float64 rounding of powers of x.
-                for (slope, expected, scale) in zip(slopes, expected_slopes, slope_scales)
-                    @test isapprox(slope, expected; rtol = 1.0e-12, atol = 1.0e-14 * scale)
+                for (slope, expected) in zip(slopes, expected_slopes)
+                    @test isapprox(slope, expected; rtol = 1.0e-12)
                 end
-            end
-        end
-    end
-
-    # Radicands a*((x - center)^2 - e) with real zeros center ± sqrt(e), exact when e is a
-    # rational square. Points are Float64 values of the real domain, starting at the first
-    # value on the domain side of each zero.
-    split_shapes = filter(((label, _, _),) -> label ∉ ("Q^(-3/2)", "1/((x - center) sqrt(Q))"), shapes)
-    toward(t, side) = side > 0 ? nextfloat(t) : prevfloat(t)
-    first_inside(z, side) = (t = Float64(z); (side > 0 ? t < z : t > z) ? toward(t, side) : t)
-    exact_sqrt(q) = all(n -> isqrt(n)^2 == n, (numerator(q), denominator(q))) ?
-        isqrt(numerator(q)) // isqrt(denominator(q)) : nothing
-    for a in (1, 3, 1 // 9, -1, -3), (center, e) in (
-                (1 // 3, 4 // 9), (1 // 2, 1 // 4), (0, 1), (0, 10^12), (10^4, 1 // 2^40), (10^4, 1 // 10^8),
-                (0, 97 // 100), (-10^6, 2), (1 // 3, 2 // 10^12), (10^4, 3 * 10^10),
-            )
-        a, center, e = Rational{BigInt}.((a, center, e))
-        root = sqrt(a * x^2 - 2a * center * x + a * (center^2 - e))
-        low, high = setprecision(512) do
-            w = something(exact_sqrt(e), sqrt(big(e)))
-            (center - w, center + w)
-        end
-        width = setprecision(() -> sqrt(big(e)), 256)
-        # Each zero with the direction into the domain, and offsets from it in units of the width.
-        ends = a > 0 ? ((low, -1), (high, 1)) : ((low, 1), (high, -1))
-        offsets = a > 0 ? ((1.0e-6, 0.3), (1.0e-3, 2.0), (1.0e6, 1.1e6)) : ((1.0e-6, 0.3), (1.0e-3, 1.0))
-        intervals = mapreduce(vcat, ends) do (z, side)
-            b0 = first_inside(z, side)
-            at(d) = (t = Float64(z + side * d * width); side > 0 ? max(b0, t) : min(b0, t))
-            b1 = toward(b0, side)
-            b2 = toward(b1, side)
-            near = [(b0, b1), (b1, b2), (b0, b2)]
-            far = [(b0, at(hi)) for (_, hi) in offsets]
-            interior = [(at(lo), at(hi)) for (lo, hi) in offsets]
-            [(z, side, minmax(p...)) for p in vcat(near, far, interior)]
-        end
-        for (label, g, _) in split_shapes
-            F = integrate(g(x, x - center, root), x, RischMethod(catch_errors = false))
-            @testset "a=$a, center=$center, e=$e, $label, $p" for (z, side, p) in intervals
-                fa, fb = value_at(F, p[1]), value_at(F, p[2])
-                @test all(isfinite, (fa, fb))
-                # x = z + side*2w*sinh(τ/2)^2 for a > 0 and z + side*2w*sin(τ/2)^2 for a < 0.
-                increment = setprecision(256) do
-                    s(τ) = side * width * (a > 0 ? cosh(τ) : -cos(τ))
-                    r(τ) = sqrt(abs(a) * e) * (a > 0 ? sinh(τ) : sin(τ))
-                    t(y) = (q = sqrt(side * (big(y) - z) / 2width); 2 * (a > 0 ? asinh(q) : asin(q)))
-                    quadrature(τ -> g(center + s(τ), s(τ), r(τ)) * side * width * (a > 0 ? sinh(τ) : sin(τ)), t.(p)...)
-                end
-                # Each value is accurate to Float64 rounding of its terms, which bounds increments
-                # over a few ulps next to a zero.
-                scale = sum(term -> sum(t -> abs(value_at(term, t)), p), Symbolics.terms(Symbolics.unwrap(F)))
-                @test isapprox(fb - fa, increment; rtol = 1.0e-12, atol = eps() * scale)
             end
         end
     end

@@ -905,10 +905,15 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     center = -b / (2a)
     shifted = x - center
     vertex = c + b * center / 2
-    a < 0 && vertex <= 0 && return nothing
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
+    # The primitive is accurate next to the center when x - center is exact there, or when
+    # rounding the center stays far below the vertex half-width.
+    binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
+    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
 
     algebraic = algebraic_closure(Nemo.QQ)
-    scale = rationalize_if_possible(sqrt(algebraic(a > 0 ? a : vertex)))
+    scale = rationalize_if_possible(sqrt(algebraic(a)))
     field = scale isa QQBarFieldElem ? algebraic : Nemo.QQ
     _, u = polynomial_ring(field, :u)
     _, xy = polynomial_ring(field, [:x, :y])
@@ -920,32 +925,16 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     end
     iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
 
-    # The expanded radicand cancels near the vertex, and the completed square cancels near
-    # real zeros, so those are factored out with their exact values.
-    root = if a > 0 && vertex > 0
-        sqrt(to_symb(a) * shifted^2 + to_symb(vertex))
-    else
-        half_width = sqrt(algebraic(-vertex / a))
-        low, high = (euler_coefficient(rationalize_if_possible(algebraic(center) + k * half_width)) for k in (-1, 1))
-        a > 0 ? sqrt(to_symb(a) * ((x - low) * (x - high))) : sqrt(to_symb(-a) * ((high - x) * (x - low)))
-    end
-    if a > 0
-        # u = shifted + root/scale, and u*(root/scale - shifted) = vertex/a.
-        d = vertex / a
-        xparam = center + (1 // 2) * (u - d // u)
-        yparam = (scale * (1 // 2)) * (u + d // u)
-        jacobian = (1 // 2) * (1 + d // u^2)
-        negative = Symbolics.unwrap(Num(shifted) < 0)
-        magnitude = root / euler_coefficient(scale) + ifelse(negative, -shifted, shifted)
-        back = ifelse(negative, d / magnitude, magnitude)
-    else
-        # u = shifted/(root + scale), whose denominator is positive on the real domain.
-        den = 1 - a * u^2
-        xparam = center + (2scale * u) // den
-        yparam = (scale * (1 + a * u^2)) // den
-        jacobian = (2scale * (1 + a * u^2)) // den^2
-        back = shifted / (root + euler_coefficient(scale))
-    end
+    # The expanded radicand cancels near the vertex.
+    root = sqrt(to_symb(a) * shifted^2 + to_symb(vertex))
+    # u = shifted + root/scale, and u*(root/scale - shifted) = vertex/a.
+    d = vertex / a
+    xparam = center + (1 // 2) * (u - d // u)
+    yparam = (scale * (1 // 2)) * (u + d // u)
+    jacobian = (1 // 2) * (1 + d // u^2)
+    negative = Symbolics.unwrap(Num(shifted) < 0)
+    magnitude = root / euler_coefficient(scale) + ifelse(negative, -shifted, shifted)
+    back = ifelse(negative, d / magnitude, magnitude)
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
     return euler_primitive(rational * jacobian, back; max_residue_degree)

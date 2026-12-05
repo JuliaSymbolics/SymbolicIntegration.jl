@@ -185,35 +185,36 @@ powers of the same radicand are also supported. Exact rational exponents
 with denominator one count as integer powers. The substitution determines
 the coefficient field independently of `use_algebraic_closure`.
 
+The radicand must have a positive leading coefficient and no two distinct
+real zeros. Its center `x₀ = -b/(2a)` must be a `Float64` value, or the
+radicand must have no real zero and a vertex height `c/a - x₀²` of at least
+`x₀²/2^40`, so that rounding the center at 64 bits or more stays far below
+the vertex half-width. Other radicands raise `NotImplementedError`, which
+`catch_errors=true` turns into an unevaluated integral.
+
 ```julia
 integrate(1 / sqrt(x^2 + 1), x, RischMethod())
-integrate(1 / sqrt(x^2 - 1), x, RischMethod())
+integrate(sqrt(x^2 - 2x + 1), x, RischMethod())
+integrate(1 / sqrt(x^2 - 1), x, RischMethod())   # returns ∫(1 / sqrt(x^2 - 1), x)
 ```
 
-For a positive leading coefficient, the substitution applies on the whole
-real line or on both outer intervals of the radicand, according to its
-discriminant. For a negative leading coefficient, it applies on the
-bounded interval between distinct real roots. A quadratic with a repeated
-root and a positive leading coefficient uses the absolute value of a linear
-factor, with the integration constants matched at the root when the
+A radicand without real zeros applies the substitution on the whole real
+line. A radicand with a repeated zero uses the absolute value of a linear
+factor, with the integration constants matched at the zero when the
 integrand is regular there. Each connected component separated by a pole
-or an interval with negative radicand can have its own integration constant.
+can have its own integration constant.
 
-The antiderivative writes the square root of a radicand without real zeros
-from its exact center `x₀` and vertex value `v`, as `sqrt(a*(x - x₀)^2 + v)`.
-A radicand with real zeros `x₁ < x₂` is written in factored form, as
-`sqrt(a*(x - x₁)*(x - x₂))` for `a > 0` and `sqrt(-a*(x₂ - x)*(x - x₁))` for
-`a < 0`, with each zero an exact rational or quadratic algebraic number. On
-the side of the center where the Euler parameter would cancel, it is written
-in its rationalized form. A narrow radicand far from the origin therefore
-keeps its accuracy at floating-point inputs, and the square root vanishes
-exactly at a zero that is a floating-point number.
+The antiderivative writes the square root from the exact center `x₀` and
+vertex value `v` of the radicand, as `sqrt(a*(x - x₀)^2 + v)`. On the side
+of the center where the Euler parameter would cancel, it is written in its
+rationalized form. A narrow radicand far from the origin therefore keeps its
+accuracy at floating-point inputs.
 
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
 to the transformed rational function as for linear radicands. Definite
 quadratic logarithm arguments are kept in completed-square form. Irrational
-coefficients and zeros, and the constants that match the branches at a
+coefficients, and the constants that match the branches at a
 regular repeated root, are evaluated at the active `BigFloat` precision.
 
 Rational terms are split into one partial fraction per real factor of their
@@ -224,8 +225,8 @@ part of every pole of a rational term to have algebraic degree at most two.
 Otherwise the integral raises `NotImplementedError`, which `catch_errors=true`
 turns into an unevaluated integral.
 
-Quadratics with no open real domain, distinct radicands, and powers with
-denominators other than two are outside these substitutions.
+Distinct radicands and powers with denominators other than two are outside
+these substitutions.
 
 ### Exponential Functions
 ```julia
