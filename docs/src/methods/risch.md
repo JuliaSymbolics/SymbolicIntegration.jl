@@ -13,6 +13,7 @@
   - [Function Classes Supported](#function-classes-supported)
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
+    - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -185,6 +186,44 @@ powers such as `a*exp(x)*sin(x)`, nested functions, symbolic exponents such as
 `x^a`, and quadratic denominators such as `1/(x^2 + a)`. These limits belong to `RischMethod`; automatic selection
 tries the rule-based method first.
 
+### Radicals of One Linear Radicand
+
+`RischMethod` integrates rational expressions in `x` and radicals of one
+radicand `a*x + b` with rational coefficients and `a ≠ 0`. The radicals
+can be written using `sqrt`, `cbrt`, or exact rational exponents such as
+`(a*x + b)^(2//3)`. The method chooses `q` as the least common multiple of
+the exponents' denominators, integrates in `u` with `u^q = a*x + b`, and
+substitutes the real root back into the result.
+
+An exact rational exponent with denominator one is an integer power. The
+transformed rational function is integrated over the rationals with either
+setting of `use_algebraic_closure`.
+
+```julia
+integrate(x * sqrt(1 + 3x), x, RischMethod())
+```
+
+When any denominator is even, use the antiderivative on real intervals with
+`a*x + b > 0`. With only odd denominators, powers are interpreted using the
+real odd root, including where `a*x + b < 0`. These formulas are valid on
+open intervals away from the radicand's zero and poles, where the integrand
+and antiderivative are defined. Each interval can have its own integration
+constant.
+
+Real forms of logarithmic terms need exact arithmetic on the real and
+imaginary parts of the residues, which are algebraic numbers. Their cost
+grows quickly with the degree of the irreducible polynomials that define the
+residues, so this path declines residues of degree above
+`max_radical_residue_degree` (default `4`). A declined integrand raises
+`NotImplementedError` with `catch_errors=false` and is returned unevaluated
+otherwise. The keyword raises or lowers the limit:
+
+```julia
+f = ((2x - 1)^(1//5) + (2x - 1)^(-1//3)) / (1 + x^2)  # residues of degree 30
+integrate(f, x, RischMethod())                          # returns ∫(f, x)
+integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
+```
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -215,7 +254,7 @@ cases with `NotImplementedError`.
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **Algebraic functions**: `√x`, `x^(1/3)`, etc.
+- **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 
@@ -362,7 +401,7 @@ log_terms = IntRationalLogPart(A, D)
 
 ## Limitations
 
-- Only rational functions are supported (no algebraic functions like √x)
+- The rational function algorithm takes a rational integrand in its integration variable
 - Results are exact symbolic expressions
 - Performance may vary for very large polynomials
 
@@ -473,7 +512,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- No algebraic functions (√x, x^(1/3), etc.)
+- No general algebraic functions beyond radicals of one linear radicand
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms
-- 

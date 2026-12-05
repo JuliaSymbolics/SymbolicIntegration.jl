@@ -65,6 +65,17 @@ function negative_definite_quadratic(a, b, c)
     return c < 0 && b^2 < 4 * a * c
 end
 
+function negative_definite_composed_quadratic(q, x)
+    degree = poly_degree(q, x)
+    degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false
+    n = div(degree, 2)
+    coeffs, residual = Symbolics.polynomial_coeffs(q, [x])
+    symbolic_iszero(residual) || return false
+    terms = (x^0, x^n, x^degree)
+    all(term -> any(t -> isequal(term, t), terms), keys(coeffs)) || return false
+    return negative_definite_quadratic((get(coeffs, term, 0) for term in terms)...)
+end
+
 function eq(a, b)
     a = SymbolicUtils.unwrap_const(a)
     b = SymbolicUtils.unwrap_const(b)
