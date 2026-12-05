@@ -1,0 +1,46 @@
+name: SymbolicIntegrationRischIntegrate
+
+on:
+  pull_request:
+    branches:
+      - master
+      - main
+    paths:
+      - 'lib/SymbolicIntegrationRischIntegrate/**'
+      - 'src/**'
+      - 'Project.toml'
+      - '.github/workflows/risch-integrate.yml'
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - 'lib/SymbolicIntegrationRischIntegrate/**'
+      - 'src/**'
+      - 'Project.toml'
+      - '.github/workflows/risch-integrate.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Julia ${{ matrix.version }} - ubuntu-latest
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          # The vendored engine needs Julia 1.12+ (Base.ScopedValues);
+          # see lib/SymbolicIntegrationRischIntegrate/Project.toml.
+          - '1.12'
+          - '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Run SymbolicIntegrationRischIntegrate tests
+        run: julia --project=lib/SymbolicIntegrationRischIntegrate -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.test()'

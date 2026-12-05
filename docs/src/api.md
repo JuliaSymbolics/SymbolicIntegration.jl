@@ -13,6 +13,7 @@ CurrentModule = SymbolicIntegration
 ```@docs
 AbstractIntegrationMethod
 integrate
+unevaluated_integral
 RischMethod
 RuleBasedMethod
 reload_rules
@@ -42,6 +43,17 @@ isnormal
 isspecial
 issimple
 isreduced
+```
+
+## RischIntegrate Backend
+
+```@meta
+CurrentModule = SymbolicIntegrationRischIntegrate
+```
+
+```@docs
+SymbolicIntegrationRischIntegrate
+RischIntegrateMethod
 ```
 
 ## Maxima Backend
