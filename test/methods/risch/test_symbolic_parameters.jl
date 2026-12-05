@@ -17,6 +17,8 @@
         (log(x + a), [(-2, 0, 0, 3), (0, 0, 0, 1), (1, 0, 0, 0)]),
         (a * cos(x), [(-2, 0, 0, 3), (0, 0, 0, 4), (2, 0, 0, 4)]),
         (a * tan(x), [(-2, 0, 0, 1), (-2, 0, 0, 2), (0, 0, 0, 2)]),
+        (a * exp(x) * sin(x), [(0, 0, 0, 1), (-2, 0, 0, -1), (-1, 0, 0, 4)]),
+        ((a^2 + b^2) * exp(a * x) * sin(b * x), [(0, 0, 0, 0), (0, 2, 0, -1), (-1, 2, 0, 2)]),
     )
     for (f, points) in cases
         antiderivative = integrate(f, x, method)
@@ -34,6 +36,7 @@
             (1 / ((x + a) * (x + b)), "singular"),
             (1 / (x^2 + a), "algebraic"),
             (exp(a * x), "singular"),
+            (exp(a * x) * sin(b * x), "singular"),
             (x^a, "unsupported exponent"),
         )
         @test SymbolicIntegration.contains_int(integrate(f, x, RischMethod()))

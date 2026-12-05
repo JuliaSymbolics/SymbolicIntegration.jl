@@ -324,18 +324,23 @@ See [Bronstein's book](https://link.springer.com/book/10.1007/b138171), Section 
 """
 function IntegrateHypertangentReduced(p::F, D::Derivation) where
     {T <: FieldElement, P <: PolyRingElem{T}, F <: FracElem{P}}
+    q, _, ρ = reduce_hypertangent_poles(p, D)
+    return q, ρ
+end
+
+function reduce_hypertangent_poles(p::FracElem{<:PolyRingElem}, D::Derivation)
     iscompatible(p, D) || error("rational function p must be in the domain of derivation D")
     ishypertangent(D) || error("monomial of derivation D must be hypertangent")
     isreduced(p, D) || error("rational function p must be reduced.")
     Z = zero(parent(p))
     if iszero(p)
-        return Z, 1
+        return Z, p, 1
     end
     t = gen(base_ring(parent(p)))
     Q = t^2 + 1
     m = -(iszero(p) ? typemax(Int) : valuation(p, Q))
     if m <= 0
-        return Z, 1
+        return Z, p, 1
     end
     h = numerator(Q^m * p)
     q, r = divrem(h, Q)
@@ -344,11 +349,15 @@ function IntegrateHypertangentReduced(p::F, D::Derivation) where
     η = constant_coefficient(divexact(MonomialDerivative(D), Q))
     c, d, ρ = CoupledDESystem(zero(parent(a)), 2 * m * η, a, b, BaseDerivation(D))
     if ρ <= 0
-        return Z, 0
+        return Z, p, 0
     end
-    q0 = (c * t + d) // Q^m
-    q, ρ = IntegrateHypertangentReduced(p - D(q0), D)
-    return q + q0, ρ
+    u = c * t + d
+    # Cancel Q in the common numerator before constructing a new fraction.
+    residual, remainder = divrem(h - D(u) + 2 * m * η * t * u, Q)
+    iszero(remainder) || throw(AlgorithmFailedError("hypertangent reduction did not lower the pole order"))
+    q, r, ρ = reduce_hypertangent_poles(residual // Q^(m - 1), D)
+    q0 = u // Q^m
+    return (iszero(q) ? q0 : q + q0), r, ρ
 end
 
 """
@@ -398,21 +407,21 @@ function Integrate(f::F, D::Derivation) where
         g = vcat(IdTerm(g1 + q), g2)
         f1 = f - D(g1 + q) - Dg2
     elseif ishypertangent(D)
-        q1, ρ = IntegrateHypertangentReduced(p, D)
+        q1, p1, ρ = reduce_hypertangent_poles(p, D)
         if ρ <= 0
-            g = vcat(IdTerm(g1 + q1), g2)
-            f1 = f - D(g1 + q1) - Dg2
+            g = vcat(IdTerm(g1), IdTerm(q1), g2)
+            f1 = p1
         else
-            @assert isone(denominator(p - D(q1)))
-            q2, c = IntegrateHypertangentPolynomial(numerator(p - D(q1)), D)
+            @assert isone(denominator(p1))
+            q2, c = IntegrateHypertangentPolynomial(numerator(p1), D)
+            g = vcat(IdTerm(g1), IdTerm(q1), IdTerm(q2), g2)
+            f1 = p1 - D(q2)
             if iszero(BaseDerivation(D)(c))
                 t = gen(base_ring(parent(f)))
                 η = constant_coefficient(divexact(MonomialDerivative(D), 1 + t^2))
-                g = vcat(IdTerm(g1 + q1 + q2), g2, FunctionTerm(log, c, 1 + t^2))
-                f1 = f - D(g1 + q1 + q2) - Dg2 - 2 * c * η * t
+                push!(g, FunctionTerm(log, c, 1 + t^2))
+                f1 -= 2 * c * η * t
             else
-                g = vcat(IdTerm(g1 + q1 + q2), g2)
-                f1 = f - D(g1 + q1 + q2) - Dg2
                 ρ = 0
             end
         end
@@ -488,11 +497,10 @@ function InFieldDerivative(f::F, D::Derivation) where
             end
             a0 = p - D(q)
         elseif ishypertangent(D)
-            q1, ρ = IntegrateHypertangentReduced(p, D)
+            q1, p1, ρ = reduce_hypertangent_poles(p, D)
             if ρ <= 0
                 return no_solution
             end
-            p1 = p - D(q1)
             @assert isone(denominator(p1))
             q2, c = IntegrateHypertangentPolynomial(numerator(p1), D)
             if !iszero(c)
