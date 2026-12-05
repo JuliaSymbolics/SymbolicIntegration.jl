@@ -55,6 +55,12 @@ risch = RischMethod(catch_errors=false)
 integrate(f, x, risch)
 ```
 
+Risch converts finite `Float16`, `Float32`, and `Float64` coefficients to
+their exact rational values before transforming the integrand. This keeps
+argument scaling exact when reconstructing exponentials and trigonometric
+functions. Computed coefficients can have large numerators and denominators.
+Other floating-point types, including `BigFloat`, are unsupported.
+
 ## Configuration Options
 
 ### Constructor
