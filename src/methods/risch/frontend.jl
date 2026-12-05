@@ -620,9 +620,10 @@ end
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
 
 const _RISCH_SCALAR_OPERATIONS = (
-    +, -, *, /, ^, abs, sqrt, exp, log,
-    sin, cos, tan, csc, sec, cot, asin, acos, atan,
-    sinh, cosh, tanh, csch, sech, coth,
+    identity, +, -, *, /, ^, abs, sqrt, cbrt,
+    exp, exp2, exp10, expm1, log, log2, log10, log1p,
+    sin, cos, tan, csc, sec, cot, sinpi, cospi, asin, acos, atan, acsc, asec, acot,
+    sinh, cosh, tanh, csch, sech, coth, asinh, acosh, atanh, acsch, asech, acoth,
 )
 
 function _risch_independent(f, x)
@@ -640,6 +641,8 @@ function _risch_independent(f, x)
     return any(candidate -> op === candidate, _RISCH_SCALAR_OPERATIONS) &&
         all(arg -> _risch_independent(arg, x), arguments(f))
 end
+
+_risch_constant_integrand(f, x) = SymbolicUtils.issym(x) && _risch_independent(f, x)
 
 """
     integrate(f, x; kwargs...)
@@ -676,7 +679,7 @@ integrate(log(x), x)  # -x + x*log(x)
 """
 function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
     f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
-    if SymbolicUtils.issym(x_symbolic) && _risch_independent(f_symbolic, x_symbolic)
+    if _risch_constant_integrand(f_symbolic, x_symbolic)
         return f * x
     end
     result_symbolic = integrate_risch(f_symbolic, x_symbolic; kwargs...)

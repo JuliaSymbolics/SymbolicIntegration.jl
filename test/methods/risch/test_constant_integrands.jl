@@ -13,14 +13,65 @@ using SymbolicUtils: term
     @test isequal(simplify(expand_derivatives(Differential(x)(result)) - sin(x)), 0)
 end
 
+@testset "Risch irrational constant integrands" begin
+    @variables x a
+    π₀, e₀, γ₀, φ₀, G₀ = Num.((pi, MathConstants.e, MathConstants.eulergamma, MathConstants.golden, MathConstants.catalan))
+    unary_functions = (
+        abs, sqrt, cbrt, exp, exp2, exp10, expm1, log, log2, log10, log1p,
+        sin, cos, tan, csc, sec, cot, sinc, sinpi, cospi, atan, asec, acsc, acot,
+        sinh, cosh, tanh, csch, sech, coth, asinh, acosh, acsch, acoth,
+    )
+    cases = (
+        "pi" => π₀,
+        "Euler's number" => e₀,
+        "Euler–Mascheroni constant" => γ₀,
+        "golden ratio" => φ₀,
+        "Catalan's constant" => G₀,
+        "numeric product" => 2 * π₀,
+        "irrational product" => π₀ * e₀,
+        "sum" => π₀ + e₀,
+        "difference" => π₀ - e₀,
+        "integer power" => π₀^2,
+        "irrational exponent" => 2^π₀,
+        "irrational power" => π₀^e₀,
+        "quotient" => π₀ / e₀,
+        "reciprocal" => inv(π₀),
+        "rational power" => π₀^(1 // 3),
+        "parameter sum" => a + π₀,
+        "parameter product" => a * π₀,
+        "parameter quotient" => a / π₀,
+        "parameter exponent" => π₀^a,
+        "nested parameter expression" => sin(a + π₀) + a / π₀,
+        "two-argument logarithm" => log(π₀, e₀),
+        "two-argument atan" => atan(π₀, e₀),
+        (string(op) => op(π₀) for op in unary_functions)...,
+        (string(op) => op(γ₀) for op in (asin, acos, atanh, asech))...,
+    )
+    modes = (
+        "Risch" => (RischMethod(),),
+        "Risch strict" => (RischMethod(catch_errors = false),),
+        "automatic" => (),
+    )
+    for (name, f) in cases, (mode, args) in modes
+        @testset "$name, $mode" begin
+            result = integrate(f, x, args...)
+            @test isequal(result, f * x)
+            @test isequal(expand_derivatives(Differential(x)(result)), f)
+        end
+    end
+end
+
 @testset "Risch dependent integrands" begin
     @variables x t i::Int A[1:3] B(x)[1:3] u(x)
     unsupported = SymbolicIntegration.NotImplementedError
+    captured = Num(term(Base.Fix1(+, x), t; type = Real))
     cases = (
         ("variable upper bound", Integral(t in (Num(0), x))(t), x, unsupported),
         ("nested variable lower bound", sin(Integral(t in (x, Num(3)))(t)), x, unsupported),
         ("differential variable", Differential(x)(t), x, unsupported),
-        ("callable with captured parameter", Num(term(Base.Fix1(+, x), t; type = Real)), x, unsupported),
+        ("callable with captured parameter", captured, x, unsupported),
+        ("identity of variable", Num(term(identity, x; type = Real)), x, unsupported),
+        ("identity of callable with captured parameter", Num(term(identity, captured; type = Real)), x, unsupported),
         ("variable array index", Num(A[i]), i, unsupported),
         ("indexed differential", Num(Differential(x)(A)[1]), x, unsupported),
         ("array-valued symbolic function", B[1], x, unsupported),
