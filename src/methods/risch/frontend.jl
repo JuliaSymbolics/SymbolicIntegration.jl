@@ -259,7 +259,40 @@ function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
 
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
+algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+
+function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
+    # The exact complex roots are constants in the symbolic expression.
+    # Project their components only when evaluating numerically.
+    shape = SymbolicUtils.shape(x)
+    residue_root, pole_root = AlgebraicRoot(residue), AlgebraicRoot(pole)
+    u = SymbolicUtils.term(algebraic_real, residue_root; type = Real, shape)
+    y = x - SymbolicUtils.term(algebraic_real, pole_root; type = Real, shape)
+    if isreal(pole)
+        return u * log(abs(y))
+    end
+    b = SymbolicUtils.term(algebraic_imag, pole_root; type = Real, shape)
+    logarithm = u * log(y^2 + b^2)
+    isreal(residue) && return logarithm
+    v = SymbolicUtils.term(algebraic_imag, residue_root; type = Real, shape)
+    return logarithm - 2v * atan(y / b)
+end
+
 function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
+    if t.op === pole_log_primitive
+        return pole_log_primitive(t.coeff, t.arg, first(subs))
+    end
     arg = subst_tower(t.arg, subs)
     real_logs && t.op === log && (arg = abs(arg))
     return subst_tower(t.coeff, subs) * t.op(arg)
