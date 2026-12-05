@@ -104,12 +104,17 @@ end
         c / (x + a)^2 + b * x^3 => ((-1.0e8 + 0.5, 1.0e8, 1.0e-20, 1.0),),
         a * atan(a * x + b) / (1 + (a * x + b)^2) => ((0.7, 1.0e8, -1.0e-8, 0), (1.0e8, 1.0e-8, 1.0e3, 0)),
         c * exp(x) / (a + exp(x)) => ((0.7, 1.0e12, 0, 1.0e-12), (30.0, 1.0e-12, 0, 1.0e12)),
+        exp(x) / (a / b + exp(x)) => ((705.0, 1000.0, 1000.0, 0), (600.0, 1.0e60, 1.0e60, 0)),
+        1 / (x + a / b) => ((1.0e10, 1.0e300, 1.0e300, 0),),
         c * exp(x + a) => ((-1.0e3 + 0.5, 1.0e3, 0, 1.0e8),),
         c * tan(x + a) => ((-1.0e8 + 0.5, 1.0e8, 0, 3.0),),
     )
     for (f, points) in cases
         @testset "$f" check_primitive(f, x, a, b, c, points)
     end
+    # Rounding of `a / b` dominates the Float64 integrand here, so only finiteness is compared.
+    primitive = integrate(1 / (x + a / b), x, RischMethod(catch_errors = false))
+    @test isfinite(evaluate_in(Float64, primitive, Dict(Symbolics.unwrap.((x, a, b)) .=> (-1.9, 2.09, 1.1))))
 end
 
 @testset "Risch declines parameter sums" begin

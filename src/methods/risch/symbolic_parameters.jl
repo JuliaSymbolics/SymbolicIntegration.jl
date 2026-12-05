@@ -212,20 +212,34 @@ function require_existing_singularities(p, input_domain)
     return
 end
 
-# One logarithm per irreducible factor keeps products of nearby poles unexpanded.
-function parameter_log(p, vars, input_domain, height)
+# Pole bases and exponential quotient denominators as written in the integrand `f`.
+source_denominators(f, x) = [first(power_base(d)) for t in terms_of(unwrap_const(f)) for d in split_factors(t, x)[2]]
+
+# One logarithm per irreducible factor keeps products of nearby poles unexpanded. Each factor is
+# written as the integrand denominator it equals up to a constant; only the parameter-free
+# factors of a tangent primitive have none.
+function parameter_log(p, vars, input_domain, height, sources)
     AbstractAlgebra.is_unit(p) && return 0
+    generator_free(f) = all(i -> degree(numerator(f), i) == 0 && degree(denominator(f), i) == 0, 1:height)
     logs = Any[]
     for (q, multiplicity) in factor(p)
         # Factors independent of the tower generators contribute an integration constant.
         any(i -> degree(q, i) > 0, 1:height) || continue
         require_existing_singularities(q, input_domain)
-        push!(logs, multiplicity * log(abs(mpoly_to_symbolic(q, vars))))
+        k = findfirst(((_, flat),) -> generator_free(flat // q), sources)
+        arg = if k !== nothing
+            first(sources[k])
+        elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
+            mpoly_to_symbolic(q, vars)
+        else
+            throw(NotImplementedError("Risch logarithm with symbolic parameters has no source denominator"))
+        end
+        push!(logs, multiplicity * log(abs(arg)))
     end
     return sum(logs; init = 0)
 end
 
-function integrate_symbolic_parameters(p, funs, vars, args, params)
+function integrate_symbolic_parameters(p, funs, vars, args, params, denominators)
     ops = operation.(funs[2:end])
     param_names = [Symbol(:p, i) for i in eachindex(params)]
     C, cs = polynomial_ring(Nemo.QQ, param_names)
@@ -277,6 +291,8 @@ function integrate_symbolic_parameters(p, funs, vars, args, params)
         op == exp && (input_domain *= flat_gens[i + 1])
     end
     flatten(f, h) = flatten_tower(f, flat_tower, flat_params, h)
+    tower_form = Dict(zip(funs[2:end], vars[2:end]))
+    sources = [(e, flat_expr(substitute(e, tower_form))) for e in denominators]
     function to_symbolic(f, h)
         flat = flat_zero + flatten(f, h)
         den = denominator(flat)
@@ -298,8 +314,8 @@ function integrate_symbolic_parameters(p, funs, vars, args, params)
         term.op == log || throw(NotImplementedError("unsupported Risch antiderivative with symbolic parameters"))
         flat = flat_zero + flatten(term.arg, h)
         return to_symbolic(term.coeff, height(parent(term.coeff))) * (
-            parameter_log(numerator(flat), output_vars, input_domain, nnonconstant) -
-                parameter_log(denominator(flat), output_vars, input_domain, nnonconstant)
+            parameter_log(numerator(flat), output_vars, input_domain, nnonconstant, sources) -
+                parameter_log(denominator(flat), output_vars, input_domain, nnonconstant, sources)
         )
     end
 end

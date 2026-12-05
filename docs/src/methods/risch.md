@@ -166,12 +166,14 @@ In addition:
   multiplication.
 
 The shape is read from the expression tree as written, after the automatic
-simplification of Symbolics.
+simplification of Symbolics. Each logarithm takes a denominator of the
+integrand as written, without clearing parameter denominators.
 
 ```julia
 @variables x a b
 integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
 integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # log(abs(a + x)) + log(abs(b + x))
+integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
 integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0
 ```
 
