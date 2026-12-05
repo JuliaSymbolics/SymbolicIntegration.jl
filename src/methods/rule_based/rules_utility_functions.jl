@@ -946,9 +946,10 @@ end
 
 # LinearPairQ[u,v,x] returns True iff u and v are linear not equal x but u/v is a constant wrt x.
 function linear_pair(u, v, x)
-    return linear(u, x) && linear(v, x) &&
-        !eq(u, x) && !eq(v, x) &&
-        eq(ext_coeff(u, x) * ext_coeff(v, 1) - ext_coeff(u, 1) * ext_coeff(v, x), 0)
+    linear(u, x) && linear(v, x) && !eq(u, x) && !eq(v, x) || return false
+    slope_u, intercept_u, _ = Symbolics.linear_expansion(simplify(u; expand = true), x)
+    slope_v, intercept_v, _ = Symbolics.linear_expansion(simplify(v; expand = true), x)
+    return eq(slope_u * intercept_v - intercept_u * slope_v, 0)
 end
 
 # returns true if u is a algebraic function of x
