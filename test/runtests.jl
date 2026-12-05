@@ -92,6 +92,7 @@ end
 
             # Include Risch method test suites
             include("methods/risch/test_rational_integration.jl")
+            include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
@@ -101,6 +102,7 @@ end
             include("methods/risch/test_empty_constant_sum.jl")
 
             # test internals of rulebased methods
+            include("methods/rule_based/test_quadratic_log_domain.jl")
             include("methods/rule_based/test_rule2.jl")
             include("methods/rule_based/test_special_functions.jl")
             include("methods/rule_based/test_exponential_quotient.jl")
