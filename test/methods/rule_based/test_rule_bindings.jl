@@ -127,6 +127,12 @@ end
     quartic_points = (-3.0, -0.25, 0.25, 0.7, 3.0)
     log_points = (0.1, 0.5, 3.0, 10.0)
     trig_points = (0.1, 0.5, 1.6)
+    # The partial rule-based form holds a deferred substitution, which has no numeric derivative.
+    @testset "Radical over a quartic" begin
+        f = x^(7 // 2) / (1 + x^2 + x^4)
+        check(f, Symbolics.value(integrate(f, x)), :closed, log_points)
+        check(f, Symbolics.value(integrate(f, x, RuleBasedMethod())), :partial, ())
+    end
     @testset "$f" for (f, points, default, rule_based) in (
             (log(x^4 + 1 / x^4), (-3.0, -0.25, 0.25, 3.0), :closed, :partial),
             (1 / (1 + x^2 + x^4), quartic_points, :closed, :unevaluated),
@@ -135,7 +141,6 @@ end
             (1 / (17.0 + 8.0x^2 + x^4), quartic_points, :closed, :unevaluated),
             (1 / (3 - 2sqrt(3) * x^2 + x^4), (0.5, 1.0, sqrt(sqrt(3.0)), 2.0), :closed, :unevaluated),
             (1 / (1 // 10^12 + x^2 / 10^6 + x^4), (-2.0e-3, -1.0e-4, 1.0e-4, 5.0e-4, 1.0e-3, 2.0e-3), :closed, :unevaluated),
-            (x^(7 // 2) / (1 + x^2 + x^4), (), :unevaluated, :partial),
             (x^1.5 / (1 + x^2 + x^4), log_points, :unevaluated, :unevaluated),
             (x^2 / (1 + x^2 + x^4), quartic_points, :closed, :closed),
             (x^3 / (1 + x^2 + x^4), quartic_points, :closed, :closed),
