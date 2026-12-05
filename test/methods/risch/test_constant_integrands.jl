@@ -31,4 +31,24 @@ using SymbolicUtils: term
         @test evaluate(F, Int8(3)) == 192
         @test evaluate(Symbolics.derivative(F, x), Int8(3)) == 64
     end
+
+    rejected = (
+        (; catch_error = false) => MethodError,
+        (; useQQBar = "yes") => TypeError,
+        (; catchNotImplementedError = 1) => TypeError,
+        (; catchAlgorithmFailedError = 1) => TypeError,
+    )
+    @testset "rejected keywords: $kwargs, f = $f" for (kwargs, exception) in rejected,
+            f in (Num(2), Num(0), sin(x))
+
+        @test_throws exception integrate(f, x, RischMethod(); kwargs...)
+    end
+
+    @variables a
+    @testset "symbolic constant: $f" for f in (a, 2a, sin(a) + a^2)
+        unevaluated = SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x))
+        F = integrate(f, x, RischMethod(catch_errors = true))
+        @test isequal(Symbolics.unwrap(F), unevaluated)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    end
 end
