@@ -752,6 +752,9 @@ function integrate_risch(
         catch e
             e isa NotImplementedError || rethrow()
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing && iscall(f) && operation(f) in (*, /)
+                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            end
             result === nothing && rethrow()
             return result
         end
