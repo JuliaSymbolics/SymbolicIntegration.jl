@@ -12,13 +12,14 @@ file_rules = [
                     b = SymbolicUtils.unwrap_const((~b))
                     use_real_log = eq((~m), 1) && eq((~n), 1) && base isa Real && base > 0 &&
                     all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g))) &&
-                    (
-                        eq((~a) + (~b), 0) ||
-                        (a isa Real && b isa Real && (a < 0 < b || b < 0 < a)) ||
-                        let ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
-                            ratio isa Real && isfinite(ratio)
-                    end
-                    )
+                    if a isa Real && b isa Real
+                        a < 0 < b || b < 0 < a
+                elseif eq((~a) + (~b), 0)
+                        true
+                else
+                        ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
+                        ratio isa Real && isfinite(ratio) && ratio < 0
+                end
                     log_argument = 1 + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ (~a)
                     boundary_log = log(use_real_log ? abs(log_argument) : log_argument)
                     linear = (~c) + (~d) * (~x)

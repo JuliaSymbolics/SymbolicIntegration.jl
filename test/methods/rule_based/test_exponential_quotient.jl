@@ -143,8 +143,30 @@ end
     end
 end
 
-@testset "Exponential quotient with an overflowing coefficient ratio" begin
+@testset "Same-sign exponential quotients with exact coefficients" begin
     @variables x
-    F = integrate(x / (1.0e10 * exp(x) - 1.0e-300), x, RuleBasedMethod())
-    @test occursin("log(abs(", string(F))
+    large = big(10)^20
+    cases = (
+        ("Rational{BigInt}", big(1) // large, 1),
+        ("BigInt", 1, large),
+    )
+    left, right = -0.6, 0.65
+    panels = 512
+    step = (right - left) / panels
+    for (name, a, b) in cases
+        integrand = x * exp(x) / (a + b * exp(x))
+        numeric(t) = t / (a * exp(-t) + b)
+        inner = sum((isodd(i) ? 4 : 2) * numeric(left + i * step) for i in 1:(panels - 1))
+        expected = step / 3 * (numeric(left) + inner + numeric(right))
+        for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+            @testset "$name, $method" begin
+                F = integrate(integrand, x, args...)
+                f = Symbolics.build_function(F, x; expression = Val(false))
+                lower, upper = f(left), f(right)
+                @test isfinite(lower)
+                @test isfinite(upper)
+                @test upper - lower ≈ expected rtol = 1.0e-8
+            end
+        end
+    end
 end
