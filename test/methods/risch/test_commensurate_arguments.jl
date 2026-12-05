@@ -202,6 +202,41 @@ end
     end
 end
 
+# Points near zeros, near the poles of the logarithms and near |tan(kθ)| = 1;
+# the points near zero keep every term above floatmin(Float16).
+@testset "[Risch] Commensurate primitives in every float type" begin
+    @variables x
+    lc(t) = log(abs(cos(t)))
+    cases = (
+        (cos(x) * tan(-x / 2), t -> cos(t) - 1 - 2lc(t / 2), (0.02, 1.5, 1.6, 3.12890625, 3.13671875, 3.15)),
+        (tan(x) + tan(2x), t -> -lc(t) - lc(2t) / 2, (0.02, 0.39, 0.4, 0.78, 0.79, 1.56, 1.58)),
+        (tan(x) - 10^16 * tan(2x), t -> -lc(t) + 10^16 * lc(2t) / 2, (0.02, 0.39, 0.4, 0.78, 0.79, 1.56)),
+    )
+    for (integrand, reference, points) in cases
+        @testset "$integrand" begin
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(result, x; expression = Val(false))
+            derivative = Symbolics.build_function(Symbolics.derivative(result, x), x; expression = Val(false))
+            exact = Symbolics.build_function(integrand, x; expression = Val(false))
+            for T in (Float16, Float32, Float64, BigFloat), point in T.(points)
+                value = at(point)
+                expected = setprecision(() -> reference(big(point)), BigFloat, 1024)
+                @test value isa Real && isfinite(value)
+                @test abs(value - expected) <= 8 * eps(T) * abs(expected)
+                @test derivative(point) ≈ setprecision(() -> exact(big(point)), BigFloat, 1024) rtol = 64 * eps(T)
+            end
+        end
+    end
+    at = Symbolics.build_function(
+        integrate(cos(x) * tan(-x / 2), x, RischMethod(catch_errors = false)), x; expression = Val(false)
+    )
+    a, b = Float16(3.12890625), Float16(3.13671875)
+    increment = setprecision(BigFloat, 1024) do
+        cos(big(b)) - cos(big(a)) - 2log(abs(cos(big(b) / 2) / cos(big(a) / 2)))
+    end
+    @test abs(at(b) - at(a) - increment) <= 2 * eps(Float16(max(abs(at(a)), abs(at(b)))))
+end
+
 @testset "[Risch] Commensurate exponentials stay unsupported" begin
     @variables x
     integrands = (

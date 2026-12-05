@@ -341,14 +341,18 @@ function check_tangent_increments(increments)
 end
 
 # The primitive vanishes at angle = 0 term by term: log|cos| is written with `log1p`
-# and cos(2j * angle) - 1 as -2sin(j * angle)^2, so small values are not differences.
+# where |tan| < 1 and cos(2j * angle) - 1 as -2sin(j * angle)^2, so small values are
+# not differences. Elsewhere log|cos| keeps tan^2 from overflowing near poles.
 function subst_tangent_primitive(terms, subs, D)
     result = zero(first(subs))
     angle = arguments(subs[2])[1]
     BD = BaseDerivation(D)
     isconst_coefficient(c) = isconstant(c, BD)
     rational(c) = c isa Nemo.QQFieldElem ? c : constantize(c, BD)
-    log_abs_cos(k) = -log1p(tan(k * angle)^2) / 2
+    function log_abs_cos(k)
+        u = tan(k * angle)
+        return ifelse(abs(u) < 1, -log1p(u^2) / 2, log(abs(cos(k * angle))))
+    end
     # Taylor coefficients at θ = 0: (j, c) for c * θ from sin(2j * θ), and c for
     # c * θ^2 from the terms even in θ.
     first_order = Tuple{Int, Nemo.QQFieldElem}[]

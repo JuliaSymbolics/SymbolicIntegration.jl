@@ -204,9 +204,11 @@ integer or rational coefficients, in the trigonometric functions of those
 arguments; `log(x) + cos(x) * tan(x)` is not supported. A real primitive is
 returned only when it consists of a trigonometric polynomial and logarithms of
 `cos(θ)` or `cos(2θ)`, as for `cos(x) * tan(x)`, `sin(x) + sin(2x)` or
-`tan(x) + tan(2x)`. It is written with `log1p` and squared sines so that it
-vanishes term by term at `θ = 0`. The difference of two nearby values still
-loses digits where the primitive itself is not small.
+`tan(x) + tan(2x)`. It is written with squared sines, and with `log1p` where
+`|tan(kθ)| < 1`, so that it vanishes term by term at `θ = 0`; elsewhere each
+logarithm is `log(abs(cos(kθ)))`, which stays finite near its poles in every
+floating-point type. The difference of two nearby values still loses digits
+where the primitive itself is not small.
 
 All other such integrands are left unevaluated (or raise `NotImplementedError`
 with `catch_errors=false`), including those whose primitive needs:
