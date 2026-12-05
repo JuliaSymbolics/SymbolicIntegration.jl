@@ -164,7 +164,7 @@ integrate(Num(2), x, RischMethod())       # 2x
 integrate(sin(a) + a, x, RischMethod())   # (a + sin(a))*x
 ```
 
-An integrand that does not depend on `x` is returned as its product with `x`. Integer and rational literals in a coefficient without parameters are evaluated exactly, as `BigInt` or `Rational{BigInt}`. A floating-point coefficient is rounded in its own precision before it is multiplied by `x`. Values substituted later for parameters follow Julia's native arithmetic for their types, so a fixed-width product can overflow; substitute widened values such as `big(n)` when that matters. Coefficients whose literal arithmetic could wrap, such as unsigned literals beside parameters, are left to the general algorithm.
+For a scalar integration symbol, an integrand independent of that symbol and built from numeric literals, scalar parameters, supported arithmetic and elementary functions is returned multiplied by it. Other expressions, and coefficients containing unsigned literals, go through the general Risch algorithm. The coefficient is evaluated before it is multiplied by `x`: substituting values gives the coefficient's value times the value of `x`, in Julia's native arithmetic for the substituted types. A fixed-width product can overflow; substitute widened values such as `big(n)` when that matters.
 
 ## Limitations
 

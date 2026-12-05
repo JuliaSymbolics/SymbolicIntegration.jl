@@ -644,82 +644,10 @@ end
 
 _risch_constant_integrand(f, x) = SymbolicUtils.issym(x) && _risch_independent(f, x)
 
-function _risch_contains_type(f, type)
-    return SymbolicUtils.symtype(f) <: type ||
-        (iscall(f) && any(arg -> _risch_contains_type(arg, type), arguments(f)))
-end
-
-# Whether `f` is built from integer and rational literals only and evaluates exactly once widened.
-function _risch_exact_arithmetic(f)
-    if SymbolicUtils.isconst(f)
-        return unwrap_const(f) isa Union{Integer, Rational}
-    end
-    iscall(f) || return false
-
-    op = operation(f)
-    args = arguments(f)
-    exact_operation = if op === (^)
-        length(args) == 2 && SymbolicUtils.isconst(args[2]) &&
-            unwrap_const(args[2]) isa Integer &&
-            (unwrap_const(args[2]) >= 0 || _risch_contains_type(args[1], Rational))
-    elseif op === (/)
-        any(arg -> _risch_contains_type(arg, Rational), args)
-    else
-        any(candidate -> op === candidate, (identity, +, -, *, abs))
-    end
-    return exact_operation && all(_risch_exact_arithmetic, args)
-end
-
-# Whether a coefficient can be evaluated natively: parameters follow the substituted values'
-# arithmetic, but literal-only exact arithmetic, which would wrap or throw, is excluded.
-function _risch_native_safe(f)
-    if SymbolicUtils.isconst(f)
-        # An unsigned value multiplied by a negative `x` wraps.
-        return !(unwrap_const(f) isa Union{Unsigned, Rational{<:Unsigned}})
-    end
-    iscall(f) || return true
-
-    op = operation(f)
-    args = arguments(f)
-    arithmetic = any(candidate -> op === candidate, (+, -, *, /, ^, abs))
-    # A floating literal converts the other literal before the operation, whatever its type.
-    if arithmetic && length(args) == 2 && all(SymbolicUtils.isconst, args) &&
-            any(arg -> unwrap_const(arg) isa AbstractFloat, args)
-        return true
-    end
-    all(_risch_native_safe, args) || return false
-    # A negative integer power of a non-floating base can throw.
-    if op === (^) && SymbolicUtils.isconst(args[2])
-        exponent = unwrap_const(args[2])
-        exponent isa Integer && exponent < 0 && return false
-    end
-    arithmetic || return true
-    op === (/) && !any(arg -> _risch_contains_type(arg, Rational), args) && return true
-    exact = count(_risch_exact_arithmetic, args)
-    return length(args) == 1 ? exact == 0 : exact < 2
-end
-
-function _risch_widen_exact_coefficients(f)
-    if SymbolicUtils.isconst(f)
-        value = unwrap_const(f)
-        if value isa Union{Integer, Rational} && isbits(value)
-            return SymbolicUtils.Const{SymbolicUtils.SymReal}(big(value))
-        end
-        return f
-    end
-    iscall(f) || return f
-
-    args = arguments(f)
-    widened = map(_risch_widen_exact_coefficients, args)
-    all(i -> widened[i] === args[i], eachindex(args)) && return f
-
-    op = operation(f)
-    type = SymbolicUtils.symtype(f)
-    if SymbolicUtils.isterm(f)
-        # Keep held arithmetic calls unevaluated during reconstruction.
-        return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, widened; type, metadata = metadata(f))
-    end
-    return maketerm(typeof(f), op, widened, metadata(f); type)
+# Unsigned literals wrap when the antiderivative is evaluated at a negative point.
+function _risch_contains_unsigned(f)
+    SymbolicUtils.isconst(f) && return unwrap_const(f) isa Union{Unsigned, Rational{<:Unsigned}}
+    return iscall(f) && any(_risch_contains_unsigned, arguments(f))
 end
 
 """
@@ -760,15 +688,11 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
     )
     f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
-    if _risch_constant_integrand(f_symbolic, x_symbolic)
-        if _risch_exact_arithmetic(f_symbolic)
-            return Num(_risch_widen_exact_coefficients(f_symbolic)) * x
-        elseif _risch_native_safe(f_symbolic)
-            # Keep the coefficient's rounding separate from multiplication by x.
-            _risch_contains_type(f_symbolic, AbstractFloat) &&
-                return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
-            return f * x
-        end
+    if _risch_constant_integrand(f_symbolic, x_symbolic) &&
+            !_risch_contains_unsigned(f_symbolic)
+        SymbolicUtils.issym(f_symbolic) && return f * x
+        # A held product evaluates the coefficient before multiplying it by `x`.
+        return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
     end
     result_symbolic = integrate_risch(
         f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError

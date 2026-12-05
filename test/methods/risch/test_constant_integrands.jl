@@ -1,6 +1,43 @@
 using Symbolics: Integral
 using SymbolicUtils: term
 
+function native_outcome(evaluate)
+    try
+        value = evaluate()
+        return (value, typeof(value))
+    catch err
+        return typeof(err)
+    end
+end
+
+risch_outcome(expr, point) =
+    native_outcome(() -> Symbolics.value(substitute(expr, point; fold = Val(true))))
+
+# The antiderivative evaluates as `value(f) * value(x)` in native arithmetic and differentiates to `f`.
+function test_native_product(f, x, point, catch_errors)
+    result = integrate(f, x, RischMethod(; catch_errors))
+    coefficient = risch_outcome(f, point)
+    expected = coefficient isa Tuple ? native_outcome(() -> coefficient[1] * point[x]) : coefficient
+    @test isequal(risch_outcome(result, point), expected)
+    return @test isequal(risch_outcome(expand_derivatives(Differential(x)(result)), point), coefficient)
+end
+
+function test_backend_result(f, x, catch_errors)
+    outcome(integrator) = try
+        Num(integrator())
+    catch err
+        typeof(err)
+    end
+    f_symbolic, x_symbolic = Symbolics.unwrap(f), Symbolics.unwrap(x)
+    backend = outcome() do
+        SymbolicIntegration.integrate_risch(
+            f_symbolic, x_symbolic;
+            catchNotImplementedError = catch_errors, catchAlgorithmFailedError = catch_errors
+        )
+    end
+    return @test isequal(outcome(() -> integrate(f, x, RischMethod(; catch_errors))), backend)
+end
+
 @testset "Risch constant integrands" begin
     @variables x a
     for f in (Num(0), Num(2), Num(1 // 3), a, sin(a) + a^2)
@@ -13,29 +50,62 @@ using SymbolicUtils: term
     @test isequal(simplify(expand_derivatives(Differential(x)(result)) - sin(x)), 0)
 end
 
-@testset "Risch exact constant substitution" begin
-    @variables x
-    unsigned_third = UInt(1) // UInt(3)
-    unsigned_sum = term(+, unsigned_third, unsigned_third; type = Real)
-    cases = (
-        ("unsigned integer", Num(UInt(2)), 2, 2),
-        ("unsigned rational", Num(UInt(1) // UInt(3)), 2, 1 // 3),
-        ("unsigned sum", Num(term(+, UInt(2), UInt(3); type = Real)), 2, 5),
-        ("nested unsigned rational division", Num(term(/, unsigned_sum, 2; type = Real)), 2, 1 // 3),
-        ("narrow signed integer", Num(Int8(100)), typemax(Int), 100),
-        ("narrow signed rational", Num(Int8(101) // Int8(3)), typemax(Int), 101 // 3),
-        ("narrow signed product", Num(term(*, Int8(20), Int8(20); type = Real)), 2, 400),
-        ("machine signed integer", Num(typemax(Int)), 2, typemax(Int)),
+@testset "Risch parameter coefficients are evaluated before multiplication by x" begin
+    @variables x a b
+    operations = (
+        "parameter" => a,
+        "product" => a * b,
+        "quotient" => a / b,
+        "sum" => a + b,
+        "power" => a^3,
+        "function call" => sin(a),
+        "nested" => sqrt(a / b) * (a - b) / b,
     )
-    for (name, f, point, coefficient) in cases, catch_errors in (true, false)
-        @testset "$name, catch_errors=$catch_errors" begin
-            result = integrate(f, x, RischMethod(; catch_errors))
-            for at in (-point, point)
-                @test isequal(
-                    Symbolics.value(substitute(result, Dict(x => at))),
-                    big(coefficient) * at
-                )
-            end
+    points = (
+        (Float16(8192), Float16(1024), Float16(10)),
+        (Float16(4096), Float16(0.25), Float16(32)),
+        (2.0, 3.0, 5.0),
+        (10^9, 10^9, 10^10),
+        (big(2), big(3), big(5)),
+        (2 // 3, 5 // 7, 11 // 13),
+    )
+    @testset "$name at $values, catch_errors=$catch_errors" for (name, f) in operations,
+            values in points, catch_errors in (true, false)
+        test_native_product(f, x, Dict(a => values[1], b => values[2], x => values[3]), catch_errors)
+    end
+end
+
+@testset "Risch literal coefficients are evaluated before multiplication by x" begin
+    @variables x
+    held(op, args...) = Num(term(op, args...; type = Real))
+    literals = (
+        Num(0), Num(1), Num(-1), Num(3), Num(Int8(3)), Num(true), Num(1 // 3), Num(-0.0),
+        Num(Float16(0.1)), Num(big(2)^70), Num(big"0.1"),
+        held(+, Int16(30000), Int16(30000)), held(*, typemax(Int), 2), held(/, 1, 3),
+        held(+, typemax(Int), 1, 0.5), held(sin, held(*, 10^9, 10^9)), held(sin, held(-, typemin(Int))),
+        held(^, 2, -1), held(^, pi, -1), held(-, held(+, Float16(2048), 1), Float16(2048)),
+    )
+    @testset "$f at x = $(repr(at)), catch_errors=$catch_errors" for f in literals,
+            at in (Int8(4), -3, typemax(Int), Float16(4), 2.0, big(3), 2 // 5),
+            catch_errors in (true, false)
+        test_native_product(f, x, Dict(x => at), catch_errors)
+    end
+
+    @testset "$T literal arithmetic" for T in (Bool, Int8, Int16, Int32, Int64, Int128, BigInt)
+        top = T === Bool ? true : T === BigInt ? big(2)^200 : typemax(T)
+        two = T === Bool ? true : T(2)
+        cases = (
+            Num(top),
+            Num(T === Bool ? 1 // 1 : top // one(T)),
+            held(+, top, top),
+            held(*, top, top),
+            held(identity, held(*, top, two)),
+            held(^, two, 3),
+            held(^, T === Bool ? 1 // 1 : two // one(T), -1),
+            held(sin, held(+, two, two)),
+        )
+        for f in cases, at in (-3, typemax(Int)), catch_errors in (true, false)
+            test_native_product(f, x, Dict(x => at), catch_errors)
         end
     end
 end
@@ -49,7 +119,7 @@ end
         third = Int8(1) // Int8(3)
         return (
             ("$T sum", held(+, v, 1), v + 1),
-            ("$T product", held(*, fraction, UInt(3)), fraction * UInt(3)),
+            ("$T product", held(*, fraction, Int8(3)), fraction * Int8(3)),
             ("$T rational product", held(*, one(T), third), one(T) * third),
             ("$T nested sum", held(-, held(+, v, 1), v), (v + 1) - v),
             ("$T nested product", held(*, held(-, held(+, v, 1), v), 3), ((v + 1) - v) * 3),
@@ -111,104 +181,40 @@ end
 @testset "Risch constant shortcut selection" begin
     @variables x a n::Int u::UInt s::Int8
     held(op, args...) = Num(term(op, args...; type = Real))
-    function check_deferred(f)
-        expected = Num(SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
-        @test isequal(integrate(f, x, RischMethod()), expected)
-        @test_throws SymbolicIntegration.NotImplementedError integrate(
-            f, x, RischMethod(catch_errors = false)
-        )
-    end
-
     unsigned_types = (UInt8, UInt16, UInt32, UInt64, UInt128)
-    narrow_types = (Int8, Int16, Int32)
     unsigned_literals = (
         (T(2) for T in unsigned_types)...,
         (T(2) // T(3) for T in unsigned_types)...,
     )
-    @testset "unsigned $(typeof(c)) beside a parameter in a $position" for c in unsigned_literals,
-            (position, build) in (
-                "product" => c -> held(*, c, a),
-                "sum" => c -> held(+, a, c),
-                "function argument" => c -> held(sin, held(*, c, a)),
-            )
-        check_deferred(build(c))
-    end
-    @testset "canonical unsigned $(T) in $position" for T in (UInt64, UInt128), (position, build) in (
-                "product" => c -> c * a,
-                "sum" => c -> a + c,
-                "irrational product" => c -> c * Num(pi),
-            )
-        check_deferred(build(T(2)))
-    end
-
-    exact_literals = (
-        (T(2) for T in (unsigned_types..., narrow_types...))...,
-        (T(2) // T(3) for T in (unsigned_types..., narrow_types...))...,
+    unsigned_coefficients = (
+        (Num(c) for c in unsigned_literals)...,
+        (held(*, c, a) for c in unsigned_literals)...,
+        (held(+, a, c) for c in unsigned_literals)...,
+        (held(sin, held(*, c, a)) for c in unsigned_literals)...,
+        (held(sin, held(+, c, c)) for c in unsigned_literals)...,
+        (T(2) * a for T in (UInt64, UInt128))...,
+        (a + T(2) for T in (UInt64, UInt128))...,
+        (T(2) * Num(pi) for T in (UInt64, UInt128))...,
+        held(*, 0.5, UInt(6)),
     )
-    @testset "literal arithmetic of $(typeof(c)) in a function" for c in exact_literals
-        check_deferred(held(sin, held(+, c, c)))
-        check_deferred(held(sin, held(*, c, c)))
-    end
-
-    # SymbolicUtils stores narrower literals of canonical expressions as `Int`.
-    @testset "canonical $T literal" for T in (UInt8, UInt16, UInt32, narrow_types...)
-        result = integrate(T(100) * a, x, RischMethod(catch_errors = false))
-        @test Symbolics.value(substitute(result, Dict(a => Int8(8), x => -2))) == -1600
-    end
-
-    deferred = (
-        "literal sum with a float after" => held(+, typemax(Int), 1, 0.5),
-        "literal product in a function" => held(sin, held(*, 10^9, 10^9)),
-        "literal negation in a function" => held(sin, held(-, typemin(Int))),
-        "literal absolute value in a function" => held(sin, held(abs, typemin(Int))),
-        "negative power of a literal" => held(^, 2, -1),
-        "negative power of an irrational" => held(^, pi, -1),
-    )
-    @testset "$name" for (name, f) in deferred
-        # The backend integrates some of these itself.
-        @test !SymbolicIntegration._risch_exact_arithmetic(Symbolics.unwrap(f))
-        @test !SymbolicIntegration._risch_native_safe(Symbolics.unwrap(f))
-    end
-
-    # Literal coefficients without parameters are exact for every integer type.
-    types = (Bool, Int8, Int16, Int32, Int64, Int128, BigInt, unsigned_types...)
-    @testset "exact $T literals" for T in types
-        top = T === Bool ? true : T === BigInt ? big(2)^200 : typemax(T)
-        two = T === Bool ? true : T(2)
-        cases = (
-            Num(top) => big(top),
-            Num(T === Bool ? 1 // 1 : top // one(T)) => big(top) // 1,
-            held(+, top, top) => 2 * big(top),
-            held(*, top, top) => big(top)^2,
-            held(identity, held(*, top, two)) => big(top) * big(two),
-            held(^, two, 3) => big(two)^3,
-            held(^, T === Bool ? 1 // 1 : two // one(T), -1) => 1 // big(two),
-        )
-        for (f, coefficient) in cases
-            result = integrate(f, x, RischMethod(catch_errors = false))
-            for at in (-3, typemax(Int))
-                @test Symbolics.value(substitute(result, Dict(x => at); fold = Val(true))) ==
-                    coefficient * at
-            end
-        end
+    @testset "unsigned literal in $f, catch_errors=$catch_errors" for f in unsigned_coefficients,
+            catch_errors in (true, false)
+        test_backend_result(f, x, catch_errors)
     end
 
     accepted = (
-        "floating literal and unsigned literal" => held(*, 0.5, UInt(6)),
+        ("canonical $T literal" => T(100) * a for T in (UInt8, UInt16, UInt32, Int8, Int16, Int32))...,
         "floating literal and narrow literal" => held(+, Int8(100), 0.5f0),
         "signed literal and parameter" => held(*, 100, a),
         "narrow literal and parameter" => held(*, Int8(100), a),
         "typed signed parameter" => sin(n) + 2 * a,
         "typed parameter product" => sin(2n) + s * s,
         "typed unsigned parameter" => sin(u),
-        "integer quotient" => held(/, 1, 3),
         "irrational power" => 2^Num(pi),
     )
-    @testset "$name" for (name, f) in accepted
-        result = integrate(f, x, RischMethod(catch_errors = false))
-        values = Dict{Num, Real}(a => Int8(8), n => 8, s => Int8(3), u => UInt(5), x => -2)
-        evaluate(expr) = Symbolics.value(substitute(expr, values; fold = Val(true)))
-        @test evaluate(result) ≈ evaluate(f) * -2
+    point = Dict{Num, Real}(a => Int8(8), n => 8, s => Int8(3), u => UInt(5), x => -2)
+    @testset "$name, catch_errors=$catch_errors" for (name, f) in accepted, catch_errors in (true, false)
+        test_native_product(f, x, point, catch_errors)
     end
 end
 
@@ -256,15 +262,11 @@ end
         (string(op) => op(π₀) for op in unary_functions)...,
         (string(op) => op(γ₀) for op in (asin, acos, atanh, asech))...,
     )
-    modes = (
-        "Risch" => RischMethod(),
-        "Risch strict" => RischMethod(catch_errors = false),
-    )
-    for (name, f) in cases, (mode, method) in modes
-        @testset "$name, $mode" begin
-            result = integrate(f, x, method)
-            @test isequal(result, f * x)
+    for (name, f) in cases, catch_errors in (true, false)
+        @testset "$name, catch_errors=$catch_errors" begin
+            result = integrate(f, x, RischMethod(; catch_errors))
             @test isequal(expand_derivatives(Differential(x)(result)), f)
+            test_native_product(f, x, Dict(a => 0.5, x => 2), catch_errors)
         end
     end
 end
