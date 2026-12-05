@@ -179,7 +179,7 @@ file_rules = [
                         )
                         dist((~a) + (~b) * log((~c) * (~x)^(~n)), u, (~x)) - (~b) * (~n) * ∫(simp(u ⨸ (~x), (~x)), (~x))
                 else
-                        nothing
+                        DECLINED
                 end
             end : nothing
         ),

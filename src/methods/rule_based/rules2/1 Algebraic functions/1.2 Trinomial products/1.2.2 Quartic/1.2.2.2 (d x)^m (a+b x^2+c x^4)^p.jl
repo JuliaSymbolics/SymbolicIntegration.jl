@@ -277,11 +277,7 @@ file_rules = [
                 ge((~m), 3) &&
                 lt((~m), 4) &&
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
-                let
-                    q = rt((~a) ⨸ (~c), 2)
-                    r = quartic_split_rt((~a), (~b), (~c), q)
-                    r === nothing ? DECLINED : 1 ⨸ (2 * (~c) * r) * ∫((~x)^((~m) - 3) * (q + r * (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x)) - 1 ⨸ (2 * (~c) * r) * ∫((~x)^((~m) - 3) * (q - r * (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x))
-            end : nothing
+                DECLINED : nothing
         ),
     )
 
@@ -293,11 +289,7 @@ file_rules = [
                 ge((~m), 1) &&
                 lt((~m), 3) &&
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
-                let
-                    q = rt((~a) ⨸ (~c), 2)
-                    r = quartic_split_rt((~a), (~b), (~c), q)
-                    r === nothing ? DECLINED : 1 ⨸ (2 * (~c) * r) * ∫((~x)^((~m) - 1) ⨸ (q - r * (~x) + (~x)^2), (~x)) - 1 ⨸ (2 * (~c) * r) * ∫((~x)^((~m) - 1) ⨸ (q + r * (~x) + (~x)^2), (~x))
-            end : nothing
+                DECLINED : nothing
         ),
     )
 

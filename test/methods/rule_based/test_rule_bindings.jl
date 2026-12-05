@@ -46,145 +46,81 @@ end
     @test isempty(unbound)
 end
 
-@testset "[RuleBased] Rules with local values" begin
+@testset "[RuleBased] Rules whose Rubi forms are unavailable decline" begin
     @variables x
-    xv = Symbolics.value(x)
+    ∫ = SymbolicIntegration.∫
 
     evaluate(expr, point) = Symbolics.value(substitute(Symbolics.wrap(expr), Dict(x => point); fold = Val(true)))
 
-    function check_derivative(f, antiderivative, points)
-        @test !SymbolicIntegration.contains_int(antiderivative)
-        derivative = Symbolics.derivative(Symbolics.wrap(antiderivative), x)
-        for point in points
-            @test evaluate(derivative, point) ≈ evaluate(f, point) atol = 1.0e-12 rtol = 1.0e-12
-        end
+    # d/dx ∫(g, x) = g, so a partial result can be checked like a closed form.
+    integrate_derivatives = Rewriters.Postwalk() do expr
+        iscall(expr) && operation(expr) isa Differential || return nothing
+        integral = only(arguments(expr))
+        iscall(integral) && isequal(operation(integral), ∫) ? first(arguments(integral)) : nothing
     end
 
-    function check_default(f, points)
-        result = integrate(f, x)
-        if SymbolicIntegration.contains_int(result)
-            @test isequal(result, SymbolicIntegration.∫(f, x))
-        else
-            check_derivative(f, result, points)
+    function check(f, result, expected, points)
+        if expected === :unevaluated
+            @test isequal(result, ∫(f, x))
+            return
+        end
+        @test SymbolicIntegration.contains_int(result) == (expected === :partial)
+        derivative = integrate_derivatives(Symbolics.value(Symbolics.derivative(Symbolics.wrap(result), x)))
+        for point in points
+            @test evaluate(derivative, point) ≈ evaluate(f, big(point)) rtol = 1.0e-12
         end
     end
 
     function apply_by_id(id, f)
         index = findfirst(==(id), SymbolicIntegration.IDENTIFIERS)
-        return SymbolicIntegration.rule3(SymbolicIntegration.RULES[index], Symbolics.value(f), xv)
+        return SymbolicIntegration.rule3(SymbolicIntegration.RULES[index], Symbolics.value(f), Symbolics.value(x))
     end
 
-    replace_integrals = Rewriters.Postwalk() do expr
-        iscall(expr) && operation(expr) === SymbolicIntegration.∫ ? first(arguments(expr)) : nothing
-    end
-
-    @testset "Logarithm of reciprocal quartic sum" begin
-        check_default(log(x^4 + 1 / x^4), (-3.0, -1.0, -0.25, 0.25, 1.0, 3.0))
-    end
-
-    denominator = 1 + x^2 + x^4
-    @testset "$id" for (id, f, points) in (
-            ("1_2_2_1_7", 1 / denominator, (-3.0, -0.25, 0.25, 3.0)),
-            ("1_2_2_2_22", x^3 / denominator, (-3.0, -0.25, 0.25, 3.0)),
-            ("1_2_2_2_23", x^2 / denominator, (-3.0, -0.25, 0.25, 3.0)),
-            ("1_2_2_3_27", (2 + 3x^2) / denominator, (-3.0, -0.25, 0.25, 3.0)),
-            ("3_1_3_18", (2 + 3x)^2 * (2 + log(x)), (0.1, 0.5, 3.0, 10.0)),
+    @testset "$id on $f" for (id, f) in (
+            ("1_2_2_1_7", 1 / (1 + x^2 + x^4)),
+            ("1_2_2_1_7", 1 / (17.0 + 8.0x^2 + x^4)),
+            ("1_2_2_2_22", x^(7 // 2) / (1 + x^2 + x^4)),
+            ("1_2_2_2_23", x^1.5 / (1 + x^2 + x^4)),
+            ("1_2_2_3_27", (2 + 3x^2) / (1 + x^2 + x^4)),
+            ("3_1_3_18", log(x) / (1 + x^4)),
+            ("4_1_9_3", (1 + 2sin(x)^2 + sin(x)^4)^(1 // 3)),
+            ("4_1_9_4", (1 + 2cos(x)^2 + cos(x)^4)^(1 // 3)),
+            ("4_7_7_12", 2^(1 + 2x) * cot(1 + 3x)^2),
         )
-        rewritten = apply_by_id(id, f)
-        @test rewritten !== nothing
-        check_derivative(f, SymbolicIntegration.repeated_prewalk(rewritten), points)
-        check_default(f, points)
+        @test apply_by_id(id, f) === SymbolicIntegration.DECLINED
     end
 
-    # The split of a + b x^2 + c x^4 applies to numeric coefficients only when
-    # (4ac - b^2) / (4ac) >= 1/10; otherwise the integral stays unevaluated.
-    @testset "Quartic split of $((a, b, c))" for (a, b, c, accepted) in (
-            (2, -1, 1, true),
-            (1, 1, 1, true),
-            (1 // 2, -1 // 3, 2, true),
-            (1 // 2, 1 // 3, 2, true),
-            (2.0, -1.0, 3.0, true),
-            (2.0, 1.0, 3.0, true),
-            (2.0e6, -1.0e6, 3.0e6, true),
-            (1.6e-5, 4.0e-6, 1.0e-6, true),
-            (10, -6, 1, true),
-            (10, 6, 1, true),
-            (1.0, -2sqrt(0.89), 1.0, true),
-            (1.0, 2sqrt(0.89), 1.0, true),
-            (17, -8, 1, false),
-            (17, 8, 1, false),
-            (1, -19 // 10, 1, false),
-            (1, 19 // 10, 1, false),
-            (1.0, -2sqrt(0.91), 1.0, false),
-            (1.0, 2sqrt(0.91), 1.0, false),
-            (3, -2sqrt(3), 1, false),
-            (3, 2sqrt(3), 1, false),
-            (10^6 + 1, -2000, 1, false),
-            (10^16 + 1, 2 * 10^8, 1, false),
-            (1.0e-6, -2.0e-6 * sqrt(1 - 1.0e-4), 1.0e-6, false),
+    @testset "3_1_3_18 with a resolved inner integral" begin
+        f = (2 + 3x)^2 * (2 + log(x))
+        rewritten = apply_by_id("3_1_3_18", f)
+        @test rewritten !== nothing && rewritten !== SymbolicIntegration.DECLINED
+        check(f, SymbolicIntegration.repeated_prewalk(rewritten), :closed, (0.1, 0.5, 3.0, 10.0))
+        # The rule-based pass leaves a nested integral here; Risch completes it.
+        check(f, Symbolics.value(integrate(f, x)), :closed, (0.1, 0.5, 3.0, 10.0))
+    end
+
+    quartic_points = (-3.0, -0.25, 0.25, 0.7, 3.0, 100.0)
+    log_points = (0.1, 0.5, 3.0, 10.0)
+    trig_points = (0.1, 0.5, 1.6)
+    @testset "$f" for (f, points, default, rule_based) in (
+            (log(x^4 + 1 / x^4), (-3.0, -0.25, 0.25, 3.0), :unevaluated, :partial),
+            (1 / (1 + x^2 + x^4), quartic_points, :unevaluated, :unevaluated),
+            (1 / (17.0 + 8.0x^2 + x^4), quartic_points, :unevaluated, :unevaluated),
+            (1 / (1 // 10^12 + x^2 / 10^6 + x^4), quartic_points, :unevaluated, :unevaluated),
+            (x^1.5 / (1 + x^2 + x^4), log_points, :unevaluated, :unevaluated),
+            ((2 + 3x^2) / (1 + x^2 + x^4), quartic_points, :unevaluated, :unevaluated),
+            (x^2 / (1 + x^2 + x^4), quartic_points, :closed, :closed),
+            (x^3 / (1 + x^2 + x^4), quartic_points, :closed, :closed),
+            (log(x) / (1 + x^4), log_points, :unevaluated, :unevaluated),
+            (log(x) / (1.0 + x^4), log_points, :unevaluated, :unevaluated),
+            (sqrt(1 + x) * log(x), log_points, :closed, :closed),
+            ((1 + 2sin(x)^2 + sin(x)^4)^(1 // 3), trig_points, :unevaluated, :unevaluated),
+            ((1.0 + 2.0sin(x)^2 + sin(x)^4)^(1 // 3), trig_points, :unevaluated, :unevaluated),
+            ((1 + 2cos(x)^2 + cos(x)^4)^(1 // 3), trig_points, :unevaluated, :unevaluated),
+            (2^(1 + 2x) * cot(1 + 3x)^2, trig_points, :unevaluated, :unevaluated),
+            (exp(0.5x) * cot(x)^2, trig_points, :unevaluated, :unevaluated),
         )
-        quartic = a + b * x^2 + c * x^4
-        scale = Float64(a / c)^(1 / 4)
-        points = if b / c < 0
-            xmin = sqrt(-b / 2c)
-            (xmin, xmin * (1 + 1.0e-3), 0.3scale, 2scale)
-        else
-            (0.1scale, 0.5scale, scale, 2scale)
-        end
-        accurate(g, f) = all(p -> isapprox(evaluate(g, p), evaluate(f, big(p)); rtol = 1.0e-12), points)
-        @testset "$id" for (id, numerator, closed_form) in (
-                ("1_2_2_1_7", 1, true),
-                ("1_2_2_2_22", x^3, true),
-                ("1_2_2_2_22", x^(7 // 2), false),
-                ("1_2_2_2_23", x^2, true),
-                ("1_2_2_2_23", x^(3 // 2), false),
-                ("1_2_2_3_27", 2 + 3x^2, true),
-            )
-            f = numerator / quartic
-            rewritten = apply_by_id(id, f)
-            if accepted
-                @test accurate(replace_integrals(rewritten), f)
-                if closed_form
-                    antiderivative = SymbolicIntegration.repeated_prewalk(rewritten)
-                    @test !SymbolicIntegration.contains_int(antiderivative)
-                    @test accurate(Symbolics.derivative(Symbolics.wrap(antiderivative), x), f)
-                end
-            else
-                @test rewritten === SymbolicIntegration.DECLINED
-            end
-        end
-        @testset "integrate($numerator / quartic)" for numerator in (1, 2 + 3x^2)
-            f = numerator / quartic
-            if accepted
-                for method in ((), (RuleBasedMethod(),))
-                    result = integrate(f, x, method...)
-                    @test !SymbolicIntegration.contains_int(result)
-                    @test accurate(Symbolics.derivative(Symbolics.wrap(result), x), f)
-                end
-            else
-                @test isequal(integrate(f, x, RuleBasedMethod()), SymbolicIntegration.∫(f, x))
-            end
-        end
-    end
-
-    @testset "4_7_7_12" begin
-        # The rewrite is a constant times an integral. Its derivative uses
-        # the integrand even when the exponential form itself cannot be solved.
-        points = (-1.5, -0.1, 0.1, 1.6)
-        for n in (2, 3, -2)
-            f = 2^(1 + 2x) * cot(1 + 3x)^n
-            rewritten = apply_by_id("4_7_7_12", f)
-            @test SymbolicIntegration.contains_int(rewritten)
-            derivative = replace_integrals(rewritten)
-            for point in points
-                @test evaluate(derivative, point) ≈ evaluate(f, point) atol = 1.0e-12 rtol = 1.0e-12
-            end
-            check_default(f, points)
-        end
-    end
-
-    @testset "Trinomial powers with unbound Rubi factors" for trig in (sin, cos)
-        f = (1 + 2trig(x)^2 + trig(x)^4)^(1 // 3)
-        @test isequal(integrate(f, x), SymbolicIntegration.∫(f, x))
+        check(f, Symbolics.value(integrate(f, x)), default, points)
+        check(f, Symbolics.value(integrate(f, x, RuleBasedMethod())), rule_based, points)
     end
 end

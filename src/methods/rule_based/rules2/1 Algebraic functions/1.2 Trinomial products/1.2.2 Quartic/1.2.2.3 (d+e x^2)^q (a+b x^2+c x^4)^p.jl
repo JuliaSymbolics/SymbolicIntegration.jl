@@ -294,11 +294,7 @@ file_rules = [
                 !eq((~b)^2 - 4 * (~a) * (~c), 0) &&
                 !eq((~c) * (~d)^2 - (~b) * (~d) * (~e) + (~a) * (~e)^2, 0) &&
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
-                let
-                    q = rt((~a) ⨸ (~c), 2)
-                    r = quartic_split_rt((~a), (~b), (~c), q)
-                    r === nothing ? DECLINED : 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r - ((~d) - (~e) * q) * (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x)) + 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r + ((~d) - (~e) * q) * (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x))
-            end : nothing
+                DECLINED : nothing
         ),
     )
 

@@ -301,36 +301,6 @@ function rt(u, n::Integer)
     return u^(1 ⨸ n)
 end
 
-const QUARTIC_SPLIT_MIN_RELATIVE_DISCRIMINANT = 1 // 10
-
-"""
-    quartic_split_rt(a, b, c, q)
-
-Return `r = rt(2q - b/c, 2)`, where `q = rt(a/c, 2)`, so that
-`a + b x^2 + c x^4 == c (x^2 - r x + q) (x^2 + r x + q)` when `b^2 - 4ac < 0`.
-
-For numeric coefficients this returns `nothing`, so the rule using it declines,
-unless the relative discriminant `(4ac - b^2) / (4ac)`, computed exactly, is at
-least `QUARTIC_SPLIT_MIN_RELATIVE_DISCRIMINANT` and `q` and `r` are finite and
-nonzero. A smaller relative discriminant makes either `2q - b/c` or the factors'
-discriminant `4q - r^2 = 2q + b/c` cancel once `q` and `r` are rounded. With the
-threshold `1/10`, the derivative of the resulting antiderivative, evaluated in
-`Float64`, matches the integrand to a relative error below `1e-12` (measured near
-the minimum of the quartic and away from it); the error grows like `1/δ` for
-`b/c < 0` and like `1/√δ` for `b/c > 0` as the relative discriminant `δ` shrinks.
-Symbolic coefficients are not checked.
-"""
-function quartic_split_rt(a, b, c, q)
-    a, b, c, q = map(u -> SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u)), (a, b, c, q))
-    if all(u -> u isa Union{Integer, Rational, AbstractFloat}, (a, b, c))
-        all(isfinite, (a, b, c)) || return nothing
-        A, B, C = map(Rational{BigInt}, (a, b, c))
-        4 * A * C - B^2 >= QUARTIC_SPLIT_MIN_RELATIVE_DISCRIMINANT * 4 * A * C > 0 || return nothing
-    end
-    r = rt(2 * q - b ⨸ c, 2)
-    return any(u -> u isa Number && !(isfinite(u) && !iszero(u)), (q, r)) ? nothing : r
-end
-
 # If u is not 0 and has a positive form, posQ(u) returns True, else it returns False
 function pos(u)
     u = SymbolicUtils.unwrap(u)

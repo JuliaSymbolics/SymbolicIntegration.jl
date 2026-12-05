@@ -149,8 +149,13 @@ integrate(exp(x), x)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
+    RULE_DECLINED[] = false
     result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
     !contains_int(result) && return Symbolics.wrap(result)
+    if RULE_DECLINED[]
+        verbose && printstyled(" > RuleBasedMethod declined a subintegral, returning the unevaluated integral\n"; color = :red)
+        return ∫(f, x)
+    end
 
     verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)

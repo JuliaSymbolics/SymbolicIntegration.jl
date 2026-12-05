@@ -15,17 +15,23 @@ include("string_manipulation_helpers.jl")
     DECLINED
 
 Returned by a rule to leave its integral unevaluated: `apply_rule` stops instead
-of trying the remaining rules. A rule declines when its rewrite would be
-numerically unreliable for the matched coefficients and the later, more general
-rules would be no better.
+of trying the remaining rules, and the default `integrate` returns the
+unevaluated integral without trying Risch.
 """
 struct Declined end
 const DECLINED = Declined()
 
 """
+Set when a rule returns `DECLINED`. The default `integrate` resets it before
+the rule-based pass and reads it afterwards.
+"""
+const RULE_DECLINED = Ref(false)
+
+"""
 Applies iteratively rules from the RULES array until a result is found.
 returns a tuple:
 if found a rule to apply, (solution, true)
+if a rule declined, (DECLINED, false)
 if not, (original problem, false)
 """
 function apply_rule(problem)
@@ -35,7 +41,8 @@ function apply_rule(problem)
         result = rule3(rule, integrand, integration_var)
         if result === DECLINED
             VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
-            return (problem, false)
+            RULE_DECLINED[] = true
+            return (DECLINED, false)
         end
         if result !== nothing
             if result === problem
@@ -108,6 +115,7 @@ function repeated_prewalk(expr; visited::Set = Set())
         end
         push!(visited, expr)
         (new_expr, success) = apply_rule(expr)
+        new_expr === DECLINED && return expr
         # # r1 and r2 are needed bc of neim problem
         # if !success
         #     r2 = @rule ∫((~n)/*(~~d),~x) => ∫(~n*prod([ins(el) for el in ~~d]),~x)
@@ -143,6 +151,7 @@ function repeated_prewalk(expr; visited::Set = Set())
             if simplified_expr !== expr
                 VERBOSE && println("integration of ", expr, " failed, trying with the expanded version:\n", simplified_expr)
                 (new_expr, success) = apply_rule(simplified_expr)
+                new_expr === DECLINED && return expr
                 if !success
                     return new_expr
                 end
