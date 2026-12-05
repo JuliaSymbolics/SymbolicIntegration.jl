@@ -23,7 +23,7 @@ using Symbolics
     ]
     points = [-12.5, -4.25, -2.0, -0.75, 0.0, 1.0, 1.5, 2.0, 3.0, 4.0, 5.5, 12.5]
 
-    @testset "$name" for (name, f) in integrands
+    function check_primitive(f, points; finite = true)
         result = integrate(f, x, RischMethod(catch_errors = false))
         @test !occursin('∫', string(result))
         integrand = Symbolics.build_function(f, x; expression = Val(false))
@@ -31,10 +31,26 @@ using Symbolics
         derivative = Symbolics.build_function(
             Symbolics.derivative(result, x), x; expression = Val(false)
         )
-        for point in big.(points)
+        for point in points
             @test isapprox(derivative(point), integrand(point); rtol = 1.0e-12, atol = 1.0e-12)
-            # The real-pole logarithms are written log(p), not log(abs(p)).
-            name == "with real poles" || @test isfinite(primitive(point))
+            finite && @test isfinite(primitive(point))
+        end
+    end
+
+    @testset "$name" for (name, f) in integrands
+        # The real-pole logarithms are written log(p), not log(abs(p)).
+        check_primitive(f, big.(points); finite = name != "with real poles")
+    end
+
+    # Each substitution rationalizes the integrand back to f.
+    @testset "$name of a linear radical" for (name, f) in integrands
+        compose(t) = Symbolics.substitute(f, Dict(x => t))
+        @testset "sqrt(x)" begin
+            check_primitive(compose(sqrt(x)) / (2 * sqrt(x)), big.(filter(>(0), points)) .^ 2)
+        end
+        @testset "cbrt(1 - 2x)" begin
+            t = cbrt(1 - 2x)
+            check_primitive(-2 * compose(t) / (3 * t^2), (1 .- big.(filter(!iszero, points)) .^ 3) ./ 2)
         end
     end
 end
