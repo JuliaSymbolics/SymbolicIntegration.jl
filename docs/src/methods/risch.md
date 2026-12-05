@@ -14,6 +14,7 @@
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
+    - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -176,6 +177,54 @@ integrate(f, x, RischMethod())                          # returns ∫(f, x)
 integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
 ```
 
+### Square Roots of One Quadratic Radicand
+
+`RischMethod` uses Euler substitutions for rational expressions in `x` and
+`sqrt(a*x^2 + b*x + c)` with rational coefficients. Exact half-integer
+powers of the same radicand are also supported. Exact rational exponents
+with denominator one count as integer powers. The substitution determines
+the coefficient field independently of `use_algebraic_closure`.
+
+```julia
+integrate(1 / sqrt(x^2 + 1), x, RischMethod())
+integrate(1 / sqrt(x^2 - 1), x, RischMethod())
+```
+
+For a positive leading coefficient, the substitution applies on the whole
+real line or on both outer intervals of the radicand, according to its
+discriminant. For a negative leading coefficient, it applies on the
+bounded interval between distinct real roots. A quadratic with a repeated
+root and a positive leading coefficient uses the absolute value of a linear
+factor, with the integration constants matched at the root when the
+integrand is regular there. Each connected component separated by a pole
+or an interval with negative radicand can have its own integration constant.
+
+The antiderivative writes the square root from the exact center `x₀` and
+vertex value `v` of the radicand: as `sqrt(a*(x - x₀)^2 + v)` for `a > 0`, and
+as `sqrt(-a*(w - (x - x₀))*(w + (x - x₀)))` for `a < 0`, where `w` is the
+half-width of the bounded interval. On the side of the center where the
+Euler parameter would cancel, it is written in its rationalized form. A
+narrow radicand far from the origin therefore keeps its accuracy at
+floating-point inputs.
+
+Conjugate residues are combined into real logarithms and one arctangent per
+pole, centered at that pole. The `max_radical_residue_degree` limit applies
+to the transformed rational function as for linear radicands. Definite
+quadratic logarithm arguments are kept in completed-square form. Irrational
+coefficients and the constants that match the branches at a regular repeated
+root are evaluated at the active `BigFloat` precision.
+
+Rational terms are split into one partial fraction per real factor of their
+denominator. Each numerator is a polynomial in the distance from its pole's
+real part, computed exactly, so a narrow peak keeps its accuracy at
+floating-point inputs. This requires the real part and the squared imaginary
+part of every pole of a rational term to have algebraic degree at most two.
+Otherwise the integral raises `NotImplementedError`, which `catch_errors=true`
+turns into an unevaluated integral.
+
+Quadratics with no open real domain, distinct radicands, and powers with
+denominators other than two are outside these substitutions.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -201,7 +250,7 @@ integrate(tan(x), x)            # Uses differential field extension
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
+- **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 
@@ -459,6 +508,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- No general algebraic functions beyond radicals of one linear radicand
+- Algebraic coverage is limited to the linear and quadratic substitutions described above
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms
