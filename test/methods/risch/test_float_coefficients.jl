@@ -26,6 +26,21 @@
         rate = Rational{BigInt}(0.1)
         left, right = BigFloat("0.25"), BigFloat("1.25")
         tolerance = 64eps(BigFloat(1))
+        tenth, three_tenths = Rational{BigInt}(0.1), Rational{BigInt}(0.3)
+        @testset "Inside sums, quotients and arguments: $f" for (f, exact_integrand) in (
+                (1 / (1 + 2.5x), y -> 1 / (1 + 5 // 2 * y)),
+                (1 / (1 + 0.1x), y -> 1 / (1 + tenth * y)),
+                (log(1 + 2.5x), y -> log(1 + 5 // 2 * y)),
+                (log(1 + 0.1x), y -> log(1 + tenth * y)),
+                (x / (2 + 0.3x^2), y -> y / (2 + three_tenths * y^2)),
+                (exp(1.5 + 0.1x), y -> exp(3 // 2 + tenth * y)),
+            )
+            derivative = expand_derivatives(D(integrate(f, x, method)))
+            evaluate = Symbolics.build_function(derivative, x; expression = Val(false))
+            for value in (BigFloat("0.5"), BigFloat(1), BigFloat("2.25"))
+                @test isapprox(evaluate(value), exact_integrand(value); rtol = tolerance)
+            end
+        end
         @testset "Exponential powers" begin
             result = integrate(exp(0.1x)^3, x, method)
             evaluate = Symbolics.build_function(result, x; expression = Val(false))
