@@ -745,45 +745,83 @@ function substitute_euler(p::PolyRingElem, u)
     return foldl((acc, i) -> euler_coefficient(coeff(p, i)) + u * acc, degree(p):-1:0; init = 0)
 end
 
-function euler_factors(p::PolyRingElem, u, candidate_roots)
+# Real factors of p as (center, height², multiplicity): (u - center)^2 + height² for a
+# conjugate pair, or u - center for a real root when height² is nothing.
+function euler_factor_data(p::PolyRingElem, candidate_roots)
     d = degree(p)
-    d <= 0 && return Tuple{typeof(u), Int}[]
+    d <= 0 && return []
     a = leading_coefficient(p)
     if d == 1
-        return [(u + euler_coefficient(divexact(coeff(p, 0), a)), 1)]
+        return [(divexact(-coeff(p, 0), a), nothing, 1)]
     elseif d == 2
         b, c = coeff(p, 1), coeff(p, 0)
         center = divexact(-b, 2a)
         vertex = divexact(c + divexact(b * center, 2), a)
-        if vertex > 0
-            return [((u - euler_coefficient(center))^2 + euler_coefficient(vertex), 1)]
-        end
+        vertex > 0 && return [(center, vertex, 1)]
     end
 
     squarefree_parts = Squarefree(p)
     remaining_degree = d
-    factors = Tuple{typeof(u), Int}[]
+    factors = []
     for root in candidate_roots()
         center, height = real(root), imag(root)
         height < 0 && continue
         multiplicity = findfirst(part -> iszero(part(root)), squarefree_parts)
         multiplicity === nothing && continue
-        shifted = u - euler_coefficient(center)
-        arg = iszero(height) ? shifted : shifted^2 + euler_coefficient(height^2)
-        push!(factors, (arg, multiplicity))
+        push!(factors, (center, iszero(height) ? nothing : height^2, multiplicity))
         remaining_degree -= iszero(height) ? multiplicity : 2multiplicity
         iszero(remaining_degree) && return factors
     end
     throw(AlgorithmFailedError("Euler polynomial factors are incomplete"))
 end
 
+euler_factor(t, height2) = height2 === nothing ? t : t^2 + euler_coefficient(height2)
+
+function euler_base_element(F, c)
+    if c isa QQBarFieldElem && !(F isa QQBarField)
+        degree(c) == 1 || return nothing
+        return F(Rational{BigInt}(c))
+    end
+    return F(c)
+end
+
+# A narrow factor is tiny near its center, and so is the numerator of its partial fraction.
+# Coefficients of powers of (u - center) keep that small value, which powers of u cancel.
+function euler_partial_fraction(num, den, center, height2, multiplicity, u)
+    all(a -> !(a isa QQBarFieldElem) || degree(a) <= 2, (center, height2)) || throw(
+        NotImplementedError("rational term with a pole whose real part or squared imaginary part has algebraic degree above 2")
+    )
+    F = base_ring(parent(den))
+    c = euler_base_element(F, center)
+    h2 = height2 === nothing ? zero(F) : euler_base_element(F, height2)
+    if c === nothing || h2 === nothing
+        F = algebraic_closure(Nemo.QQ)
+        c, h2 = F(center), height2 === nothing ? zero(F) : F(height2)
+        S, _ = polynomial_ring(F, :z)
+        num, den = map_coefficients(F, num; parent = S), map_coefficients(F, den; parent = S)
+    end
+    z = gen(parent(den))
+    shift(p, d) = foldl((acc, i) -> acc * (z + d) + coeff(p, i), degree(p):-1:0; init = zero(z))
+    factor = height2 === nothing ? z : z^2 + h2
+    modulus = shift(factor, -c)^multiplicity
+    cofactor = rem(divexact(den, modulus), modulus)
+    local_numerator, _ = gcdx(shift(cofactor, c), factor^multiplicity, shift(rem(num, modulus), c))
+    t = u - euler_coefficient(c)
+    return substitute_euler(local_numerator, t) / euler_factor(t, height2)^multiplicity
+end
+
 substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
 
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
-    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler(numerator(f), u)
-    den = prod((factor^power for (factor, power) in euler_factors(q, u, denominator_roots)); init = 1)
-    return num / den
+    scale = inv(leading_coefficient(q))
+    whole, num = divrem(scale * numerator(f), scale * q)
+    q *= scale
+    fractions = (
+        euler_partial_fraction(num, q, center, height2, multiplicity, u)
+            for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
+    )
+    return substitute_euler(whole, u) + sum(fractions; init = 0)
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
@@ -792,8 +830,11 @@ function substitute_euler(t::FunctionTerm, u, denominator_roots)
     p = t.arg
     if t.op === log
         # Monic factors contribute the same increment, including at a branch anchor.
-        factors = euler_factors(p, u, denominator_roots)
-        return euler_coefficient(t.coeff) * sum((power * log(abs(factor)) for (factor, power) in factors); init = 0)
+        logs = (
+            multiplicity * log(abs(euler_factor(u - euler_coefficient(center), height2)))
+                for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+        )
+        return euler_coefficient(t.coeff) * sum(logs; init = 0)
     end
     arg = if degree(p) == 1
         slope = leading_coefficient(p)

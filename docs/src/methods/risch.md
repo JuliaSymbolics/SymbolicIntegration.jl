@@ -206,6 +206,14 @@ quadratic logarithm arguments are kept in completed-square form. Irrational
 coefficients and the constants that match the branches at a regular repeated
 root are evaluated at the active `BigFloat` precision.
 
+Rational terms are split into one partial fraction per real factor of their
+denominator. Each numerator is a polynomial in the distance from its pole's
+real part, computed exactly, so a narrow peak keeps its accuracy at
+floating-point inputs. This requires the real part and the squared imaginary
+part of every pole of a rational term to have algebraic degree at most two.
+Otherwise the integral raises `NotImplementedError`, which `catch_errors=true`
+turns into an unevaluated integral.
+
 Quadratics with no open real domain, distinct radicands, and powers with
 denominators other than two are outside these substitutions.
 
