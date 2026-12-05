@@ -58,6 +58,13 @@ end
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
+function negative_definite_quadratic(a, b, c)
+    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
+    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
+    a, b, c = map(Rational{BigInt}, (a, b, c))
+    return c < 0 && b^2 < 4 * a * c
+end
+
 function eq(a, b)
     a = SymbolicUtils.unwrap_const(a)
     b = SymbolicUtils.unwrap_const(b)
