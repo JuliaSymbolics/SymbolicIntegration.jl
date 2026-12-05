@@ -48,6 +48,21 @@ end
     end
 end
 
+@testset "Factored exponential coefficients" begin
+    @variables x
+    for (integrand, sign) in ((x / (2exp(x) - 1), 1), (x / (1 - 2exp(x)), -1))
+        for integrate_case in ((f, x) -> integrate(f, x), (f, x) -> integrate(f, x, RuleBasedMethod()))
+            F = integrate_case(integrand, x)
+            f = Symbolics.build_function(F, x; expression = Val(false))
+            for t in (-1.2, 0.7)
+                h = 1.0e-6
+                @test isfinite(f(t))
+                @test (f(t + h) - f(t - h)) / (2h) ≈ sign * t / expm1(t + log(2)) atol = 1.0e-8
+            end
+        end
+    end
+end
+
 @testset "Exponential quotient with symbolic coefficient" begin
     @variables x a
     F = integrate(x / (a - a * exp(x)), x, RuleBasedMethod())
@@ -126,4 +141,10 @@ end
             end
         end
     end
+end
+
+@testset "Exponential quotient with an overflowing coefficient ratio" begin
+    @variables x
+    F = integrate(x / (1.0e10 * exp(x) - 1.0e-300), x, RuleBasedMethod())
+    @test occursin("log(abs(", string(F))
 end

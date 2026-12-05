@@ -8,10 +8,14 @@ file_rules = [
                 igt((~m), 0) ?
                 let
                     base = SymbolicUtils.unwrap_const((~F))
+                    a = SymbolicUtils.unwrap_const((~a))
+                    b = SymbolicUtils.unwrap_const((~b))
                     use_real_log = eq((~m), 1) && eq((~n), 1) && base isa Real && base > 0 &&
                     all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g))) &&
                     (
-                        eq((~a) + (~b), 0) || let ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
+                        eq((~a) + (~b), 0) ||
+                        (a isa Real && b isa Real && (a < 0 < b || b < 0 < a)) ||
+                        let ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
                             ratio isa Real && isfinite(ratio)
                     end
                     )
