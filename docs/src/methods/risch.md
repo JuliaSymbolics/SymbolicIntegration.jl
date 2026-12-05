@@ -199,6 +199,14 @@ factor, with the integration constants matched at the root when the
 integrand is regular there. Each connected component separated by a pole
 or an interval with negative radicand can have its own integration constant.
 
+The antiderivative writes the square root from the exact center `x₀` and
+vertex value `v` of the radicand: as `sqrt(a*(x - x₀)^2 + v)` for `a > 0`, and
+as `sqrt(-a*(w - (x - x₀))*(w + (x - x₀)))` for `a < 0`, where `w` is the
+half-width of the bounded interval. On the side of the center where the
+Euler parameter would cancel, it is written in its rationalized form. A
+narrow radicand far from the origin therefore keeps its accuracy at
+floating-point inputs.
+
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
 to the transformed rational function as for linear radicands. Definite

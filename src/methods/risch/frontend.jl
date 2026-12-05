@@ -919,7 +919,14 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     end
     iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
 
-    root = sqrt(radicand)
+    # The radicand is formed from the exact center and vertex: its expanded form cancels near
+    # the vertex, and a*shifted^2 + vertex cancels near the zeros of a bounded domain.
+    root = if a > 0
+        sqrt(to_symb(a) * shifted^2 + to_symb(vertex))
+    else
+        half_width = euler_coefficient(rationalize_if_possible(sqrt(algebraic(-vertex / a))))
+        sqrt(to_symb(-a) * ((half_width - shifted) * (half_width + shifted)))
+    end
     if a > 0
         # u = shifted + root/scale, and u*(root/scale - shifted) = vertex/a.
         d = vertex / a

@@ -368,3 +368,80 @@ end
         @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
     end
 end
+
+@testset "Euler primitives at shifted vertices" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    nodes, weights = setprecision(256) do
+        n = 20
+        legendre(t) = foldl(((p0, p1), k) -> (p1, ((2k - 1) * t * p1 - (k - 1) * p0) / k), 2:n; init = (one(t), t))
+        ts = map(1:n) do i
+            t = cospi(big(4i - 1) / (4n + 2))
+            for _ in 1:10
+                p0, p1 = legendre(t)
+                t -= p1 / (n * (t * p1 - p0) / (t^2 - 1))
+            end
+            t
+        end
+        ts, map(t -> 2 * (1 - t^2) / (n * legendre(t)[1])^2, ts)
+    end
+    gauss(g, lo, hi) = (hi - lo) / 2 * sum(w * g((hi + lo) / 2 + (hi - lo) / 2 * t) for (t, w) in zip(nodes, weights))
+    function quadrature(g, lo, hi, whole = gauss(g, lo, hi))
+        mid = (lo + hi) / 2
+        left, right = gauss(g, lo, mid), gauss(g, mid, hi)
+        abs(left + right - whole) <= 1.0e-40 * abs(whole) + 1.0e-60 && return left + right
+        return quadrature(g, lo, mid, left) + quadrature(g, mid, hi, right)
+    end
+    # Integrands in x, the shift s = x - center, and the root r of a*s^2 + v; the flag marks
+    # integrands that are regular at the center.
+    shapes = (
+        ("1/sqrt(Q)", (x, s, r) -> 1 / r, true),
+        ("sqrt(Q)", (x, s, r) -> r, true),
+        ("x/sqrt(Q)", (x, s, r) -> x / r, true),
+        ("(x - center)^2/sqrt(Q)", (x, s, r) -> s^2 / r, true),
+        ("Q^(-3/2)", (x, s, r) -> 1 / r^3, true),
+        ("Q^(3/2)", (x, s, r) -> r^3, true),
+        ("1/(1 + sqrt(Q))", (x, s, r) -> 1 / (1 + r), true),
+        ("1/((x - center) sqrt(Q))", (x, s, r) -> 1 / (s * r), false),
+    )
+    # Intervals in units of the half-width sqrt(v/|a|) from the center.
+    positive_sides = (
+        ("at the vertex", 1.0e-6, 1.0e-3), ("above", 0.01, 1.0), ("below", -1.0, -0.01),
+        ("far below", -1.0e9, -0.9e9), ("far above", 1.1e6, 1.2e6), ("across", -0.5, 0.7),
+    )
+    negative_sides = (
+        ("at the vertex", 1.0e-6, 1.0e-3), ("above", 0.1, 0.5), ("below", -0.9, -0.5),
+        ("near the left zero", -0.999, -0.99), ("near the right zero", 0.99, 0.999), ("across", -0.5, 0.7),
+    )
+    for a in (1, 2, 1 // 9, -1, -3), center in (0, 1 // 3, 10^4, -10^6), height in (1 // 10^8, 1, 10^6)
+        a, center, height = Rational{BigInt}.((a, center, height))
+        v = abs(a) * height
+        root = sqrt(a * x^2 - 2a * center * x + (a * center^2 + v))
+        width = setprecision(() -> sqrt(big(height)), 256)
+        for (label, g, regular_at_center) in shapes
+            F = integrate(g(x, x - center, root), x, RischMethod(catch_errors = false))
+            dF = Symbolics.derivative(F, x)
+            @testset "a=$a, center=$center, height=$height, $label, $side" for (side, lo, hi) in (a > 0 ? positive_sides : negative_sides)
+                side == "across" && !regular_at_center && continue
+                xa, xb = Float64.(center .+ (lo, hi) .* width)
+                fa, fb = value_at(F, xa), value_at(F, xb)
+                slopes = (value_at(dF, xa), value_at(dF, xb))
+                increment, expected_slopes, slope_scales = setprecision(256) do
+                    s(t) = a > 0 ? width * sinh(t) : width * sin(t)
+                    ds(t) = a > 0 ? width * cosh(t) : width * cos(t)
+                    t(z) = a > 0 ? asinh((big(z) - center) / width) : asin((big(z) - center) / width)
+                    f(z) = g(z, z - center, sqrt(a * (z - center)^2 + v))
+                    scale(z) = sum(term -> abs(value_at(term, big(z))), Symbolics.terms(Symbolics.unwrap(dF)))
+                    quadrature(τ -> f(center + s(τ)) * ds(τ), t(xa), t(xb)), f.(big.((xa, xb))), scale.((xa, xb))
+                end
+                @test all(isfinite, (fa, fb, slopes...))
+                @test isapprox(fb - fa, increment; rtol = 1.0e-12)
+                # Near the zeros of a bounded radicand the derivative's terms cancel each other,
+                # so each term may carry Float64 rounding of powers of x.
+                for (slope, expected, scale) in zip(slopes, expected_slopes, slope_scales)
+                    @test isapprox(slope, expected; rtol = 1.0e-12, atol = 1.0e-14 * scale)
+                end
+            end
+        end
+    end
+end
