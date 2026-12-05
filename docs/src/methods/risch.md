@@ -176,6 +176,17 @@ integrate(f, x, RischMethod())                          # returns ∫(f, x)
 integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
 ```
 
+### Integration by Parts
+
+`RischMethod` can use one integration-by-parts step for products of
+`asin(x)` or `acos(x)` with `x^2` or `x/sqrt(1 - x^2)`, and for
+`log(x)/sqrt(x)`. It returns the result when it can integrate the entire
+remainder.
+
+```julia
+integrate(x^2 * asin(x), x, RischMethod())
+```
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)

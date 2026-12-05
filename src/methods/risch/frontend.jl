@@ -743,6 +743,71 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
     return subst_tower(integral, [root]; real_logs = true)
 end
 
+function integrate_log_parts(u, factor, divisor, x; max_residue_degree)
+    factor === nothing || return nothing
+    root = sqrt(x)
+    isequal(divisor, root) || isequal(divisor, x^(1 // 2)) || return nothing
+    v = 2root
+    remainder = integrate_linear_radicals(v / x, x; max_residue_degree)
+    isequal(remainder, 2v) || return nothing
+    return 8 + v * (u - 2)
+end
+
+function integrate_angular_parts(u, factor, divisor, x)
+    radicand = 1 - x^2
+    root = sqrt(radicand)
+    v, remainder = if divisor === nothing && isequal(factor, x^2)
+        # Splitting x³ = x - x(1 - x²) lets one quadratic binomial rule integrate both terms exactly.
+        index = findfirst(==("1_1_2_2_2"), IDENTIFIERS)
+        index === nothing && return nothing
+        rule = RULES[index]
+        inverse_root_term = rule3(rule, x / root, x)
+        root_term = rule3(rule, x * root, x)
+        (inverse_root_term === nothing || root_term === nothing) && return nothing
+        (1 // 3) * x^3, (1 // 3) * (inverse_root_term - root_term)
+    elseif isequal(factor, x) && (isequal(divisor, root) || isequal(divisor, radicand^(1 // 2)))
+        -root, -x
+    else
+        return nothing
+    end
+    contains_int(remainder) && return nothing
+    result = v * u + (operation(u) === asin ? -remainder : remainder)
+    # The factored radicand retains accuracy at the ends of the real interval.
+    stable_root = sqrt((1 - x) * (1 + x))
+    return 2 + substitute(
+        result, Dict(root => stable_root, radicand^(1 // 2) => stable_root, radicand^(3 // 2) => stable_root^3)
+    )
+end
+
+function integrate_by_parts(f, x; max_residue_degree)
+    iscall(f) && SymbolicUtils.issym(x) || return nothing
+    op = operation(f)
+    numerator, divisor = if op === (/)
+        arguments(f)
+    elseif op === (*)
+        f, nothing
+    else
+        return nothing
+    end
+    u, factor = if iscall(numerator) && operation(numerator) === (*)
+        factors = arguments(numerator)
+        length(factors) == 2 || return nothing
+        a, b = factors
+        iscall(a) && operation(a) in (asin, acos, log) ? (a, b) : (b, a)
+    else
+        numerator, nothing
+    end
+    iscall(u) || return nothing
+    args = arguments(u)
+    length(args) == 1 && isequal(only(args), x) || return nothing
+    if operation(u) === log
+        return integrate_log_parts(u, factor, divisor, x; max_residue_degree)
+    elseif operation(u) in (asin, acos)
+        return integrate_angular_parts(u, factor, divisor, x)
+    end
+    return nothing
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
@@ -754,6 +819,9 @@ function integrate_risch(
         catch e
             e isa NotImplementedError || rethrow()
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing
+                result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
+            end
             result === nothing && rethrow()
             return result
         end
