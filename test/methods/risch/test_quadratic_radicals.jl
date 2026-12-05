@@ -256,3 +256,80 @@ end
         end
     end
 end
+
+@testset "Euler primitives over residue patterns" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    count_calls(op, t) = SymbolicUtils.iscall(t) ?
+        (SymbolicUtils.operation(t) === op) + sum(a -> count_calls(op, a), SymbolicUtils.arguments(t); init = 0) : 0
+    function simpson(f, a, b; n = 4096)
+        h = (b - a) / n
+        return h / 3 * (f(a) + f(b) + sum(i -> (isodd(i) ? 4 : 2) * f(a + i * h), 1:(n - 1)))
+    end
+    # Float64 endpoints round the Euler parameter by about 1e-16 relative.
+    function check_primitive(primitive, integrand, intervals, increment)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+        dprimitive = Symbolics.derivative(primitive, x)
+        for (a, b) in intervals
+            for t in (a, b)
+                @test isapprox(value_at(dprimitive, t), integrand(t); rtol = 1.0e-8)
+            end
+            expected = setprecision(() -> increment(big(a), big(b)), 512)
+            fa, fb = value_at(primitive, a), value_at(primitive, b)
+            @test all(t -> t isa Real && isfinite(t), (fa, fb))
+            @test isapprox(fb - fa, expected; rtol = 1.0e-15 / (b - a))
+        end
+    end
+
+    @testset "Residues in the Euler parameter" begin
+        euler(t) = t + sqrt(1 + t^2)
+        peak(c, w) = t -> 1 / ((t - c)^2 + w^2)
+        # The Euler parameter is 2 at x = 3/4, between poles near 1 and 3.
+        intervals = ((0.75, 0.750000003), (0.7, 0.8))
+        patterns = (
+            ("equal, separated", (w, t) -> peak(1, w)(t) + peak(3, w)(t)),
+            ("equal, three poles", (w, t) -> peak(1, w)(t) + peak(3, w)(t) + peak(4, w)(t)),
+            ("conjugate", (w, t) -> peak(1, w)(t)),
+            ("distinct", (w, t) -> peak(1, w)(t) + 2peak(3, w)(t)),
+            ("repeated", (w, t) -> peak(1, w)(t)^2 + peak(3, w)(t)^2),
+            (
+                (
+                    "numerator degree $k", (w, t) -> t^k * peak(1, w)(t) * peak(3, w)(t),
+                ) for k in 0:3
+            )...,
+        )
+        for (label, rational) in patterns, w in (1 // 10^8, 1 // 2), methods in ((), (RischMethod(catch_errors = false),))
+            @testset "$label, width $w, $methods" begin
+                integrand(t) = (1 + t / sqrt(1 + t^2)) * rational(w, euler(t))
+                primitive = integrate(integrand(x), x, methods...)
+                check_primitive(primitive, integrand, intervals, (a, b) -> simpson(integrand, a, b))
+            end
+        end
+    end
+
+    @testset "Polynomial numerators over a power of a linear factor" begin
+        for n in (2, 5, 9, 13)
+            @testset "n=$n" begin
+                closed_form(y) = (y^n - y + 1) / (y + 1)^(n + 1)
+                g(y) = ((y + 1) * (n * y^(n - 1) - 1) - (n + 1) * (y^n - y + 1)) / (y + 1)^(n + 2)
+                primitive = integrate(g(sqrt(x^2)), x, RischMethod(catch_errors = false))
+                @test iszero(count_calls(SymbolicIntegration.algebraic_root_value, Symbolics.unwrap(primitive)))
+                increment(a, b) = sign(b) * (closed_form(abs(b)) - closed_form(abs(a)))
+                check_primitive(primitive, t -> g(abs(t)), ((-1.5, -0.5), (0.5, 1.5)), increment)
+            end
+        end
+    end
+
+    @testset "Residue degree limit" begin
+        f = 1 / (1 + (x + sqrt(x^2 + 1) - 2)^2)
+        @test !SymbolicIntegration.contains_int(
+            Symbolics.unwrap(integrate(f, x, RischMethod(); max_radical_residue_degree = 2))
+        )
+        @test SymbolicIntegration.contains_int(
+            Symbolics.unwrap(integrate(f, x, RischMethod(); max_radical_residue_degree = 1))
+        )
+        @test_throws SymbolicIntegration.NotImplementedError integrate(
+            f, x, RischMethod(catch_errors = false); max_radical_residue_degree = 1
+        )
+    end
+end

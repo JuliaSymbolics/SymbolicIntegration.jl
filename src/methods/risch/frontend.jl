@@ -740,8 +740,9 @@ function euler_coefficient(c::QQBarFieldElem)
     return SymbolicUtils.term(algebraic_root_value, c)
 end
 
+# Horner form keeps exact coefficients from multiplying powers of u rounded to Float64.
 function substitute_euler(p::PolyRingElem, u)
-    return sum((euler_coefficient(c) * u^(i - 1) for (i, c) in enumerate(coefficients(p))); init = 0)
+    return foldl((acc, i) -> euler_coefficient(coeff(p, i)) + u * acc, degree(p):-1:0; init = 0)
 end
 
 function euler_factors(p::PolyRingElem, u, candidate_roots)
@@ -779,12 +780,10 @@ end
 substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
 
 function substitute_euler(f::FracElem, u, denominator_roots)
-    p, q = numerator(f), denominator(f)
-    scale = euler_coefficient(divexact(leading_coefficient(p), leading_coefficient(q)))
-    product(factors) = prod((factor^power for (factor, power) in factors); init = 1)
-    num = product(euler_factors(p, u, () -> distinct_euler_roots(p)))
-    den = product(euler_factors(q, u, denominator_roots))
-    return scale * num / den
+    q = denominator(f)
+    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler(numerator(f), u)
+    den = prod((factor^power for (factor, power) in euler_factors(q, u, denominator_roots)); init = 1)
+    return num / den
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
@@ -796,26 +795,32 @@ function substitute_euler(t::FunctionTerm, u, denominator_roots)
         factors = euler_factors(p, u, denominator_roots)
         return euler_coefficient(t.coeff) * sum((power * log(abs(factor)) for (factor, power) in factors); init = 0)
     end
-    return euler_coefficient(t.coeff) * t.op(substitute_euler(p, u))
+    arg = if degree(p) == 1
+        slope = leading_coefficient(p)
+        euler_coefficient(slope) * (u - euler_coefficient(-coeff(p, 0) / slope))
+    else
+        substitute_euler(p, u)
+    end
+    return euler_coefficient(t.coeff) * t.op(arg)
 end
 
-function euler_primitive(rational, u)
-    terms = IntegrateRationalFunction(rational; pair_conjugates = true)
+function euler_primitive(rational, u; max_residue_degree)
     roots = nothing
     function denominator_roots()
         roots === nothing && (roots = distinct_euler_roots(denominator(rational)))
         return roots
     end
+    terms = IntegrateRationalFunction(rational; max_residue_degree, denominator_roots)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
-function integrate_square_radicand(integrand, u, center, shifted, scale)
+function integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
     left = integrand(center + u, -scale * u)
     right = integrand(center + u, scale * u)
     if left === nothing || right === nothing
         branch = left === nothing ? right : left
         branch === nothing && return nothing
-        return euler_primitive(branch, shifted)
+        return euler_primitive(branch, shifted; max_residue_degree)
     end
     negative = Symbolics.unwrap(Num(shifted) < 0)
     anchor = big(0)
@@ -823,8 +828,8 @@ function integrate_square_radicand(integrand, u, center, shifted, scale)
         anchor += 1
     end
     parameter = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real)
-    lprimitive = euler_primitive(left, parameter)
-    rprimitive = euler_primitive(right, parameter)
+    lprimitive = euler_primitive(left, parameter; max_residue_degree)
+    rprimitive = euler_primitive(right, parameter; max_residue_degree)
     # Keep the inactive branch away from its poles during eager substitution.
     lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, anchor)))
     rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, anchor, shifted)))
@@ -836,7 +841,7 @@ function integrate_square_radicand(integrand, u, center, shifted, scale)
     return ifelse(negative, lvalue, rvalue)
 end
 
-function integrate_quadratic_radicals(f, x, radicals)
+function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Integer)
     _, z = polynomial_ring(Nemo.QQ, :z)
     radicand, _ = first(values(radicals))
     quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
@@ -871,7 +876,7 @@ function integrate_quadratic_radicals(f, x, radicals)
         iszero(den) && return nothing
         return numerator(expression)(xparam, yparam) // den
     end
-    iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale)
+    iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
 
     root = sqrt(radicand)
     if a > 0
@@ -893,7 +898,7 @@ function integrate_quadratic_radicals(f, x, radicals)
     end
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
-    return euler_primitive(rational * jacobian, back)
+    return euler_primitive(rational * jacobian, back; max_residue_degree)
 end
 
 function integrate_radicals(f, x; max_residue_degree::Integer)
@@ -910,7 +915,7 @@ function integrate_radicals(f, x; max_residue_degree::Integer)
     collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
     result = integrate_linear_radicals(f, x, radicals; max_residue_degree)
     result === nothing || return result
-    return integrate_quadratic_radicals(f, x, radicals)
+    return integrate_quadratic_radicals(f, x, radicals; max_residue_degree)
 end
 
 function integrate_risch(
