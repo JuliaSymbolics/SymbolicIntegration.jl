@@ -146,7 +146,8 @@ function convolution(a::Vector{T}, b::Vector{T}, s::Int; output_size::Int = 0) w
         return T[]
     end
     R = m != 0 ? parent(a[1]) : parent(b[1])
-    c = zeros(R, output_size <= 0 ? max(m, n) : output_size)
+    nout = output_size <= 0 ? max(m, n) : output_size
+    c = [zero(R) for _ in 1:nout]
     for t in (s == +1 ? 0 : 1):(m - 1)
         for k in 1:min(m - t, n)
             c[t + 1] += a[k + t] * b[k]

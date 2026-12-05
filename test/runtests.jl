@@ -78,6 +78,8 @@ end
                 @test isdefined(SymbolicIntegration, :integrate)
             end
 
+            include("precompile.jl")
+
             @testset "[Both methods] Integration of simple functions" begin
                 @variables x
 
