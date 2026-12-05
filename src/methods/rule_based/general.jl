@@ -60,14 +60,23 @@ using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
-function dilog_exponential_ratio(u::Real)
-    u = float(u)
-    iszero(u) && return one(u)
-    u < 0 && return -PolyLog.reli(2, -expm1(u)) / u
+# Antiderivative of `x / expm1(rate * x)`, times `exp(rate * x)` in the integrand when
+# `weighted`, vanishing at the origin. Machine integers wrap under negation and products,
+# so all arithmetic on `rate` follows the conversion to floating point. A large integer
+# rate is infinite in a narrow float type, hence the `Float64` working precision.
+function removable_euler_primitive(x::Real, rate::Real, weighted::Bool)
+    T = float(promote_type(typeof(x), typeof(rate)))
+    W = promote_type(T, Float64)
+    x, rate = convert(W, x), convert(W, rate)
+    u = (weighted ? rate : -rate) * x
+    iszero(u) && return convert(T, x / rate)
+    u < 0 && return convert(T, -x / rate * PolyLog.reli(2, -expm1(u)) / u)
     # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
-    return PolyLog.reli(2, -expm1(-u)) / u + u / 2
+    # The quadratic term is free of `rate` so that an overflowing `u` leaves it finite.
+    quadratic = (weighted ? x^2 : -x^2) / 2
+    return convert(T, x / rate * PolyLog.reli(2, -expm1(-u)) / u + quadratic)
 end
-@register_symbolic dilog_exponential_ratio(u)
+@register_symbolic removable_euler_primitive(x, rate, weighted::Bool)
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
@@ -85,8 +94,7 @@ function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
             SymbolicUtils.symtype(parameter) <: Real
     end || return nothing
 
-    u = (weighted ? rate : -rate) * x
-    return (d ⨸ b) * (x ⨸ rate) * dilog_exponential_ratio(u)
+    return (d ⨸ b) * removable_euler_primitive(x, rate, weighted)
 end
 
 using FresnelIntegrals: FresnelIntegrals

@@ -59,6 +59,82 @@ end
     end
 end
 
+@testset "Removable exponential quotient parameter types" begin
+    @variables x a k l
+    # ∫₀ᵛ w / expm1(w) dw by Simpson's rule; the weighted integral adds v²/2.
+    function reference(v, weighted)
+        g(w) = iszero(w) ? one(w) : w / expm1(w)
+        n, h = 256, v / 256
+        total = sum(i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(i * h), 0:n) * h / 3
+        return weighted ? total + v^2 / 2 : total
+    end
+
+    rates = Any[true, big(2), -big(10)^30]
+    for S in (UInt8, UInt16, UInt32, UInt64, UInt128)
+        append!(rates, (S(2), typemax(S)))
+    end
+    for S in (Int8, Int16, Int32, Int64, Int128)
+        append!(rates, (S(2), S(-2), typemax(S), typemin(S)))
+    end
+    append!(
+        rates,
+        (
+            3 // 7, -3 // 7, UInt(3) // UInt(2), typemax(Int) // 1, typemin(Int) // 1,
+            1 // typemax(Int), 2.5f0, -2.5f0, 2.5, -2.5, big"2.5", -big"2.5",
+        )
+    )
+
+    primitives = map((false, true)) do weighted
+        numerator = weighted ? x * exp(k * x) : x
+        compound = weighted ? x * exp((k + l) * x) : x
+        entry_points = map(((), (RuleBasedMethod(),))) do args
+            F = integrate(numerator / (a * exp(k * x) - a), x, args...)
+            G = integrate(compound / (a * exp((k + l) * x) - a), x, args...)
+            return (
+                Symbolics.build_function(F, x, a, k; expression = Val(false)),
+                Symbolics.build_function(G, x, a, k, l; expression = Val(false)),
+            )
+        end
+        return weighted, entry_points
+    end
+
+    function check(f, T, coefficient, rate, weighted)
+        for v in (-0.75, 0.75)
+            t = T(v / big(rate))
+            u = big(rate) * big(t)
+            value = reference(u, weighted) / (coefficient * big(rate)^2)
+            @test f(t) ≈ value rtol = max(32eps(T), 1.0e-12)
+
+            h = abs(t) * cbrt(eps(T))
+            slope = big(t) / (coefficient * expm1(u))
+            weighted && (slope *= exp(u))
+            @test (f(t + h) - f(t - h)) / ((t + h) - (t - h)) ≈ slope rtol = 8cbrt(eps(T))^2
+        end
+        return @test iszero(f(zero(T)))
+    end
+
+    for (weighted, functions) in primitives, (f, g) in functions, coefficient in (3, -3)
+        @testset "weighted=$weighted, coefficient=$coefficient, rate=$(typeof(rate)) $rate" for rate in rates
+            moderate = 1 // 1000 < abs(big(rate)) < 1000
+            for T in (moderate ? (Float32, Float64, BigFloat) : (Float64, BigFloat))
+                check(t -> f(t, coefficient, rate), T, coefficient, rate, weighted)
+            end
+        end
+        @testset "weighted=$weighted, coefficient=$coefficient, rate=$k₀+$l₀" for (k₀, l₀) in (
+                (2.5, UInt(3)), (UInt(3), 2.5), (-1.5f0, UInt8(4)), (UInt(2), UInt(3)),
+                (Int8(100), Int16(100)),
+            )
+            for T in (Float32, Float64, BigFloat)
+                check(t -> g(t, coefficient, k₀, l₀), T, coefficient, k₀ + l₀, weighted)
+            end
+        end
+    end
+
+    unsigned_coefficient = primitives[1][2][1][1]
+    @test unsigned_coefficient(1, UInt(3), UInt(2)) ≈
+        unsigned_coefficient(1.0, 3.0, 2.0) rtol = 4eps()
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do
