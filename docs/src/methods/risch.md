@@ -158,6 +158,17 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+Trigonometric arguments that are rational multiples of each other, as in
+`cos(x) * tan(x)` or `sin(x) + sin(2x)`, are rewritten in one shared angle and
+returned as real primitives. Rebuilding such a primitive may require evaluating
+a homogeneous polynomial in the sine and cosine of the shared angle. Above
+degree 16 that evaluation loses accuracy in Float64, so these integrands, for
+example `(sin(x) + 32sin(32x)) / (3 + cos(x) + cos(32x))`, are left
+unevaluated (or raise `NotImplementedError` with `catch_errors=false`).
+Arguments are not combined when the integrand also contains exponential or
+hyperbolic functions, and exponentials with related arguments, such as
+`exp(x) / (1 + exp(2x))`, are not supported yet.
+
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:
