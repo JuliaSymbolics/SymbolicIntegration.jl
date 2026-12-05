@@ -225,6 +225,12 @@ Arguments are not combined when the integrand also contains exponential or
 hyperbolic functions, and exponentials with related arguments, such as
 `exp(x) / (1 + exp(2x))`, are not supported.
 
+`RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
+which jumps at zero. Antiderivatives involving `acot` are valid on intervals
+where its argument does not cross zero; integration constants can be chosen
+independently on either side. For `acot(x)`, a continuous antiderivative is
+`x*acot(x) + log(1 + x^2)/2`, with unequal one-sided derivatives at zero.
+
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:
