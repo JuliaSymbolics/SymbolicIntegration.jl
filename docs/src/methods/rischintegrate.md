@@ -37,6 +37,17 @@ Keywords given to `integrate` are passed on to `RischIntegrate.integrate`:
 integrate(1 / (x^2 + a), x, RischIntegrateMethod(); signs = [a => :negative], timeout = 60)
 ```
 
+The default antiderivative of `1/x` is `log(x)`, which is real-valued for `x > 0`.
+On a negative interval, pass a `sign` callback that returns `-1` for `x` and `nothing` for
+other expressions. This gives `log(-x)`.
+
+```julia
+integrate(
+    1 / x, x, RischIntegrateMethod();
+    sign = term -> isequal(term, Symbolics.unwrap(x)) ? -1 : nothing,
+)
+```
+
 Custom `build` and `lift` callbacks must produce a result that can be represented as a
 `Symbolics.Num`. For other output formats, call `RischIntegrate.integrate` directly on the
 unwrapped terms.

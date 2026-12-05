@@ -109,6 +109,20 @@ end
         f = 1 / (x^2 + a)
         F = integrate(f, x, method; signs = [a => :negative])
         @test is_antiderivative(F, f; parameters = Dict(a => -0.7))
+
+        reciprocal = 1 / x
+        at_negative(g) = Symbolics.value(substitute(g, Dict(x => -2.0); fold = Val(true)))
+        default_log = integrate(reciprocal, x, method)
+        @test isequal(default_log, log(x))
+        @test_throws DomainError at_negative(default_log)
+        negative_log = integrate(
+            reciprocal, x, method;
+            sign = term -> isequal(term, Symbolics.unwrap(x)) ? -1 : nothing,
+        )
+        @test isequal(negative_log, log(-x))
+        @test at_negative(negative_log) ≈ log(2)
+        @test at_negative(expand_derivatives(Differential(x)(negative_log))) ≈ -0.5
+
         @test isequal(integrate(x * exp(x), x, method; timeout = 0), unevaluated(x * exp(x)))
         @test_throws RischIntegrate.TimedOut integrate(x * exp(x), x, strict; timeout = 0)
 

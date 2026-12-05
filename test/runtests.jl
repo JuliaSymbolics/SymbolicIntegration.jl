@@ -82,7 +82,8 @@ end
                 @testset "RischIntegrate extension" begin
                     test_dir = joinpath(@__DIR__, "rischintegrate")
                     script = joinpath(test_dir, "runtests.jl")
-                    source_files = readdir(test_dir)
+                    source_files() = filter(!contains(r"^runtests\.jl\.[0-9]+\.cov$"), readdir(test_dir))
+                    files_before = source_files()
                     mktempdir() do project
                         project_toml = TOML.parsefile(joinpath(test_dir, "Project.toml"))
                         project_toml["sources"]["SymbolicIntegration"]["path"] = dirname(@__DIR__)
@@ -93,7 +94,7 @@ end
                         cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
                         @test success(pipeline(cmd; stdout, stderr))
                     end
-                    @test readdir(test_dir) == source_files
+                    @test source_files() == files_before
                 end
             end
 
