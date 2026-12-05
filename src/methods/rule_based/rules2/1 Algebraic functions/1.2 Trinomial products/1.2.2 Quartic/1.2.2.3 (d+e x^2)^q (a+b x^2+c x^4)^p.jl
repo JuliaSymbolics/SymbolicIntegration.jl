@@ -297,7 +297,7 @@ file_rules = [
                 let
                     q = rt((~a) ⨸ (~c), 2)
                     r = quartic_split_rt((~a), (~b), (~c), q)
-                    r === nothing ? nothing : 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r - ((~d) - (~e) * q) * (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x)) + 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r + ((~d) - (~e) * q) * (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x))
+                    r === nothing ? DECLINED : 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r - ((~d) - (~e) * q) * (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x)) + 1 ⨸ (2 * (~c) * q * r) * ∫(((~d) * r + ((~d) - (~e) * q) * (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x))
             end : nothing
         ),
     )

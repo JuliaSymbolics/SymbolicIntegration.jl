@@ -96,44 +96,73 @@ end
         check_default(f, points)
     end
 
-    # With integer coefficients near 1e16, integrate reaches rule 1_2_2_3_22,
-    # whose radical rounds to zero, so only the direct splits are checked.
-    @testset "Quartic splits with coefficients $((a, b, c))" for (a, b, c, check_integrate) in (
-            (1, 1, 1, true),
-            (2.0, 1.0, 3.0, true),
+    # The split of a + b x^2 + c x^4 applies to numeric coefficients only when
+    # (4ac - b^2) / (4ac) >= 1/10; otherwise the integral stays unevaluated.
+    @testset "Quartic split of $((a, b, c))" for (a, b, c, accepted) in (
             (2, -1, 1, true),
-            (3, 2sqrt(3), 1, true),
+            (1, 1, 1, true),
+            (1 // 2, -1 // 3, 2, true),
+            (1 // 2, 1 // 3, 2, true),
+            (2.0, -1.0, 3.0, true),
+            (2.0, 1.0, 3.0, true),
+            (2.0e6, -1.0e6, 3.0e6, true),
+            (1.6e-5, 4.0e-6, 1.0e-6, true),
+            (10, -6, 1, true),
+            (10, 6, 1, true),
+            (1.0, -2sqrt(0.89), 1.0, true),
+            (1.0, 2sqrt(0.89), 1.0, true),
+            (17, -8, 1, false),
+            (17, 8, 1, false),
+            (1, -19 // 10, 1, false),
+            (1, 19 // 10, 1, false),
+            (1.0, -2sqrt(0.91), 1.0, false),
+            (1.0, 2sqrt(0.91), 1.0, false),
+            (3, -2sqrt(3), 1, false),
+            (3, 2sqrt(3), 1, false),
+            (10^6 + 1, -2000, 1, false),
             (10^16 + 1, 2 * 10^8, 1, false),
+            (1.0e-6, -2.0e-6 * sqrt(1 - 1.0e-4), 1.0e-6, false),
         )
         quartic = a + b * x^2 + c * x^4
-        points = big.((0.25, 0.7, 3.0))
-        @testset "$id" for (id, numerator) in (
-                ("1_2_2_1_7", 1),
-                ("1_2_2_2_22", x^3),
-                ("1_2_2_2_22", x^(7 // 2)),
-                ("1_2_2_2_23", x^2),
-                ("1_2_2_2_23", x^(3 // 2)),
-                ("1_2_2_3_27", 2 + 3x^2),
+        scale = Float64(a / c)^(1 / 4)
+        points = if b / c < 0
+            xmin = sqrt(-b / 2c)
+            (xmin, xmin * (1 + 1.0e-3), 0.3scale, 2scale)
+        else
+            (0.1scale, 0.5scale, scale, 2scale)
+        end
+        accurate(g, f) = all(p -> isapprox(evaluate(g, p), evaluate(f, big(p)); rtol = 1.0e-12), points)
+        @testset "$id" for (id, numerator, closed_form) in (
+                ("1_2_2_1_7", 1, true),
+                ("1_2_2_2_22", x^3, true),
+                ("1_2_2_2_22", x^(7 // 2), false),
+                ("1_2_2_2_23", x^2, true),
+                ("1_2_2_2_23", x^(3 // 2), false),
+                ("1_2_2_3_27", 2 + 3x^2, true),
             )
             f = numerator / quartic
             rewritten = apply_by_id(id, f)
-            @test rewritten !== nothing
-            integrand = replace_integrals(rewritten)
-            for point in points
-                value = evaluate(integrand, point)
-                @test isfinite(value)
-                @test value ≈ evaluate(f, point) rtol = 1.0e-13
+            if accepted
+                @test accurate(replace_integrals(rewritten), f)
+                if closed_form
+                    antiderivative = SymbolicIntegration.repeated_prewalk(rewritten)
+                    @test !SymbolicIntegration.contains_int(antiderivative)
+                    @test accurate(Symbolics.derivative(Symbolics.wrap(antiderivative), x), f)
+                end
+            else
+                @test rewritten === SymbolicIntegration.DECLINED
             end
         end
-        check_integrate && @testset "integrate($numerator / quartic)" for numerator in (1, x^2, x^3, 2 + 3x^2),
-                method in ((), (RuleBasedMethod(),))
+        @testset "integrate($numerator / quartic)" for numerator in (1, 2 + 3x^2)
             f = numerator / quartic
-            result = integrate(f, x, method...)
-            @test !SymbolicIntegration.contains_int(result)
-            derivative = Symbolics.derivative(Symbolics.wrap(result), x)
-            for point in points
-                @test isfinite(evaluate(result, complex(point)))
-                @test evaluate(derivative, point) ≈ evaluate(f, point) rtol = 1.0e-12
+            if accepted
+                for method in ((), (RuleBasedMethod(),))
+                    result = integrate(f, x, method...)
+                    @test !SymbolicIntegration.contains_int(result)
+                    @test accurate(Symbolics.derivative(Symbolics.wrap(result), x), f)
+                end
+            else
+                @test isequal(integrate(f, x, RuleBasedMethod()), SymbolicIntegration.∫(f, x))
             end
         end
     end

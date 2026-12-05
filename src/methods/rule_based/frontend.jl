@@ -12,6 +12,17 @@ include("string_manipulation_helpers.jl")
 # end
 
 """
+    DECLINED
+
+Returned by a rule to leave its integral unevaluated: `apply_rule` stops instead
+of trying the remaining rules. A rule declines when its rewrite would be
+numerically unreliable for the matched coefficients and the later, more general
+rules would be no better.
+"""
+struct Declined end
+const DECLINED = Declined()
+
+"""
 Applies iteratively rules from the RULES array until a result is found.
 returns a tuple:
 if found a rule to apply, (solution, true)
@@ -22,6 +33,10 @@ function apply_rule(problem)
     a = arguments(problem); integrand = a[1]; integration_var = a[2]
     for (i, rule) in enumerate(RULES)
         result = rule3(rule, integrand, integration_var)
+        if result === DECLINED
+            VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
+            return (problem, false)
+        end
         if result !== nothing
             if result === problem
                 VERBOSE && println("Infinite cycle created by rule $(IDENTIFIERS[i]) applied on ", problem)
