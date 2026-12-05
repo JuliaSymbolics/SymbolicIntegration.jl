@@ -37,13 +37,18 @@
             "rational integer power of a radical expression", (1 + sqrt(1 + x))^(2 // 1),
             t -> (1 + sqrt(1 + t))^2, (0.0, 1.0, 4.0), -1.25,
         ),
+        (
+            "fifth and inverse cube roots", (2x - 1)^(1 // 5) + (2x - 1)^(-1 // 3),
+            t -> sign(2t - 1) * (abs(2t - 1)^(1 // 5) + abs(2t - 1)^(-1 // 3)), (-1.0, 0.25, 0.75, 2.0), nothing,
+        ),
         ((name, integrand, expected_power, (0.0, 1.0, 4.0), -1.25) for (name, integrand) in power_cases)...,
     )
     unsupported = (
         sqrt(1 + x^2), sqrt(1 + x) + cbrt(2 + x), exp(sqrt(x)), sqrt(exp(x)), sqrt(1 + x + y),
-        sqrt(x) / (x + 2)^2.0, (1 + x)^0.5 / (x + 2)^2, sqrt(x) * (1 + x)^π,
+        sqrt(x) * (1 + x)^π,
         sqrt(x) * (1 + x)^y, sqrt(x) * (1 + x)^(1 // 0),
     )
+    high_degree_residues = ((2x - 1)^(1 // 5) + (2x - 1)^(-1 // 3)) / (1 + x^2)
 
     for use_algebraic_closure in (false, true), catch_errors in (false, true)
         method = RischMethod(; use_algebraic_closure, catch_errors)
@@ -73,6 +78,26 @@
                     else
                         @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
                     end
+                end
+            end
+            @testset "Residue degree limit" begin
+                if catch_errors
+                    @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(high_degree_residues, x, method)))
+                else
+                    @test_throws SymbolicIntegration.NotImplementedError integrate(high_degree_residues, x, method)
+                end
+                nonreal = 1 / (1 + (sqrt(x) - 2)^2)
+                @test !SymbolicIntegration.contains_int(
+                    Symbolics.unwrap(integrate(nonreal, x, method; max_radical_residue_degree = 2))
+                )
+                if catch_errors
+                    @test SymbolicIntegration.contains_int(
+                        Symbolics.unwrap(integrate(nonreal, x, method; max_radical_residue_degree = 1))
+                    )
+                else
+                    @test_throws SymbolicIntegration.NotImplementedError integrate(
+                        nonreal, x, method; max_radical_residue_degree = 1
+                    )
                 end
             end
         end
