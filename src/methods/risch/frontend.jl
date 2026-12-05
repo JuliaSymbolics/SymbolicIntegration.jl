@@ -669,7 +669,7 @@ function integrate_risch(
     return try
         p, funs, vars, args = analyze_expr(f, x)
         if useQQBar
-            F = Nemo.QQBar
+            F = algebraic_closure(Nemo.QQ)
         else
             F = Nemo.QQ
         end
