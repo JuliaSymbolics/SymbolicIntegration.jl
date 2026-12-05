@@ -38,8 +38,7 @@ integrate(1 / (x^2 + a), x, RischIntegrateMethod(); signs = [a => :negative], ti
 ```
 
 Custom `build` and `lift` callbacks must produce a result that can be represented as a
-`Symbolics.Num`. An incompatible callback result throws an `ArgumentError` in either
-`catch_errors` mode. For other output formats, call `RischIntegrate.integrate` directly on the
+`Symbolics.Num`. For other output formats, call `RischIntegrate.integrate` directly on the
 unwrapped terms.
 
 The default method returns an unevaluated integral for exceptions defined by RischIntegrate.jl.
@@ -48,9 +47,10 @@ antiderivative, `RischNotImplemented` for unsupported integrands, and `TimedOut`
 `timeout`. With `RischIntegrateMethod(catch_errors = false)`, the backend exception propagates.
 Exceptions from other modules always propagate.
 
-Some of its answers are sums over the roots of a polynomial, which have no `Symbolics.Num` form.
-These also give an unevaluated integral (an `ArgumentError` with `catch_errors = false`), so when
-comparing methods, call `RischIntegrate.integrate` directly to tell them apart from failures:
+The adapter returns an unevaluated integral for answers without a `Symbolics.Num` representation,
+including complex-valued symbolic terms and sums over the roots of a polynomial. With
+`catch_errors = false`, these answers raise an `ArgumentError`. Call `RischIntegrate.integrate`
+directly to retrieve them:
 
 ```julia
 RischIntegrate.integrate(Symbolics.unwrap(1 / (x^5 - x - 1)), Symbolics.unwrap(x))

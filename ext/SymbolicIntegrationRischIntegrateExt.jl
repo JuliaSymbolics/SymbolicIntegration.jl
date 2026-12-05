@@ -3,7 +3,7 @@ module SymbolicIntegrationRischIntegrateExt
 import RischIntegrate
 using SymbolicIntegration: SymbolicIntegration, RischIntegrateMethod
 using Symbolics: Symbolics, Num
-using SymbolicUtils: BasicSymbolic, symtype
+using SymbolicUtils: symtype
 
 function SymbolicIntegration.integrate_rischintegrate(
         f::Num, x::Num, method::RischIntegrateMethod; kwargs...
@@ -16,13 +16,13 @@ function SymbolicIntegration.integrate_rischintegrate(
         end
         rethrow()
     end
-    if applicable(Num, result) &&
-            (!(result isa BasicSymbolic) || symtype(result) <: Number) &&
-            (!(result isa Complex) || isreal(result))
-        return Num(result)
+    candidate = result isa Complex && iszero(imag(result)) ? real(result) : result
+    value = candidate isa Num ? Symbolics.unwrap(candidate) : candidate
+    if applicable(Num, value) && symtype(value) <: Real
+        return Num(value)
     end
+    method.catch_errors && return unevaluated(f, x)
     if parentmodule(typeof(result)) === RischIntegrate
-        method.catch_errors && return unevaluated(f, x)
         throw(
             ArgumentError(
                 "the antiderivative contains root sums, which have no Symbolics.Num form; " *

@@ -67,6 +67,44 @@ end
         @test is_antiderivative(integrate(f, x, method), f)
     end
 
+    @testset "Backend result representations" begin
+        points = (1.2, 1.2 + 0.4im)
+        at(F, p) = Symbolics.value(substitute(F, Dict(x => p); fold = Val(true)))
+        gaussian = exp(x^2)
+        cases = (
+            ("rational", 1 / (1 + x^2), (;), Num, Num, true, true),
+            ("Gaussian", gaussian, (;), Num, Complex{Num}, true, false),
+            ("real constant", Num(0), (;), Real, Real, true, true),
+            ("real-valued pair", Num(0), (; lift = n -> complex(n, 0)), Complex, Complex, true, true),
+            ("complex constant", Num(0), (; lift = n -> complex(n, 1)), Complex, Complex, false, false),
+        )
+        for kwargs in ((;), (; domain = :real), (; domain = :complex))
+            complex_domain = get(kwargs, :domain, :real) === :complex
+            for (name, f, options, real_type, complex_type, accept_real, accept_complex) in cases
+                @testset "$name, $kwargs" begin
+                    raw = RischIntegrate.integrate(Symbolics.unwrap(f), Symbolics.unwrap(x); kwargs..., options...)
+                    expected_type = complex_domain ? complex_type : real_type
+                    @test (raw isa Number ? raw : Symbolics.wrap(raw)) isa expected_type
+                    expected = map(p -> at(raw, p), points)
+                    @test all(isfinite, expected)
+                    if complex_domain ? accept_complex : accept_real
+                        for m in (method, strict)
+                            F = integrate(f, x, m; kwargs..., options...)
+                            @test F isa Num
+                            @test Symbolics.wrap(Symbolics.unwrap(F)) isa Num
+                            @test all(isapprox.(map(p -> at(F, p), points), expected))
+                        end
+                    else
+                        @test !iszero(imag(last(expected)))
+                        @test isequal(integrate(f, x, method; kwargs..., options...), unevaluated(f))
+                        @test_throws ArgumentError integrate(f, x, strict; kwargs..., options...)
+                        @test_throws "cannot be represented as a Symbolics.Num" integrate(f, x, strict; kwargs..., options...)
+                    end
+                end
+            end
+        end
+    end
+
     @testset "Keywords are forwarded" begin
         f = 1 / (x^2 + a)
         F = integrate(f, x, method; signs = [a => :negative])
@@ -76,14 +114,16 @@ end
 
         build = (op, args...) -> Expr(:call, nameof(op), args...)
         lift = n -> Expr(:call, :+, n, 0)
-        for m in (method, strict), (f, kwargs) in ((x, (; build)), (Num(0), (; lift)))
-            @test_throws ArgumentError integrate(f, x, m; kwargs...)
-            @test_throws "result of type Expr" integrate(f, x, m; kwargs...)
+        for (f, kwargs) in ((x, (; build)), (Num(0), (; lift)))
+            @test isequal(integrate(f, x, method; kwargs...), unevaluated(f))
+            @test_throws ArgumentError integrate(f, x, strict; kwargs...)
+            @test_throws "result of type Expr" integrate(f, x, strict; kwargs...)
         end
 
         for m in (method, strict)
             @test is_antiderivative(integrate(x, x, m; build = (op, args...) -> op(args...)), x)
             @test_throws ArgumentError integrate(x, x, m; timeout = -1)
+            @test_throws ArgumentError integrate(x, x, m; domain = :unsupported)
             for err in (MethodError(identity, ()), BoundsError(), InterruptException())
                 @test_throws typeof(err) integrate(x, x, m; build = (op, args...) -> throw(err))
             end
@@ -108,10 +148,15 @@ end
 
     @testset "Root sums have no Num form" begin
         f = 1 / (x^5 - x - 1)
-        for domain in (:real, :complex)
-            @test isequal(integrate(f, x, method; domain), unevaluated(f))
-            @test_throws ArgumentError integrate(f, x, strict; domain)
-            @test_throws "root sums" integrate(f, x, strict; domain)
+        for kwargs in ((;), (; domain = :real), (; domain = :complex))
+            raw = RischIntegrate.integrate(Symbolics.unwrap(f), Symbolics.unwrap(x); kwargs...)
+            @test isfinite(raw(1.2))
+            if get(kwargs, :domain, :real) === :complex
+                @test isfinite(raw(1.2 + 0.4im))
+            end
+            @test isequal(integrate(f, x, method; kwargs...), unevaluated(f))
+            @test_throws ArgumentError integrate(f, x, strict; kwargs...)
+            @test_throws "root sums" integrate(f, x, strict; kwargs...)
         end
     end
 end
