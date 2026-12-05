@@ -66,7 +66,7 @@ end
 
     evaluate(expr, point) = Symbolics.value(substitute(Symbolics.wrap(expr), Dict(x => point); fold = Val(true)))
 
-    function check(f, result, expected, points)
+    function check(f, result, expected, points; types = (Float64, BigFloat))
         if expected === :unevaluated
             # An unmatched integral is returned as given or in its expanded form.
             @test any(g -> isequal(result, ∫(g, x)), (f, simplify(f; expand = true)))
@@ -74,7 +74,7 @@ end
         end
         @test SymbolicIntegration.contains_int(result) == (expected === :partial)
         derivative = integrate_derivatives(Symbolics.value(Symbolics.derivative(Symbolics.wrap(result), x)))
-        for T in (Float64, BigFloat), point in points
+        for T in types, point in points
             @test evaluate(numeric_roots(T)(derivative), T(point)) ≈ evaluate(f, big(point)) rtol = 1.0e-12
         end
     end
@@ -115,6 +115,13 @@ end
         @test rewritten !== nothing && rewritten !== SymbolicIntegration.DECLINED
         check(f, SymbolicIntegration.repeated_prewalk(rewritten), :closed, (0.1, 0.5, 3.0, 10.0))
         check(f, Symbolics.value(integrate(f, x)), :closed, (0.1, 0.5, 3.0, 10.0))
+    end
+
+    # The `Root` closed form of this quartic is exact but ill-conditioned in Float64.
+    @testset "Near-square quartic with b/c > 0" begin
+        f = 1 / (3 + 2sqrt(3) * x^2 + x^4)
+        points = (0.5, 1.0, sqrt(sqrt(3.0)), 2.0)
+        check(f, Symbolics.value(integrate(f, x)), :closed, points; types = (BigFloat,))
     end
 
     quartic_points = (-3.0, -0.25, 0.25, 0.7, 3.0)
