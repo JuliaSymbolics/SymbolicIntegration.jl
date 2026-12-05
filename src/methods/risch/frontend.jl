@@ -668,18 +668,9 @@ integrate(exp(x), x)  # exp(x)
 integrate(log(x), x)  # -x + x*log(x)
 ```
 """
-function integrate_risch(
-        f::Symbolics.Num, x::Symbolics.Num; useQQBar::Bool = false,
-        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
-    )
-    c = _risch_numeric_constant(f.val)
-    c !== nothing && SymbolicUtils.issym(x.val) && return Num(c) * x
+function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
     # Extract SymbolicUtils expressions from Symbolics.Num wrappers
-    result_symbolic = integrate_risch(
-        f.val, x.val; useQQBar = useQQBar,
-        catchNotImplementedError = catchNotImplementedError,
-        catchAlgorithmFailedError = catchAlgorithmFailedError
-    )
+    result_symbolic = integrate_risch(f.val, x.val; kwargs...)
     # Wrap result back in Symbolics.Num
     return Symbolics.Num(result_symbolic)
 end
@@ -690,6 +681,8 @@ function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
     )
+    c = _risch_numeric_constant(f)
+    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
         p, funs, vars, args = analyze_expr(f, x)
         if useQQBar
