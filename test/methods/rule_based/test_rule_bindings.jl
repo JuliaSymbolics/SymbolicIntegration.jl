@@ -74,6 +74,10 @@ end
         return SymbolicIntegration.rule3(SymbolicIntegration.RULES[index], Symbolics.value(f), xv)
     end
 
+    replace_integrals = Rewriters.Postwalk() do expr
+        iscall(expr) && operation(expr) === SymbolicIntegration.∫ ? first(arguments(expr)) : nothing
+    end
+
     @testset "Logarithm of reciprocal quartic sum" begin
         check_default(log(x^4 + 1 / x^4), (-3.0, -1.0, -0.25, 0.25, 1.0, 3.0))
     end
@@ -92,12 +96,51 @@ end
         check_default(f, points)
     end
 
+    # With integer coefficients near 1e16, integrate reaches rule 1_2_2_3_22,
+    # whose radical rounds to zero, so only the direct splits are checked.
+    @testset "Quartic splits with coefficients $((a, b, c))" for (a, b, c, check_integrate) in (
+            (1, 1, 1, true),
+            (2.0, 1.0, 3.0, true),
+            (2, -1, 1, true),
+            (3, 2sqrt(3), 1, true),
+            (10^16 + 1, 2 * 10^8, 1, false),
+        )
+        quartic = a + b * x^2 + c * x^4
+        points = big.((0.25, 0.7, 3.0))
+        @testset "$id" for (id, numerator) in (
+                ("1_2_2_1_7", 1),
+                ("1_2_2_2_22", x^3),
+                ("1_2_2_2_22", x^(7 // 2)),
+                ("1_2_2_2_23", x^2),
+                ("1_2_2_2_23", x^(3 // 2)),
+                ("1_2_2_3_27", 2 + 3x^2),
+            )
+            f = numerator / quartic
+            rewritten = apply_by_id(id, f)
+            @test rewritten !== nothing
+            integrand = replace_integrals(rewritten)
+            for point in points
+                value = evaluate(integrand, point)
+                @test isfinite(value)
+                @test value ≈ evaluate(f, point) rtol = 1.0e-13
+            end
+        end
+        check_integrate && @testset "integrate($numerator / quartic)" for numerator in (1, x^2, x^3, 2 + 3x^2),
+                method in ((), (RuleBasedMethod(),))
+            f = numerator / quartic
+            result = integrate(f, x, method...)
+            @test !SymbolicIntegration.contains_int(result)
+            derivative = Symbolics.derivative(Symbolics.wrap(result), x)
+            for point in points
+                @test isfinite(evaluate(result, complex(point)))
+                @test evaluate(derivative, point) ≈ evaluate(f, point) rtol = 1.0e-12
+            end
+        end
+    end
+
     @testset "4_7_7_12" begin
         # The rewrite is a constant times an integral. Its derivative uses
         # the integrand even when the exponential form itself cannot be solved.
-        replace_integrals = Rewriters.Postwalk() do expr
-            iscall(expr) && operation(expr) === SymbolicIntegration.∫ ? first(arguments(expr)) : nothing
-        end
         points = (-1.5, -0.1, 0.1, 1.6)
         for n in (2, 3, -2)
             f = 2^(1 + 2x) * cot(1 + 3x)^n

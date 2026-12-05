@@ -73,8 +73,8 @@ file_rules = [
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
                 let
                     q = rt((~a) ⨸ (~c), 2)
-                    r = rt(2 * q - (~b) ⨸ (~c), 2)
-                    1 ⨸ (2 * (~c) * q * r) * ∫((r - (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x)) + 1 ⨸ (2 * (~c) * q * r) * ∫((r + (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x))
+                    r = quartic_split_rt((~a), (~b), (~c), q)
+                    r === nothing ? nothing : 1 ⨸ (2 * (~c) * q * r) * ∫((r - (~x)) ⨸ (q - r * (~x) + (~x)^2), (~x)) + 1 ⨸ (2 * (~c) * q * r) * ∫((r + (~x)) ⨸ (q + r * (~x) + (~x)^2), (~x))
             end : nothing
         ),
     )

@@ -23,9 +23,6 @@ file_rules = [
         ),
     )
 
-    # Rubi 61e9c18ea248061cd83c67882f7c91a73cef912d, 4.1.9 lines 6–7:
-    # Rules 4_1_9_3 and 4_1_9_4 have no binding for u (see FOLLOWUPS.md).
-
     (
         "4_1_9_5",
         :(1 / ((~!a) + (~!b) * sin((~!d) + (~!e) * (~x))^(~!n) + (~!c) * sin((~!d) + (~!e) * (~x))^(~!n2))) => :(
