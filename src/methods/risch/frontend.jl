@@ -884,6 +884,7 @@ end
 
 function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Integer)
     _, z = polynomial_ring(Nemo.QQ, :z)
+    any(((base, _),) -> isempty(Symbolics.get_variables(base)), values(radicals)) && return nothing
     radicand, _ = first(values(radicals))
     quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
     isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
@@ -919,13 +920,14 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     end
     iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
 
-    # The radicand is formed from the exact center and vertex: its expanded form cancels near
-    # the vertex, and a*shifted^2 + vertex cancels near the zeros of a bounded domain.
-    root = if a > 0
+    # The expanded radicand cancels near the vertex, and the completed square cancels near
+    # real zeros, so those are factored out with their exact values.
+    root = if a > 0 && vertex > 0
         sqrt(to_symb(a) * shifted^2 + to_symb(vertex))
     else
-        half_width = euler_coefficient(rationalize_if_possible(sqrt(algebraic(-vertex / a))))
-        sqrt(to_symb(-a) * ((half_width - shifted) * (half_width + shifted)))
+        half_width = sqrt(algebraic(-vertex / a))
+        low, high = (euler_coefficient(rationalize_if_possible(algebraic(center) + k * half_width)) for k in (-1, 1))
+        a > 0 ? sqrt(to_symb(a) * ((x - low) * (x - high))) : sqrt(to_symb(-a) * ((high - x) * (x - low)))
     end
     if a > 0
         # u = shifted + root/scale, and u*(root/scale - shifted) = vertex/a.

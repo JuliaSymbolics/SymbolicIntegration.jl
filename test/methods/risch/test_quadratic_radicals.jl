@@ -36,7 +36,7 @@
     unsupported = (
         sqrt(-1 - x^2), sqrt(-x^2 + 2x - 1), cbrt(x^2 + 1), sqrt(x^2 + 1) + sqrt(x^2 - 1),
         1 / ((x + sqrt(x^2)) * (x - sqrt(x^2))),
-        1 / ((sqrt(x^2 + 1) + x) * (sqrt(x^2 + 1) - x) - 1),
+        1 / ((sqrt(x^2 + 1) + x) * (sqrt(x^2 + 1) - x) - 1), sqrt((x^2 - 1) / (x^2 - 1)),
     )
 
     for use_algebraic_closure in (false, true), catch_errors in (false, true)
@@ -441,6 +441,58 @@ end
                 for (slope, expected, scale) in zip(slopes, expected_slopes, slope_scales)
                     @test isapprox(slope, expected; rtol = 1.0e-12, atol = 1.0e-14 * scale)
                 end
+            end
+        end
+    end
+
+    # Radicands a*((x - center)^2 - e) with real zeros center ± sqrt(e), exact when e is a
+    # rational square. Points are Float64 values of the real domain, starting at the first
+    # value on the domain side of each zero.
+    split_shapes = filter(((label, _, _),) -> label ∉ ("Q^(-3/2)", "1/((x - center) sqrt(Q))"), shapes)
+    toward(t, side) = side > 0 ? nextfloat(t) : prevfloat(t)
+    first_inside(z, side) = (t = Float64(z); (side > 0 ? t < z : t > z) ? toward(t, side) : t)
+    exact_sqrt(q) = all(n -> isqrt(n)^2 == n, (numerator(q), denominator(q))) ?
+        isqrt(numerator(q)) // isqrt(denominator(q)) : nothing
+    for a in (1, 3, 1 // 9, -1, -3), (center, e) in (
+                (1 // 3, 4 // 9), (1 // 2, 1 // 4), (0, 1), (0, 10^12), (10^4, 1 // 2^40), (10^4, 1 // 10^8),
+                (0, 97 // 100), (-10^6, 2), (1 // 3, 2 // 10^12), (10^4, 3 * 10^10),
+            )
+        a, center, e = Rational{BigInt}.((a, center, e))
+        root = sqrt(a * x^2 - 2a * center * x + a * (center^2 - e))
+        low, high = setprecision(512) do
+            w = something(exact_sqrt(e), sqrt(big(e)))
+            (center - w, center + w)
+        end
+        width = setprecision(() -> sqrt(big(e)), 256)
+        # Each zero with the direction into the domain, and offsets from it in units of the width.
+        ends = a > 0 ? ((low, -1), (high, 1)) : ((low, 1), (high, -1))
+        offsets = a > 0 ? ((1.0e-6, 0.3), (1.0e-3, 2.0), (1.0e6, 1.1e6)) : ((1.0e-6, 0.3), (1.0e-3, 1.0))
+        intervals = mapreduce(vcat, ends) do (z, side)
+            b0 = first_inside(z, side)
+            at(d) = (t = Float64(z + side * d * width); side > 0 ? max(b0, t) : min(b0, t))
+            b1 = toward(b0, side)
+            b2 = toward(b1, side)
+            near = [(b0, b1), (b1, b2), (b0, b2)]
+            far = [(b0, at(hi)) for (_, hi) in offsets]
+            interior = [(at(lo), at(hi)) for (lo, hi) in offsets]
+            [(z, side, minmax(p...)) for p in vcat(near, far, interior)]
+        end
+        for (label, g, _) in split_shapes
+            F = integrate(g(x, x - center, root), x, RischMethod(catch_errors = false))
+            @testset "a=$a, center=$center, e=$e, $label, $p" for (z, side, p) in intervals
+                fa, fb = value_at(F, p[1]), value_at(F, p[2])
+                @test all(isfinite, (fa, fb))
+                # x = z + side*2w*sinh(τ/2)^2 for a > 0 and z + side*2w*sin(τ/2)^2 for a < 0.
+                increment = setprecision(256) do
+                    s(τ) = side * width * (a > 0 ? cosh(τ) : -cos(τ))
+                    r(τ) = sqrt(abs(a) * e) * (a > 0 ? sinh(τ) : sin(τ))
+                    t(y) = (q = sqrt(side * (big(y) - z) / 2width); 2 * (a > 0 ? asinh(q) : asin(q)))
+                    quadrature(τ -> g(center + s(τ), s(τ), r(τ)) * side * width * (a > 0 ? sinh(τ) : sin(τ)), t.(p)...)
+                end
+                # Each value is accurate to Float64 rounding of its terms, which bounds increments
+                # over a few ulps next to a zero.
+                scale = sum(term -> sum(t -> abs(value_at(term, t)), p), Symbolics.terms(Symbolics.unwrap(F)))
+                @test isapprox(fb - fa, increment; rtol = 1.0e-12, atol = eps() * scale)
             end
         end
     end
