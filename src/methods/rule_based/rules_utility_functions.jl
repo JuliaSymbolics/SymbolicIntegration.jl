@@ -294,6 +294,32 @@ function rt(u, n::Integer)
     return u^(1 ⨸ n)
 end
 
+"""
+    quartic_split_rt(a, b, c, q)
+
+Return `r = rt(2q - b/c, 2)`, where `q = rt(a/c, 2)`, so that
+`a + b x^2 + c x^4 == c (x^2 - r x + q) (x^2 + r x + q)` when `b^2 - 4ac < 0`.
+
+For numeric coefficients the radicand is formed from the exact discriminant,
+`(4ac - b^2) / (c^2 (2q + b/c))`, because `2q - b/c` cancels when the quartic is
+nearly a square. Returns `nothing` when no finite nonzero `r` exists, so the
+rule using it declines.
+"""
+function quartic_split_rt(a, b, c, q)
+    a, b, c, q = map(u -> SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u)), (a, b, c, q))
+    exact = u -> u isa Union{Integer, Rational, AbstractFloat} && isfinite(u)
+    if all(exact, (a, b, c)) && q isa AbstractFloat
+        A, B, C = map(Rational{BigInt}, (a, b, c))
+        d = 4 * A * C - B^2
+        d > 0 || return nothing
+        T = typeof(q)
+        r = sqrt(B / C > 0 ? T(d / C^2) / (2q + T(B / C)) : 2q - T(B / C))
+    else
+        r = rt(2 * q - b ⨸ c, 2)
+    end
+    return r isa Number && !(isfinite(r) && !iszero(r)) ? nothing : r
+end
+
 # If u is not 0 and has a positive form, posQ(u) returns True, else it returns False
 function pos(u)
     u = SymbolicUtils.unwrap(u)
