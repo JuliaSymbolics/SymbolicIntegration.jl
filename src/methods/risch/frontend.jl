@@ -270,7 +270,12 @@ function subst_tower(ts::Vector{Term}, subs::Vector)
     return sum([subst_tower(t, subs) for t in ts])
 end
 
+# Homogeneous sine/cosine forms of higher degree cancel catastrophically in Float64.
+const MAX_HOMOGENEOUS_TANGENT_DEGREE = 16
+
 function homogenize_tangent(p, degree_bound, sine, cosine, subs)
+    degree_bound <= MAX_HOMOGENEOUS_TANGENT_DEGREE ||
+        throw(NotImplementedError("commensurate tangent reconstruction of degree $degree_bound is not supported"))
     return sum(
         k -> subst_tower(coeff(p, k), subs, 1) * sine^k * cosine^(degree_bound - k),
         0:degree(p); init = 0

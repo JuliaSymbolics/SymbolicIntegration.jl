@@ -4,11 +4,14 @@ using Symbolics
 
 @testset "[Risch] Commensurate arguments" begin
     @variables x
-    intervals = ((-2.0, -1.8), (-0.5, 0.5), (0.2, 0.3), (1.8, 2.0))
+    intervals = ((-2.0, -1.8), (-0.5, 0.5), (0.2, 0.3), (1.57, 1.585), (1.8, 2.0))
+    D4(t) = 3 + cos(t) + cos(4t)
     cases = (
         (cos(x) * tan(x), t -> -cos(t)),
         (cos(x) * tan(-x / 2), t -> cos(t) - 2log(abs(cos(t / 2)))),
         (cos(x) + cos(32x), t -> sin(t) + sin(32t) / 32),
+        ((sin(x) + 4sin(4x)) / D4(x), t -> -log(D4(t))),
+        ((sin(x) + 4sin(4x)) / D4(x)^2, t -> inv(D4(t))),
     )
     for (integrand, reference) in cases
         @testset "$integrand" begin
@@ -21,6 +24,16 @@ using Symbolics
                 @test fb - fa ≈ reference(b) - reference(a) atol = 1.0e-10
             end
         end
+    end
+end
+
+@testset "[Risch] High-degree commensurate reconstruction" begin
+    @variables x
+    D = 3 + cos(x) + cos(32x)
+    N = sin(x) + 32sin(32x)
+    for integrand in (N / D, N / D^2)
+        @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
     end
 end
 
