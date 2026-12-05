@@ -22,6 +22,12 @@ SymbolicUtils = "d1185830-fcd6-423d-90d6-eec64667417b"
 Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
+[weakdeps]
+RischIntegrate = "c180fd1b-065d-41df-ac4d-d8d9562c1957"
+
+[extensions]
+SymbolicIntegrationRischIntegrateExt = "RischIntegrate"
+
 [compat]
 AbstractAlgebra = "0.46, 0.47, 0.48, 0.49, 0.50, 0.51"
 Combinatorics = "1.0.2"
@@ -31,6 +37,7 @@ HypergeometricFunctions = "0.3.28"
 Nemo = "0.51, 0.52, 0.53, 0.54, 0.55, 0.56, 0.57"
 PolyLog = "2.6.0"
 PrecompileTools = "1.2.1"
+RischIntegrate = "1.6"
 SpecialFunctions = "2"
 SymbolicUtils = "4.27"
 Symbolics = "7"
