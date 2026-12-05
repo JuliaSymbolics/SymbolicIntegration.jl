@@ -619,6 +619,28 @@ end
 
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
 
+const _RISCH_SCALAR_OPERATIONS = (
+    +, -, *, /, ^, abs, sqrt, exp, log,
+    sin, cos, tan, csc, sec, cot, asin, acos, atan,
+    sinh, cosh, tanh, csch, sech, coth,
+)
+
+function _risch_independent(f, x)
+    isequal(f, x) && return false
+    if SymbolicUtils.isconst(f)
+        value = unwrap_const(f)
+        return value isa Union{BigInt, BigFloat, Rational{BigInt}} ||
+            (value isa Real && isbits(value))
+    end
+    SymbolicUtils.symtype(f) <: Real || return false
+    SymbolicUtils.issym(f) && return true
+    iscall(f) && !SymbolicUtils.isarrayop(f) || return false
+    # Only traverse operations whose arguments account for all symbolic state.
+    op = operation(f)
+    return any(candidate -> op === candidate, _RISCH_SCALAR_OPERATIONS) &&
+        all(arg -> _risch_independent(arg, x), arguments(f))
+end
+
 """
     integrate(f, x; kwargs...)
 
@@ -653,12 +675,11 @@ integrate(log(x), x)  # -x + x*log(x)
 ```
 """
 function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
-    if isempty(Symbolics.get_variables(f, [Symbolics.unwrap(x)]))
+    f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
+    if SymbolicUtils.issym(x_symbolic) && _risch_independent(f_symbolic, x_symbolic)
         return f * x
     end
-    # Extract SymbolicUtils expressions from Symbolics.Num wrappers
-    result_symbolic = integrate_risch(f.val, x.val; kwargs...)
-    # Wrap result back in Symbolics.Num
+    result_symbolic = integrate_risch(f_symbolic, x_symbolic; kwargs...)
     return Symbolics.Num(result_symbolic)
 end
 
