@@ -121,3 +121,129 @@ end
         end
     end
 end
+
+# Checks `F' == f` with 256-bit arguments, away from the roots of the affine factors.
+function antiderivative_matches(F, f, x; rtol)
+    df = Symbolics.build_function(expand_derivatives(Differential(x)(F)), x; expression = Val(false))
+    ff = Symbolics.build_function(f, x; expression = Val(false))
+    return setprecision(BigFloat, 256) do
+        all((big"-0.7", big"0.25", big"1.5", big"3.5")) do point
+            isapprox(df(point), ff(point); rtol, atol = 0)
+        end
+    end
+end
+
+@testset "Mixed-type affine proportionality" begin
+    @variables x a b w[1:2]
+    unwrap = Symbolics.unwrap
+    pair(u, v) = SymbolicIntegration.linear_pair(unwrap(u), unwrap(v), unwrap(x))
+    k, c = Int64(1) << 40, Int64(1) << 24
+    h = Int64(1) << 32
+
+    @testset "$T slope, $W partner" for (T, s) in (
+                (Float16, 12), (Float32, 40), (Float64, 60), (BigFloat, 100),
+            ),
+            (W, t) in (
+                (Int16, 12), (Int64, 24), (UInt64, 56), (Int128, 100), (UInt128, 100),
+                (BigInt, 200), (Rational{Int64}, 56), (Float32, 24), (Float64, 53),
+            )
+        large, other = Int128(1) << s, W(big(2)^t)
+        # `other + 1`, or the next value up where `W` cannot hold that.
+        near = W(big(2)^t + (W <: AbstractFloat ? big(2)^(t - precision(W) + 1) : 1))
+        for scale in (1, a)
+            u = large * scale * x + T(large) * scale
+            @test !pair(u, other * x + near)
+            @test !pair(other * x + near, u)
+            @test pair(u, other * x + other)
+            @test pair(other * x + other, u)
+        end
+    end
+
+    cases = (
+        # rounding or wraparound while expanding
+        (2.0^53 * (x + 1.0) + 1.0 * x, (2.0^53 + 1) * x + 2.0^53, false),
+        (h * (h * x + 1), x + 1, false),
+        (h * (h * x + h), x + 1, true),
+        (0.1 * (3x + 9), x + 3, true),
+        (0.1 * (3x + 10), x + 3, false),
+        # equal only after rounding a cross-product
+        (0.30000000000000004x + 0.9, 3x + 9, false),
+        (x / 3.0 + 1 / 3, x + 1, false),
+        (k * x + Float32(k), c * x + (c + 1), false),
+        (big"0.1" * x + big"0.3", x + 3, false),
+        (big"0.5" * x + big"1.5", x + 3, true),
+        # symbolic and opaque coefficients
+        (k * a * x + Float32(k) * a, c * x + (c + 1), false),
+        (0.1 * a * x + 0.3 * a, x + 3, false),
+        (0.5 * a * x + 1.5 * a, x + 3, true),
+        (π * x + π, x + 1, true),
+        (π * x + Float64(π), x + 1, false),
+        (2.0 * π * x + 2.0 * π, x + 1, true),
+        (ℯ * a * x + ℯ * b, a * x + b, true),
+        (sqrt(a) * sqrt(a) * x + a, x + 1, true),
+        ((sin(a)^2 + cos(a)^2) * x + 1, x + 1, true),
+        (sin(0.5a) * x + sin(0.5a), x + 1, true),
+        (a^(1 // 2) * x + 1, a * x + a^(1 // 2), true),
+        (a^b * x + a^b, x + 1, true),
+        (abs(a) * x + abs(a), 2x + 2, true),
+        (w[1] * x + w[1], x + 1, true),
+        (w[1] * x + w[2], x + 1, false),
+        ((a * x + 1) / b, a * x + 1, true),
+        # not finite or not linear
+        (NaN * x + 1, x + 1, false),
+        (Inf * x + 1, x + 1, false),
+        (x + Inf, x + Inf, false),
+        (abs(x) + x, x + 1, false),
+        (x, abs(2.0^53 * (x + 1.0) + x) + x, false),
+    )
+    @testset "$u, $v" for (u, v, expected) in cases
+        @test pair(u, v) == expected
+    end
+
+    rule = SymbolicIntegration.RULES[findfirst(==("1_1_3_2_117"), SymbolicIntegration.IDENTIFIERS)]
+    for T in (Float32, Float64)
+        u = k * x + T(k)
+        f = u / (4 + (c * x + (c + 1))^2)
+        @test SymbolicIntegration.rule3(rule, unwrap(f), unwrap(x)) === nothing
+        @test SymbolicIntegration.rule3(rule, unwrap(u / (4 + (c * x + c)^2)), unwrap(x)) !== nothing
+    end
+
+    forms = (
+        (u, v) -> u / (4 + v^2),
+        (u, v) -> u / ((1 + v^2) * (4 + v^2)),
+        (u, v) -> u * (1 + v^2) * (4 + v^2) / (9 + v^2),
+        (u, v) -> u^2 / (v^2 + v^3),
+    )
+    rejected = (
+        (k * x + Float32(k), c * x + (c + 1)),
+        (k * x + Float64(k), c * x + (c + 1)),
+        (0.3x + 0.7, 3x + 9),
+        (0.30000000000000004x + 0.9, 3x + 9),
+        (big"0.1" * x + big"0.3", x + 3),
+        (4x - 12, x - 2),
+    )
+    @testset "rule-based form $i of $u, $v" for (u, v) in rejected, (i, form) in enumerate(forms)
+        f = form(u, v)
+        F = integrate(f, x, RuleBasedMethod())
+        @test occursin("∫", string(F)) || antiderivative_matches(F, f, x; rtol = 1.0e-10)
+    end
+
+    solved = (
+        (k * x + Float32(k), c * x + c),
+        (0.5x + 1.5, x + 3),
+        (6x + 3, 4x + 2),
+    )
+    @testset "integrate form $i of $u, $v" for (u, v) in solved, (i, form) in enumerate(forms)
+        f = form(u, v)
+        for method in ((RuleBasedMethod(),), ())
+            F = integrate(f, x, method...)
+            @test !occursin("∫", string(F))
+            @test antiderivative_matches(F, f, x; rtol = 1.0e-10)
+        end
+    end
+
+    f = (4x - 12) / (4 + (x - 2)^2)
+    F = integrate(f, x)
+    @test !occursin("∫", string(F))
+    @test antiderivative_matches(F, f, x; rtol = 1.0e-10)
+end

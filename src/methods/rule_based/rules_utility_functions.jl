@@ -944,51 +944,71 @@ function together(expr)
 end
 
 
-const ExactAffineCoefficient = Union{Integer, Rational}
+# Numbers whose value `Rational{BigInt}` holds exactly.
+const ExactlyConvertibleNumber = Union{Integer, Rational, Float16, Float32, Float64, BigFloat}
 
-affine_arithmetic_call(c) = iscall(c) && operation(c) in (+, -, *, /, ^)
+# `simplify` can use identities such as sin^2 + cos^2 = 1 inside these calls.
+const AFFINE_IDENTITY_FUNCTIONS = (
+    exp, log, sqrt, sin, cos, tan, cot, sec, csc, sinh, cosh, tanh, coth, sech, csch,
+)
 
-function has_inexact_affine_constant(c)
-    value = SymbolicUtils.unwrap_const(c)
-    value isa Number && return !(value isa ExactAffineCoefficient)
-    return affine_arithmetic_call(c) && any(has_inexact_affine_constant, arguments(c))
-end
-
-function widen_affine_coefficient(c)
-    value = SymbolicUtils.unwrap_const(c)
-    value isa ExactAffineCoefficient && return big(value)
-    affine_arithmetic_call(c) || return c
-    return operation(c)(map(widen_affine_coefficient, arguments(c))...)
-end
-
-function affine_cross_product(a, b)
-    if has_inexact_affine_constant(a) || has_inexact_affine_constant(b)
-        return a * b
+# Rewrite `u` so that later arithmetic on it cannot round or overflow: finite numbers become
+# exact rationals, and terms that could be evaluated numerically become symbols stored in
+# `atoms`. Return `nothing` for a non-finite or undefined constant, and for a term in `x`
+# that cannot be rewritten.
+function exact_affine_expression(u, x, atoms)
+    value = SymbolicUtils.unwrap_const(u)
+    if value isa Union{ExactlyConvertibleNumber, Complex{<:ExactlyConvertibleNumber}}
+        isfinite(value) || return nothing
+        return value isa Complex ? Complex{Rational{BigInt}}(value) : Rational{BigInt}(value)
     end
-    return widen_affine_coefficient(a) * widen_affine_coefficient(b)
+    atom(key) = get!(atoms, key) do
+        SymbolicUtils.unwrap(Symbolics.variable(gensym(:affine_atom)))
+    end
+    value isa Number && return atom(value)
+    iscall(value) || return value
+
+    op = operation(value)
+    if !(op in (+, -, *, /, ^) || op in AFFINE_IDENTITY_FUNCTIONS)
+        return contains_var(value, x) ? nothing : atom(value)
+    end
+    args = Any[exact_affine_expression(a, x, atoms) for a in arguments(value)]
+    any(isnothing, args) && return nothing
+    if op === /
+        args[2] isa Number && iszero(args[2]) && return nothing
+    elseif op === ^
+        base, power = args
+        if power isa Rational && isone(denominator(power)) &&
+                typemin(Int) <= numerator(power) <= typemax(Int)
+            args[2] = power = Int(numerator(power))
+        end
+        if base isa Number
+            power isa Int || return contains_var(value, x) ? nothing : atom((^, base, power))
+            return iszero(base) && power < 0 ? nothing : base^power
+        end
+    end
+    return maketerm(typeof(value), op, args, metadata(value))
+end
+
+# Slope and intercept of `u` in exact arithmetic, or `nothing` if `u` is not linear in `x`.
+function exact_affine_coefficients(u, x, atoms)
+    exact = exact_affine_expression(u, x, atoms)
+    (exact === nothing || exact isa Number || eq(exact, x)) && return nothing
+    slope, intercept, islinear = Symbolics.linear_expansion(simplify(exact; expand = true), x)
+    islinear && !eq(slope, 0) || return nothing
+    return map(SymbolicUtils.unwrap_const ∘ SymbolicUtils.unwrap, (slope, intercept))
 end
 
 # LinearPairQ[u,v,x] returns True iff u and v are linear not equal x but u/v is a constant wrt x.
 function linear_pair(u, v, x)
-    slope_u, intercept_u, linear_u = Symbolics.linear_expansion(simplify(u; expand = true), x)
-    linear_u && !eq(slope_u, 0) || return false
-    slope_v, intercept_v, linear_v = Symbolics.linear_expansion(simplify(v; expand = true), x)
-    linear_v && !eq(slope_v, 0) && !eq(u, x) && !eq(v, x) || return false
-
-    coefficients = map(
-        SymbolicUtils.unwrap_const ∘ SymbolicUtils.unwrap, (slope_u, intercept_u, slope_v, intercept_v)
-    )
-    a, b, c, d = coefficients
-    left = affine_cross_product(a, d)
-    right = affine_cross_product(b, c)
-    # Floating-point comparisons use the promotion type of the input coefficients.
-    if all(coefficient -> coefficient isa Real, coefficients)
-        float_type = promote_type(map(typeof, coefficients)...)
-        if float_type <: AbstractFloat
-            return eq(convert(float_type, left), convert(float_type, right))
-        end
-    end
-    return eq(left, right)
+    u, v, x = map(SymbolicUtils.unwrap, (u, v, x))
+    atoms = Dict{Any, Any}()
+    coefficients_u = exact_affine_coefficients(u, x, atoms)
+    coefficients_u === nothing && return false
+    coefficients_v = exact_affine_coefficients(v, x, atoms)
+    coefficients_v === nothing && return false
+    (a, b), (c, d) = coefficients_u, coefficients_v
+    return symbolic_iszero(simplify(a * d - b * c; expand = true))
 end
 
 # returns true if u is a algebraic function of x
