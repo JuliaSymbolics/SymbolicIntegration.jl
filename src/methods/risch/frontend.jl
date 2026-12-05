@@ -653,7 +653,7 @@ function _risch_exact_arithmetic(f)
     if SymbolicUtils.isconst(f)
         return unwrap_const(f) isa Union{Integer, Rational}
     end
-    iscall(f) || return !(SymbolicUtils.symtype(f) <: AbstractFloat)
+    iscall(f) || return SymbolicUtils.symtype(f) <: Union{Integer, Rational}
 
     op = operation(f)
     args = arguments(f)

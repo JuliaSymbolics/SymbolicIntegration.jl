@@ -21,9 +21,6 @@ end
         ("unsigned integer", Num(UInt(2)), 2, 2),
         ("unsigned rational", Num(UInt(1) // UInt(3)), 2, 1 // 3),
         ("unsigned sum", Num(term(+, UInt(2), UInt(3); type = Real)), 2, 5),
-        ("unsigned symbolic product", UInt(2) * a, 2, 16),
-        ("unsigned symbolic sum", a + UInt(2), 2, 10),
-        ("unsigned rational product", Num(term(*, UInt(2) // UInt(3), a + UInt(2); type = Real)), 2, 20 // 3),
         ("nested unsigned rational division", Num(term(/, unsigned_sum, 2; type = Real)), 2, 1 // 3),
         ("narrow signed integer", Num(Int8(100)), typemax(Int), 100),
         ("narrow signed rational", Num(Int8(101) // Int8(3)), typemax(Int), 101 // 3),
@@ -79,6 +76,23 @@ end
             @test isequal(evaluate(derivative), expected)
             @test typeof(evaluate(derivative)) === typeof(expected)
             @test isequal(evaluate(result), expected * 2)
+        end
+    end
+end
+
+@testset "Risch untyped coefficient substitution" begin
+    @variables x a
+    cases = (
+        (2049 - a, Float16(2048), 2049 - Float16(2048)),
+        (1 + a, Float32(0.1), 1 + Float32(0.1)),
+    )
+    for (f, parameter, expected) in cases, catch_errors in (true, false)
+        @testset "$f, catch_errors=$catch_errors" begin
+            at = Dict{Num, Real}(a => parameter, x => 2)
+            result = integrate(f, x, RischMethod(; catch_errors))
+            derivative = expand_derivatives(Differential(x)(result))
+            @test Symbolics.value(substitute(derivative, at)) === expected
+            @test Symbolics.value(substitute(result, at)) === expected * 2
         end
     end
 end
