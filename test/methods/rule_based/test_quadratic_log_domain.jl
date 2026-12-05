@@ -93,3 +93,44 @@ end
         end
     end
 end
+
+@testset "Binomial logarithm coefficient and exponent types" begin
+    @variables x
+    exact(v) = v isa Rational ? big(numerator(v)) // big(denominator(v)) : big(v)
+    # (a, b, n) in the integrand x^(n - 1) / (a + b * x^n)
+    negated = (
+        (-1, -1, Int8(4)),
+        (-1, -1, UInt8(4)),
+        (-1, Int8(-100), 4),
+        (-1, Int64(-2)^61, 4),
+        (-1, -3_000_000_000_000_000_000, big(4)),
+        (-1, big(-1), UInt64(4)),
+        (-1, Int128(-1), UInt64(4)),
+        (-3 // 2, -5 // 3, 4),
+    )
+    declined = (
+        (-1, -1, UInt64(4)),
+        (-1, -1, UInt128(4)),
+        (-1, -3_000_000_000_000_000_000, 4),
+        (-1, Int64(-2)^61 - 1, 4),
+        (-1, typemin(Int64), big(4)),
+        (typemin(Int64), -1, 4),
+        (typemin(Int64), big(-1), 4),
+    )
+    for (cases, negate) in ((negated, true), (declined, false)), (a, b, n) in cases
+        @test SymbolicIntegration.negative_definite_binomial(a, b, n) == negate
+        q = a + b * x^n
+        integrand = x^(n - one(n)) / q
+        for method in (nothing, RuleBasedMethod())
+            result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+            if negate
+                f = Symbolics.build_function(result, x; expression = Val(false))
+                for point in big.((-2, 0, 2))
+                    @test f(point) ≈ log(-exact(a) - exact(b) * point^4) / (exact(b) * big(n))
+                end
+            else
+                @test isequal(result, log(q) / (b * n))
+            end
+        end
+    end
+end

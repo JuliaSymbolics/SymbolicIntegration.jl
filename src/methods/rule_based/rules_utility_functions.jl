@@ -70,7 +70,9 @@ function negative_definite_binomial(a, b, n)
     a, b, n = map(SymbolicUtils.unwrap_const, (a, b, n))
     n isa Integer && !(n isa Bool) && n > 2 && iseven(n) || return false
     all(v -> v isa Union{Integer, Rational}, (a, b)) || return false
-    return negative_definite_quadratic(a, 0, b)
+    negative_definite_quadratic(a, 0, b) || return false
+    # `-a`, `-b` and the rule's divisor `b * n` wrap for some machine types
+    return all(v -> -numerator(v) > 0, (a, b)) && b * n == Rational{BigInt}(b) * n
 end
 
 function negative_definite_composed_quadratic(q, x)
