@@ -89,6 +89,31 @@ const GENERIC_POINTS = ((0.3, 2.0, 3.0, 5.0), (3.7, -2.0, -1.5, 0.25), (0.45, 1.
     end
 end
 
+@testset "Risch symbolic parameter shapes with outer factors" begin
+    @variables x a b c
+    points = (GENERIC_POINTS..., (2.0, 3.0, 1.0, 2.0))
+    outer = (g -> a * g, g -> g / a, g -> a * g / b, g -> a^2 / (3b) * g, g -> 2g, g -> g / 2)
+    sums = (
+        c * x^2 + b * x, x + 1 / (x + b), 1 / (x + b) + 1 / (x - b), b + 1 / (x + c),
+        x^4 / b + c / (2x + b), c / (x + b)^2 + x^3, 1 / x + b * x,
+    )
+    single_terms = (1 / (x + b), c / (2x + b), 1 / (x + b)^2)
+    calls = (
+        c * exp(2x + b), c * tan(x + b), c * atan(x + b) / (1 + (x + b)^2),
+        c * exp(x) / (b + 2 * exp(x)),
+    )
+    for g in (sums..., single_terms..., calls...), w in outer
+        @testset "$(w(g))" check_primitive(w(g), x, a, b, c, points)
+    end
+    for g in single_terms, f in (x^3 + a * g, x^3 + g / a, c * (x^3 + a * g))
+        @testset "$f" check_primitive(f, x, a, b, c, points)
+    end
+    # A sum below the outer factor, or another shape, as a term of a sum is unsupported.
+    for g in (sums..., calls...), f in (x^3 + a * g, x^3 + g / a)
+        @testset "$f" check_declined(f, x)
+    end
+end
+
 @testset "Risch symbolic parameters in Float64" begin
     @variables x a b c
     near = 2.0^-14

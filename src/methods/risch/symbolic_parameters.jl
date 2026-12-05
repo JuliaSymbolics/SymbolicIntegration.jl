@@ -104,12 +104,16 @@ function rational_term((num, den), x)
     return 1 <= n <= 2 && is_affine(base, x) ? (only(den), n) : nothing
 end
 
-function is_rational_shape((num, den), x)
-    terms = if isempty(den) && length(num) == 1 && iscall(only(num)) && operation(only(num)) === (+)
-        [split_factors(t, x) for t in arguments(only(num))]
-    else
-        [(num, den)]
+# Split summands of a sum, which may have an outer monomial factor or divisor.
+function rational_summands((num, den), x)
+    if isempty(den) && length(num) == 1 && iscall(only(num)) && operation(only(num)) === (+)
+        return [split_factors(t, x) for t in arguments(only(num))]
     end
+    return [(num, den)]
+end
+
+function is_rational_shape(factors, x)
+    terms = rational_summands(factors, x)
     any(isnothing, terms) && return false
     parts = [rational_term(t, x) for t in terms]
     any(isnothing, parts) && return false
@@ -213,7 +217,10 @@ function require_existing_singularities(p, input_domain)
 end
 
 # Pole bases and exponential quotient denominators as written in the integrand `f`.
-source_denominators(f, x) = [first(power_base(d)) for t in terms_of(unwrap_const(f)) for d in split_factors(t, x)[2]]
+function source_denominators(f, x)
+    summands = rational_summands(split_factors(f, x), x)
+    return [first(power_base(d)) for (_, den) in summands for d in den]
+end
 
 # One logarithm per irreducible factor keeps products of nearby poles unexpanded. Each factor is
 # written as the integrand denominator it equals up to a constant; only the parameter-free

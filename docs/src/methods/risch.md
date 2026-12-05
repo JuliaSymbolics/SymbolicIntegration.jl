@@ -165,6 +165,11 @@ In addition:
 - the expression has at most 64 nodes, counting a power as repeated
   multiplication.
 
+A whole shape may be multiplied or divided by monomials, as in
+`a*(x + 1/(x + b))`. A term of a sum may not itself be a multiplied or divided
+sum, as in `x^3 + a*(x + 1/(x + b))`, and the shapes after the first row cannot
+be terms of a sum.
+
 The shape is read from the expression tree as written, after the automatic
 simplification of Symbolics. Each logarithm takes a denominator of the
 integrand as written, without clearing parameter denominators.

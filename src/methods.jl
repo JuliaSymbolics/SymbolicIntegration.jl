@@ -71,6 +71,9 @@ quotients and integer powers of parameters and numeric literals.
 - `c * atan(u) / (1 + u^2)`.
 - `c * exp(u) / (b + d * exp(u))`.
 
+A whole shape may be multiplied or divided by monomials. A term of a sum may not
+itself be a multiplied or divided sum, and only the first shape is a sum.
+
 At most three real scalar parameters, none named like `t1`, and a small
 expression are accepted. See the Risch manual page for the exact limits. Every
 other input with parameters is unsupported.
