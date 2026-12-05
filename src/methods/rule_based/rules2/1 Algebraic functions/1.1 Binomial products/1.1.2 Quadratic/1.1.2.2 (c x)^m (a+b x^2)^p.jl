@@ -5,7 +5,7 @@ file_rules = [
         "1_1_2_2_1",
         :((~x) / ((~a) + (~!b) * (~x)^2)) => :(
             !contains_var((~a), (~b), (~x)) ?
-                log((~a) + (~b) * (~x)^2) ⨸ (2 * (~b)) : nothing
+                log(negative_definite_quadratic((~a), 0, (~b)) ? -((~a) + (~b) * (~x)^2) : ((~a) + (~b) * (~x)^2)) ⨸ (2 * (~b)) : nothing
         ),
     )
 

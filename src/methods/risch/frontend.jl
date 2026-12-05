@@ -255,19 +255,21 @@ function subst_tower(p::P, vars::Vector) where
     return subst_tower(p, vars, h)
 end
 
-function subst_tower(t::IdTerm, subs::Vector)
+function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
 
-function subst_tower(t::FunctionTerm, subs::Vector)
-    return subst_tower(t.coeff, subs) * t.op(subst_tower(t.arg, subs))
+function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
+    arg = subst_tower(t.arg, subs)
+    real_logs && t.op === log && (arg = abs(arg))
+    return subst_tower(t.coeff, subs) * t.op(arg)
 end
 
-function subst_tower(ts::Vector{Term}, subs::Vector)
+function subst_tower(ts::Vector{Term}, subs::Vector; real_logs::Bool = false)
     if isempty(ts)
         return 0
     end
-    return sum([subst_tower(t, subs) for t in ts])
+    return sum([subst_tower(t, subs, real_logs) for t in ts])
 end
 
 struct UpdatedArgList <: Exception end
@@ -663,12 +665,98 @@ end
 
 struct AlgebraicNumbersInvolved <: Exception end
 
+function collect_radicals!(radicals, f, x)
+    f = unwrap_const(f)
+    f isa Union{Integer, Rational} && return isfinite(f)
+    isequal(f, x) && return true
+    iscall(f) || return false
+    op, args = operation(f), arguments(f)
+    if op in (+, *, /)
+        return all(arg -> collect_radicals!(radicals, arg, x), args)
+    end
+    exponent = if op === (^)
+        value = unwrap_const(args[2])
+        value isa Integer && return collect_radicals!(radicals, args[1], x)
+        value
+    elseif op === sqrt
+        1 // 2
+    elseif op === cbrt
+        1 // 3
+    else
+        return false
+    end
+    radicals === nothing && return false
+    exponent isa Rational && isfinite(exponent) || return false
+    base = args[1]
+    collect_radicals!(nothing, base, x) || return false
+    radicals[f] = (base, exponent)
+    return true
+end
+
+function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
+    radicand, _ = first(values(radicals))
+    affine = Symbolics.linear_expansion(radicand, x)
+    slope, intercept, linear = affine
+    a, b = unwrap_const(slope), unwrap_const(intercept)
+    linear && a isa Union{Integer, Rational} && b isa Union{Integer, Rational} || return nothing
+    isfinite(a) && isfinite(b) && !iszero(a) || return nothing
+
+    q = foldl(lcm, (denominator(exponent) for (_, exponent) in values(radicals)))
+    q <= typemax(Int) || return nothing
+    q = Int(q)
+    a, b = Rational{BigInt}(a), Rational{BigInt}(b)
+    # The substitution is simultaneous, so x can also name the new variable.
+    replacements = Dict(x => (x^q - b) / a)
+    for (radical, (base, exponent)) in radicals
+        if !isequal(base, radicand) && !isequal(Symbolics.linear_expansion(base, x), affine)
+            return nothing
+        end
+        power = numerator(q * exponent)
+        -typemax(Int) <= power <= typemax(Int) || return nothing
+        replacements[radical] = x^Int(power)
+    end
+    transformed = substitute(f, replacements; fold = Val(true)) * (q / a) * x^(q - 1)
+    _, u = polynomial_ring(Nemo.QQ, :u)
+    rational = transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
+
+    root = if q == 2
+        sqrt(radicand)
+    elseif q == 3
+        cbrt(radicand)
+    elseif isodd(q)
+        sign(radicand) * abs(radicand)^(1 // q)
+    else
+        radicand^(1 // q)
+    end
+    integral = IntegrateRationalFunction(rational; max_residue_degree)
+    return subst_tower(integral, [root]; real_logs = true)
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
-        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
+        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
+        max_radical_residue_degree::Integer = 4
     )
     return try
-        p, funs, vars, args = analyze_expr(f, x)
+        p, funs, vars, args = try
+            analyze_expr(f, x)
+        catch e
+            e isa NotImplementedError || rethrow()
+            result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            result === nothing && rethrow()
+            return result
+        end
         if useQQBar
             F = Nemo.QQBar
         else
@@ -707,7 +795,8 @@ function integrate_risch(
                 return integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
-                    catchAlgorithmFailedError = catchAlgorithmFailedError
+                    catchAlgorithmFailedError = catchAlgorithmFailedError,
+                    max_radical_residue_degree = max_radical_residue_degree
                 )
             end
             rethrow(e)
