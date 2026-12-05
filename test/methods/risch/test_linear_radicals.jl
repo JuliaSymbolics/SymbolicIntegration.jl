@@ -38,7 +38,7 @@
     end
 
     @testset "Outside the rationalizing substitution" begin
-        for integrand in (sqrt(1 + x^2), sqrt(1 + x) + cbrt(2 + x), exp(sqrt(x)), sqrt(exp(x)), sqrt(1 + x + y))
+        for integrand in (sqrt(1 + x) + cbrt(2 + x), exp(sqrt(x)), sqrt(exp(x)), sqrt(1 + x + y))
             @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
             @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, RischMethod())))
         end

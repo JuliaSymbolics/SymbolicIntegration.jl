@@ -14,6 +14,7 @@
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](#radicals-of-one-linear-radicand)
+    - [Square Roots of One Quadratic Radicand](#square-roots-of-one-quadratic-radicand)
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -158,6 +159,29 @@ open intervals away from the radicand's zero and poles, where the integrand
 and antiderivative are defined. Each interval can have its own integration
 constant.
 
+### Square Roots of One Quadratic Radicand
+
+`RischMethod` uses Euler substitutions for rational expressions in `x` and
+`sqrt(a*x^2 + b*x + c)` with rational coefficients. Exact half-integer
+powers of the same radicand are also supported.
+
+```julia
+integrate(1 / sqrt(x^2 + 1), x, RischMethod())
+integrate(1 / sqrt(x^2 - 1), x, RischMethod())
+```
+
+For a positive leading coefficient, the substitution applies on the whole
+real line or on both outer intervals of the radicand, according to its
+discriminant. For a negative leading coefficient, it applies on the
+bounded interval between distinct real roots. A quadratic with a repeated
+root and a positive leading coefficient uses the absolute value of a linear
+factor, with the integration constants matched at the root when the
+integrand is regular there. Each connected component separated by a pole
+or an interval with negative radicand can have its own integration constant.
+
+Quadratics with no open real domain, distinct radicands, and powers with
+denominators other than two are outside these substitutions.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -183,7 +207,7 @@ integrate(tan(x), x)            # Uses differential field extension
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
+- **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 
@@ -441,6 +465,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- No general algebraic functions beyond radicals of one linear radicand
+- Algebraic coverage is limited to the linear and quadratic substitutions described above
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms

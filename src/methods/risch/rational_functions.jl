@@ -216,11 +216,12 @@ function rationalize_if_possible(f::PolyRingElem{QQBarFieldElem})
     end
 end
 
-function Eval(t::SumOfLogTerms; real_output::Bool = true)
+function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool = false)
     var = string(symbols(parent(t.S))[1])
     F = base_ring(t.R)
     as = roots(t.R)
-    if length(as) == degree(t.R)
+    all_roots = length(as) == degree(t.R)
+    if all_roots && (!pair_conjugates || F === Nemo.QQ || all(isreal, as))
         return [
             FunctionTerm(
                 log, a, positive_constant_coefficient(
@@ -232,7 +233,7 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
 
     # Find all roots including complex ones using the proper Nemo.jl API
     QQBar = algebraic_closure(Nemo.QQ)
-    as = roots(QQBar, t.R)
+    as = all_roots ? as : roots(QQBar, t.R)
     us = real.(as)
     vs = imag.(as)
     if iszero(vs) || !real_output
@@ -288,7 +289,9 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
 end
 
 
-function IntegrateRationalFunction(f::FracElem{P}) where {T <: FieldElement, P <: PolyRingElem{T}}
+function IntegrateRationalFunction(
+        f::FracElem{P}; pair_conjugates::Bool = false
+    ) where {T <: FieldElement, P <: PolyRingElem{T}}
     # See Bronstein's book, Section 2.5, p. 52
     g, h = HermiteReduce(numerator(f), denominator(f))
     Q, R = divrem(numerator(h), denominator(h))
@@ -302,7 +305,7 @@ function IntegrateRationalFunction(f::FracElem{P}) where {T <: FieldElement, P <
     end
     if !iszero(R)
         SL = IntRationalLogPart(R, denominator(h), make_monic = true, symbol = :α)
-        result = vcat(result, [Eval(h, real_output = true) for h in SL]...)
+        result = vcat(result, [Eval(h; pair_conjugates) for h in SL]...)
     end
     return result
 end
