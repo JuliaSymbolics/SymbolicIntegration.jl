@@ -139,37 +139,51 @@ integrate((x+1)/(x+2), x)       # x - log(2 + x)
 
 #### Symbolic parameters
 
-Symbols other than the integration variable are treated as real constants.
-Risch computes with exact rational functions of those parameters as
-coefficients.
+Symbols other than the integration variable are real constants, and Risch
+computes with exact rational functions of them as coefficients. This is limited
+to the shapes below, where `u` is affine in `x` with a nonzero slope and `c`, `b`, `d` are rational functions of the parameters. Slopes and offsets
+may depend on the parameters.
+
+| Shape | Notes |
+| --- | --- |
+| Sums of `c*x^n` and `c/u^n` | `n <= 4` for monomials; pole orders add up to at most 2 |
+| `c*g(u)` | `g` is `exp`, `log`, `tan`, `sinh` or `cosh` |
+| `c*atan(u)/(1 + u^2)` | |
+| `c*exp(u)/(b + d*exp(u))` | |
+
+In addition:
+
+- at most three parameters, each a real scalar symbol, and neither they nor `x`
+  named like `t1`;
+- literals are integers or rationals within the `Int32` range, or finite
+  `Float16`, `Float32` or `Float64` numbers;
+- integer powers lie between `-4` and `4`;
+- the expression has at most 64 nodes, counting a power as repeated
+  multiplication.
+
+The shape is read from the expression tree as written, after the automatic
+simplification of Symbolics.
 
 ```julia
-@variables x a
-integrate(1 / (x + a), x, RischMethod())      # log(abs(x + a))
-integrate(a * exp(a * x), x, RischMethod())  # exp(a * x), valid also at a = 0
+@variables x a b
+integrate(1 / (x + a), x, RischMethod())                          # log(abs(x + a))
+integrate(a * exp(a * x), x, RischMethod())                       # exp(a * x), valid also at a = 0
+integrate(a * cosh(a * x + b), x, RischMethod())                 # sinh(a*x + b) in exponentials
 ```
 
-The logarithm of the absolute value works on both sides of the pole. The
-method checks that the antiderivative introduces no new singularities on
-the integrand's real domain. For example, it leaves `1 / (1 + a*x)` and
-`exp(a*x)` unevaluated because their generic formulas divide by `a`,
-while the integrands are defined at `a = 0`. It also leaves
-`1 / (x^2 + a)` unevaluated because its logarithmic or arctangent form
-depends on the sign of `a`. Substituting a known parameter value before
-integration allows Risch to work with that particular integrand.
+A shape on the list can still have no answer. The method checks that the
+antiderivative introduces no new singularities on the integrand's real domain:
+it leaves `1 / (1 + a*x)^2` and `exp(a*x)` unevaluated when the generic formula
+divides by a parameter that may vanish while the integrand stays defined.
+Substituting a known parameter value before integration allows Risch to work
+with that particular integrand.
 
-Symbolic powers such as `x^a` and algebraic residue roots outside the
-parameter field are unsupported. With `catch_errors=false`, these cases and results
-that would introduce new singularities raise `NotImplementedError`.
-
-With symbolic parameters, `RischMethod` leaves products, nested calls, and
-non-unit powers of trigonometric or hyperbolic functions unevaluated,
-including in denominators. It also leaves expressions that need more than one
-tangent generator unevaluated. `sin(u)` and `cos(u)` use the generator
-`tan(u/2)`, so `a*(sin(x) + cos(x))` needs one generator while
-`a*(sin(x) + sin(4x))` needs two. With `catch_errors=false`, these inputs raise
-`NotImplementedError`. These limits belong to `RischMethod`; automatic
-selection tries the rule-based method first.
+`RischMethod` returns every other input with parameters unevaluated, and raises
+`NotImplementedError` with `catch_errors=false`. This includes `sin`, `cos` and
+the other functions not listed, sums such as `a*(sinh(x) + log(x))`, products and
+powers such as `a*exp(x)*sin(x)`, nested functions, symbolic exponents such as
+`x^a`, and quadratic denominators such as `1/(x^2 + a)`. These limits belong to `RischMethod`; automatic selection
+tries the rule-based method first.
 
 ### Exponential Functions
 ```julia

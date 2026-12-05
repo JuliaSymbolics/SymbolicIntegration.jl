@@ -1,21 +1,192 @@
-risch_parameters(f, x) = [v for v in Symbolics.get_variables(f) if SymbolicUtils.issym(v) && !isequal(v, x)]
+const PARAMETERIZED_RISCH_FUNCTIONS = (exp, log, tan, sinh, cosh)
 
-function requires_parameterized_trig_reduction(f, x)
-    return trig_order(f) > 1 && any(v -> !isequal(v, x), Symbolics.get_variables(f))
+tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
+
+# Node count with each power counted as repeated multiplication, which bounds all degrees.
+function within_size(f, budget)
+    f = unwrap_const(f)
+    budget > 0 || return -1
+    if f isa Union{Integer, Rational}
+        return abs(numerator(f)) <= typemax(Int32) && 0 < denominator(f) <= typemax(Int32) ? budget - 1 : -1
+    elseif f isa Union{Float16, Float32, Float64}
+        return isfinite(f) ? budget - 1 : -1
+    elseif SymbolicUtils.issym(f)
+        return SymbolicUtils.symtype(f) <: Real ? budget - 1 : -1
+    end
+    iscall(f) && SymbolicUtils.symtype(f) <: Real || return -1
+    op, as = operation(f), arguments(f)
+    if op === (^)
+        length(as) == 2 || return -1
+        n = unwrap_const(as[2])
+        n isa Integer && -4 <= n <= 4 || return -1
+        as = fill(as[1], max(1, abs(Int(n))))
+    elseif !(op === (+) || op === (*) || op === (/) || op === atan || any(g -> op === g, PARAMETERIZED_RISCH_FUNCTIONS))
+        return -1
+    end
+    budget -= 1
+    for a in as
+        budget = within_size(a, budget)
+        budget < 0 && return -1
+    end
+    return budget
 end
 
-function trig_order(f)
-    iscall(f) || return 0
-    op = operation(f)
-    as = arguments(f)
-    if op === (*) || op === (/)
-        return sum(trig_order, as; init = 0)
-    elseif op === (^) && length(as) == 2
-        order = trig_order(as[1])
-        exponent = unwrap_const(as[2])
-        return iszero(order) || (exponent isa Integer && (exponent == 1 || exponent == -1)) ? order : 2
+depends_on(f, x) = any(isequal(x), Symbolics.get_variables(f))
+
+# Value of an `x`-free rational expression in QQ(params), or `nothing`.
+function parameter_value(f, values)
+    f = unwrap_const(f)
+    f isa Number && !SymbolicUtils.issym(f) && !iscall(f) && return values.one * parameter_literal(f)
+    SymbolicUtils.issym(f) && return get(values.symbols, f, nothing)
+    op, as = operation(f), arguments(f)
+    vals = [parameter_value(a, values) for a in (op === (^) ? as[1:1] : as)]
+    any(isnothing, vals) && return nothing
+    op === (+) && return sum(vals)
+    op === (*) && return prod(vals)
+    if op === (/)
+        return iszero(vals[2]) ? nothing : vals[1] // vals[2]
+    elseif op === (^)
+        n = Int(unwrap_const(as[2]))
+        n >= 0 && return vals[1]^n
+        return iszero(vals[1]) ? nothing : values.one // vals[1]^(-n)
     end
-    return maximum(trig_order, as; init = 0) + any(fn -> op === fn, RISCH_TRIG_FUNCTIONS)
+    return nothing
+end
+
+# `f == coeff * prod(num) / prod(den)` with `coeff` in QQ(params) and every factor depending on `x`.
+function split_factors(f, x, values)
+    if !depends_on(f, x)
+        c = parameter_value(f, values)
+        return c === nothing ? nothing : (c, Any[], Any[])
+    end
+    f = unwrap_const(f)
+    if iscall(f) && operation(f) === (/)
+        p, q = (split_factors(a, x, values) for a in arguments(f))
+        (p === nothing || q === nothing || iszero(q[1])) && return nothing
+        return p[1] // q[1], vcat(p[2], q[3]), vcat(p[3], q[2])
+    elseif iscall(f) && operation(f) === (*)
+        c, num, den = values.one, Any[], Any[]
+        for a in arguments(f)
+            r = split_factors(a, x, values)
+            r === nothing && return nothing
+            c *= r[1]
+            append!(num, r[2])
+            append!(den, r[3])
+        end
+        return c, num, den
+    end
+    return values.one, Any[f], Any[]
+end
+
+terms_of(f) = iscall(f) && operation(f) === (+) ? arguments(f) : [f]
+
+# `c0 + c1 * x` with `c1` a nonzero element of QQ(params).
+function is_affine(u, x, values)
+    slope = zero(values.one)
+    for t in terms_of(unwrap_const(u))
+        r = split_factors(t, x, values)
+        r === nothing && return false
+        c, num, den = r
+        isempty(den) || return false
+        isempty(num) && continue
+        length(num) == 1 && isequal(only(num), x) || return false
+        slope += c
+    end
+    return !iszero(slope)
+end
+
+function affine_call(f, ops, x, values)
+    return iscall(f) && any(g -> operation(f) === g, ops) && length(arguments(f)) == 1 &&
+        is_affine(only(arguments(f)), x, values)
+end
+
+function power_base(f)
+    iscall(f) && operation(f) === (^) || return f, 1
+    base, n = arguments(f)
+    return base, Int(unwrap_const(n))
+end
+
+# Degree of the linear-factor denominator of a monomial or pole term, or `nothing`.
+function rational_term_degree((c, num, den), x, values)
+    if isempty(den)
+        degree = 0
+        for g in num
+            base, n = power_base(g)
+            isequal(base, x) && n > 0 || return nothing
+            degree += n
+        end
+        return degree <= 4 ? 0 : nothing
+    end
+    isempty(num) && length(den) == 1 || return nothing
+    base, n = power_base(only(den))
+    return 1 <= n <= 2 && is_affine(base, x, values) ? n : nothing
+end
+
+function is_rational_shape(factors, x, values)
+    c, num, den = factors
+    terms = if isempty(den) && length(num) == 1 && iscall(only(num)) && operation(only(num)) === (+)
+        [split_factors(t, x, values) for t in arguments(only(num))]
+    else
+        [factors]
+    end
+    total = 0
+    for t in terms
+        t === nothing && return false
+        degree = rational_term_degree(t, x, values)
+        degree === nothing && return false
+        total += degree
+    end
+    return total <= 2
+end
+
+# `exp(u) / (b + d * exp(u))`, where `b` may be a sum of terms.
+function is_exponential_quotient(g, h, x, values)
+    affine_call(g, (exp,), x, values) || return false
+    parts = [split_factors(t, x, values) for t in terms_of(h)]
+    any(isnothing, parts) && return false
+    dependent = filter(p -> !isempty(p[2]) || !isempty(p[3]), parts)
+    length(dependent) == 1 && length(parts) > 1 || return false
+    c, num, den = only(dependent)
+    return !iszero(c) && isempty(den) && length(num) == 1 && isequal(only(num), g)
+end
+
+function is_supported_shape(f, x, values)
+    factors = split_factors(f, x, values)
+    factors === nothing && return false
+    is_rational_shape(factors, x, values) && return true
+    _, num, den = factors
+    if isempty(den) && length(num) == 1
+        return affine_call(only(num), PARAMETERIZED_RISCH_FUNCTIONS, x, values)
+    elseif length(num) == 1 && length(den) == 1
+        g, h = only(num), only(den)
+        if iscall(g) && operation(g) === atan && length(arguments(g)) == 1
+            u = only(arguments(g))
+            return is_affine(u, x, values) && isequal(h, 1 + u^2)
+        end
+        return is_exponential_quotient(g, h, x, values)
+    end
+    return false
+end
+
+"""
+    supported_parameters(f, x)
+
+Return the symbolic parameters of `f` if `f` has one of the shapes that Risch
+integrates over the parameter field, and an empty tuple otherwise.
+"""
+function supported_parameters(f, x)
+    params = [v for v in Symbolics.get_variables(f) if !isequal(v, x)]
+    1 <= length(params) <= 3 || return ()
+    # Names of the form `t1` belong to the tower generators.
+    all(
+        v -> SymbolicUtils.issym(v) && SymbolicUtils.symtype(v) <: Real && !occursin(r"^t\d+$", string(v)),
+        [params; x]
+    ) || return ()
+    within_size(f, 64) < 0 && return ()
+    C, gens = polynomial_ring(Nemo.QQ, [Symbol(:p, i) for i in eachindex(params)])
+    F = fraction_field(C)
+    values = (one = one(F), symbols = Dict(zip(params, F.(gens))))
+    return is_supported_shape(f, x, values) ? params : ()
 end
 
 parameter_literal(x::Union{Integer, Rational}) = x
@@ -78,33 +249,11 @@ function parameter_log(p, vars, input_domain, height)
     return log(abs(mpoly_to_symbolic(primitive_part, vars)))
 end
 
-function exponential_first_order(ops, vars, args)
-    pending = collect(2:length(vars))
-    unresolved = Set(vars[pending])
-    dependencies = Symbolics.get_variables.(args)
-    order = [1]
-    while !isempty(pending)
-        next_exp = findfirst(i -> ops[i - 1] == exp && isdisjoint(dependencies[i], unresolved), pending)
-        j = isnothing(next_exp) ? firstindex(pending) : next_exp
-        i = pending[j]
-        push!(order, i)
-        delete!(unresolved, vars[i])
-        deleteat!(pending, j)
-    end
-    return order
-end
-
 function integrate_symbolic_parameters(p, funs, vars, args, params)
+    # Rewriting a supported shape must leave a single tower generator.
     ops = operation.(funs[2:end])
-    # Coupled tangent reduction exhausts memory over a parameter field.
-    count(==(tan), ops) > 1 &&
-        throw(NotImplementedError("Risch integration with symbolic parameters supports at most one tangent generator"))
-    if exp in ops && tan in ops
-        # Use tangent reduction for independent exponential and tangent generators.
-        order = exponential_first_order(ops, vars, args)
-        funs, vars, args = funs[order], vars[order], args[order]
-        ops = ops[order[2:end] .- 1]
-    end
+    length(ops) <= 1 ||
+        throw(NotImplementedError("Risch integration with symbolic parameters could not merge the tower generators"))
     param_names = [Symbol(:p, i) for i in eachindex(params)]
     C, cs = polynomial_ring(Nemo.QQ, param_names)
     F = fraction_field(C)
@@ -119,7 +268,12 @@ function integrate_symbolic_parameters(p, funs, vars, args, params)
     append!(terms, [FunctionTerm(op, 1, a) for (op, a) in zip(ops, args_mpoly[2:end])])
     _, tower, D = TowerOfDifferentialFields(terms)
     integrand = as_fraction(p)
-    g, _, success = Integrate(transform_mpoly_to_tower(integrand, tower), D)
+    g, _, success = try
+        Integrate(transform_mpoly_to_tower(integrand, tower), D)
+    catch e
+        e isa AlgebraicNumbersInvolved || rethrow()
+        throw(NotImplementedError("Risch integration requires algebraic roots over the symbolic parameter field"))
+    end
     success > 0 || throw(NotImplementedError("Risch could not integrate the symbolic parameter expression"))
 
     # Clearing tower denominators over QQ keeps parameter factors visible at specialization.

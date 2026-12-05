@@ -25,22 +25,3 @@ using SymbolicUtils
         end
     end
 end
-
-@testset "[Risch] Empty constant sum with symbolic parameters" begin
-    @variables x a b
-    cancelled = (a + b)^2 - a^2 - 2a * b - b^2
-    f = log(x^4 + 1 / x^4)
-    for integrand in (a * f, f + cancelled)
-        @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
-        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
-    end
-
-    for catch_errors in (true, false)
-        method = RischMethod(; catch_errors)
-        @test iszero(integrate(cancelled, x, method))
-        result = integrate(a * x + cancelled, x, method)
-        @test isequal(result, a * x^2 / 2)
-    end
-    result = integrate(a * x + cancelled, x)
-    @test iszero(simplify(Symbolics.derivative(result, x) - a * x; expand = true))
-end

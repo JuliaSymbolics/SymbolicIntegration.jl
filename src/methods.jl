@@ -59,6 +59,22 @@ abstract type AbstractIntegrationMethod end
 
 Configure the Risch algorithm for symbolic integration of elementary functions.
 
+# Symbolic parameters
+
+Symbols other than the integration variable are supported only in the shapes
+below. `u` is affine in the integration variable with a nonzero slope,
+and `c`, `b`, `d` are rational functions of the parameters.
+
+- Sums of monomials `c * x^n` with `n <= 4` and poles `c / u^n`, where the pole
+  orders add up to at most 2.
+- `c * g(u)` for `g` in `exp`, `log`, `tan`, `sinh`, `cosh`.
+- `c * atan(u) / (1 + u^2)`.
+- `c * exp(u) / (b + d * exp(u))`.
+
+At most three real scalar parameters, none named like `t1`, and a small
+expression are accepted. See the Risch manual page for the exact limits. Every
+other input with parameters is unsupported.
+
 # Keyword Arguments
 
 - `use_algebraic_closure::Bool=false`: Whether algebraic roots may be computed
