@@ -270,61 +270,110 @@ function subst_tower(ts::Vector{Term}, subs::Vector)
     return sum([subst_tower(t, subs) for t in ts])
 end
 
-# Homogeneous sine/cosine forms of higher degree cancel catastrophically in Float64.
-const MAX_HOMOGENEOUS_TANGENT_DEGREE = 16
-
-function homogenize_tangent(p, degree_bound, sine, cosine, subs)
-    degree_bound <= MAX_HOMOGENEOUS_TANGENT_DEGREE ||
-        throw(NotImplementedError("commensurate tangent reconstruction of degree $degree_bound is not supported"))
-    return sum(
-        k -> subst_tower(coeff(p, k), subs, 1) * sine^k * cosine^(degree_bound - k),
-        0:degree(p); init = 0
-    )
+# For these monic p, p(tan(angle)) * cos(angle)^degree(p) equals h up to sign.
+# `nothing` stands for h = 1.
+function tangent_log_factor(p, angle)
+    t = gen(parent(p))
+    q = divexact(p, leading_coefficient(p))
+    q == t && return sin(angle)
+    q == t - 1 && return sin(angle) - cos(angle)
+    q == t + 1 && return sin(angle) + cos(angle)
+    q == t^2 + 1 && return nothing
+    q == t^2 - 1 && return cos(2 * angle)
+    q == t^2 + 2 * t - 1 && return sin(2 * angle) - cos(2 * angle)
+    q == t^2 - 2 * t - 1 && return sin(2 * angle) + cos(2 * angle)
+    throw(NotImplementedError("commensurate tangent logarithm of $p is not supported"))
 end
 
-function subst_harmonic_term(term, subs)
-    if term isa FunctionTerm && term.op == log
-        return subst_tower(term.coeff, subs) * log(abs(subst_tower(term.arg, subs)))
+# The integrand as a rational function of t = tan(angle), in exact arithmetic.
+function exact_tangent_integrand(f, x, angle, xR, t)
+    f = SymbolicUtils.unwrap_const(f)
+    f isa Union{Integer, Rational} && return Nemo.QQ(f) * one(t)
+    isequal(f, x) && return xR
+    op = operation(f)
+    as = map(SymbolicUtils.unwrap_const, arguments(f))
+    recurse(a) = exact_tangent_integrand(a, x, angle, xR, t)
+    divide(a, b) = iszero(b) ? throw(NotImplementedError("commensurate integrand divides by zero")) : a // b
+    op in (+, *) && return mapreduce(recurse, op, as)
+    op == (/) && return divide(recurse(as[1]), recurse(as[2]))
+    if op == (^) && as[2] isa Integer
+        power = recurse(as[1])^abs(as[2])
+        return as[2] < 0 ? divide(one(t), power) : power
     end
-    return subst_tower(term, subs)
+    op in (sin, cos, tan, cot, sec, csc) ||
+        throw(NotImplementedError("commensurate integrand contains unsupported operation $op"))
+    ratio = tangent_ratio(as[1], angle)
+    order = isnothing(ratio) || op in (tan, cot) ? ratio : ratio // 2
+    !isnothing(order) && isone(denominator(order)) ||
+        throw(NotImplementedError("commensurate argument is not a multiple of the shared angle"))
+    n = abs(numerator(order))
+    part(k0) = sum(k -> (iseven(k ÷ 2) ? 1 : -1) * binomial(n, k) * t^Int(k), k0:2:n; init = zero(t))
+    u = divide(sign(numerator(order)) * part(1), part(0))
+    op == tan && return u
+    op == cot && return divide(one(t), u)
+    op == sin && return divide(2 * u, 1 + u^2)
+    op == cos && return divide(1 - u^2, 1 + u^2)
+    op == csc && return divide(1 + u^2, 2 * u)
+    return divide(1 + u^2, 1 - u^2)
+end
+
+# The supported log factors give simple poles and Fourier terms give powers of
+# 1 + t^2. Refusing other poles up front also skips arbitrarily long integrations.
+function check_tangent_poles(den, t)
+    for factor in (t, t - 1, t + 1, t^2 + 2 * t - 1, t^2 - 2 * t - 1)
+        divisible, quotient = Nemo.divides(den, factor)
+        divisible && (den = quotient)
+    end
+    while ((divisible, quotient) = Nemo.divides(den, t^2 + 1))[1]
+        den = quotient
+    end
+    degree(den, 2) == 0 ||
+        throw(NotImplementedError("commensurate integrand has unsupported tangent poles"))
+    return
 end
 
 function subst_tangent_primitive(terms, subs, D)
     result = zero(first(subs))
     angle = arguments(subs[2])[1]
-    sine, cosine = sin(angle), cos(angle)
+    isconst_coefficient(c) = isconstant(c, BaseDerivation(D))
+    rationals = []
     chart_residue = zero(constant_field(D))
     for term in terms
         iszero(term.arg) && continue
         if height(parent(term.arg)) < 2
-            result += subst_harmonic_term(term, subs)
+            throw(NotImplementedError("commensurate tangent antiderivative has a term outside the tangent extension"))
         elseif term isa IdTerm
             p, q = numerator(term.arg), denominator(term.arg)
-            all(c -> isconstant(c, BaseDerivation(D)), Iterators.flatten((coefficients(p), coefficients(q)))) ||
+            all(isconst_coefficient, Iterators.flatten((coefficients(p), coefficients(q)))) ||
                 throw(NotImplementedError("commensurate tangent antiderivative has variable coefficients"))
-            d = degree(q)
-            if d > 0 && iseven(d) && q == leading_coefficient(q) * (1 + gen(parent(q))^2)^(d ÷ 2)
-                # Cancel powers of 1 + tan(angle)^2 exactly in the Fourier basis.
-                result += tan2sincos(term.arg, angle, subs, 2)
-            else
-                d = max(degree(p), d)
-                result += homogenize_tangent(p, d, sine, cosine, subs) /
-                    homogenize_tangent(q, d, sine, cosine, subs)
-            end
+            push!(rationals, term.arg)
         elseif term.op == log
             p = term.arg
-            all(c -> isconstant(c, BaseDerivation(D)), coefficients(p)) ||
+            all(isconst_coefficient, coefficients(p)) ||
                 throw(NotImplementedError("commensurate tangent logarithm has variable coefficients"))
-            d = degree(p)
-            result += subst_tower(term.coeff, subs) * log(abs(homogenize_tangent(p, d, sine, cosine, subs)))
-            chart_residue += d * term.coeff
+            h = tangent_log_factor(p, angle)
+            if h !== nothing
+                result += subst_tower(term.coeff, subs) * log(abs(h))
+            end
+            chart_residue += degree(p) * term.coeff
         else
             throw(NotImplementedError("commensurate tangent antiderivative may have a branch discontinuity"))
         end
     end
+    if !isempty(rationals)
+        f = sum(rationals)
+        p, q = numerator(f), denominator(f)
+        # Only a trigonometric polynomial in the Fourier basis is evaluated stably.
+        degree(p) <= degree(q) &&
+            q == leading_coefficient(q) * (1 + gen(parent(q))^2)^(degree(q) ÷ 2) ||
+            throw(NotImplementedError("commensurate tangent rational term is not supported"))
+        if degree(q) > 0
+            result += tan2sincos(f, angle, subs, 2)
+        end
+    end
     # Cancelling the common cosine powers before substitution removes chart poles.
     if !iszero(chart_residue)
-        result -= subst_tower(chart_residue, subs) * log(abs(cosine))
+        result -= subst_tower(chart_residue, subs) * log(abs(cos(angle)))
     end
     return result
 end
@@ -355,6 +404,8 @@ function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
         catch e
             if e isa UpdatedArgList
                 restart = true
+            elseif e isa OverflowError && combine_tangents && any(last, generators)
+                throw(NotImplementedError("commensurate integrand coefficients overflow during rewriting"))
             else
                 rethrow(e)
             end
@@ -803,6 +854,9 @@ function integrate_risch(
         if commensurate && (length(funs) != 2 || useQQBar)
             throw(NotImplementedError("real commensurate primitives require one generator over the rationals"))
         end
+        if commensurate && SymbolicUtils.unwrap_const(p) isa Number
+            throw(NotImplementedError("commensurate integrand cancels to a constant"))
+        end
         if useQQBar
             F = Nemo.QQBar
         else
@@ -810,10 +864,25 @@ function integrate_risch(
         end
         R, vars_mpoly = polynomial_ring(F, Symbol.(vars))
         Z = zero(R) // one(R)
+        if commensurate
+            # Machine integers can wrap silently while the integrand is rewritten, and
+            # identities between the harmonics can cancel it.
+            exact = exact_tangent_integrand(f, x, arguments(funs[2])[1], vars_mpoly .+ Z...)
+            iszero(exact) && throw(NotImplementedError("commensurate integrand cancels to zero"))
+        end
         args_mpoly = typeof(Z)[transform_symtree_to_mpoly(a, vars, vars_mpoly) + Z for a in args]
         terms = vcat(IdTerm(args_mpoly[1]), Term[FunctionTerm(operation(funs[i]), 1, args_mpoly[i]) for i in 2:length(funs)])
         p_mpoly = transform_symtree_to_mpoly(p, vars, vars_mpoly)
         _, gs, D = TowerOfDifferentialFields(terms)
+        if commensurate
+            # Keeps every harmonic of the primitive within machine integers.
+            angle_coefficients = Iterators.flatten((coefficients(numerator(args_mpoly[2])), coefficients(denominator(args_mpoly[2]))))
+            all(c -> abs(numerator(c)) <= typemax(Int32) && denominator(c) <= typemax(Int32), angle_coefficients) ||
+                throw(NotImplementedError("commensurate angle coefficients exceed typemax(Int32)"))
+            p_mpoly + Z == exact ||
+                throw(NotImplementedError("commensurate integrand coefficients overflow during rewriting"))
+            check_tangent_poles(denominator(exact), vars_mpoly[2])
+        end
         p = transform_mpoly_to_tower(p_mpoly + Z, gs)
         try
             g, r, ρ = Integrate(p, D)

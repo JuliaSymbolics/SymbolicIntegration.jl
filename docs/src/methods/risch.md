@@ -158,16 +158,26 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
-Trigonometric arguments that are rational multiples of each other, as in
-`cos(x) * tan(x)` or `sin(x) + sin(2x)`, are rewritten in one shared angle and
-returned as real primitives. Rebuilding such a primitive may require evaluating
-a homogeneous polynomial in the sine and cosine of the shared angle. Above
-degree 16 that evaluation loses accuracy in Float64, so these integrands, for
-example `(sin(x) + 32sin(32x)) / (3 + cos(x) + cos(32x))`, are left
-unevaluated (or raise `NotImplementedError` with `catch_errors=false`).
+Trigonometric arguments that are rational multiples of each other are rewritten
+in one shared angle `θ`, with harmonic orders up to 64. A real primitive is
+returned only when it consists of a trigonometric polynomial and logarithms of
+`sin(θ)`, `cos(θ)`, `cos(2θ)`, `sin(θ) ± cos(θ)` or `sin(2θ) ± cos(2θ)`, as for
+`cos(x) * tan(x)`, `sin(x) + sin(2x)` or `tan(x) + tan(2x)`.
+
+All other such integrands are left unevaluated (or raise `NotImplementedError`
+with `catch_errors=false`), including those whose primitive needs:
+
+- other rational functions of sine and cosine, such as
+  `(sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x))`;
+- other logarithms, such as for `tan(x) + tan(3x)`;
+- terms in `x` itself, such as for `sin(x)^2 + cos(2x)`.
+
+The same applies when rewriting the coefficients overflows machine integers, or
+when a coefficient of the shared angle exceeds `typemax(Int32)`.
+
 Arguments are not combined when the integrand also contains exponential or
 hyperbolic functions, and exponentials with related arguments, such as
-`exp(x) / (1 + exp(2x))`, are not supported yet.
+`exp(x) / (1 + exp(2x))`, are not supported.
 
 ## Limitations
 

@@ -5,13 +5,10 @@ using Symbolics
 @testset "[Risch] Commensurate arguments" begin
     @variables x
     intervals = ((-2.0, -1.8), (-0.5, 0.5), (0.2, 0.3), (1.57, 1.585), (1.8, 2.0))
-    D4(t) = 3 + cos(t) + cos(4t)
     cases = (
         (cos(x) * tan(x), t -> -cos(t)),
         (cos(x) * tan(-x / 2), t -> cos(t) - 2log(abs(cos(t / 2)))),
         (cos(x) + cos(32x), t -> sin(t) + sin(32t) / 32),
-        ((sin(x) + 4sin(4x)) / D4(x), t -> -log(D4(t))),
-        ((sin(x) + 4sin(4x)) / D4(x)^2, t -> inv(D4(t))),
     )
     for (integrand, reference) in cases
         @testset "$integrand" begin
@@ -27,13 +24,66 @@ using Symbolics
     end
 end
 
-@testset "[Risch] High-degree commensurate reconstruction" begin
+@testset "[Risch] Unsupported commensurate forms" begin
     @variables x
-    D = 3 + cos(x) + cos(32x)
-    N = sin(x) + 32sin(32x)
-    for integrand in (N / D, N / D^2)
-        @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
-        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+    c = 10^8
+    D = 1 + cos(x)^2 + c * cos(4x)^2
+    N = sin(2x) + 4c * sin(8x)
+    huge = 4 * 10^18
+    integrands = (
+        N / D,
+        N / D^2,
+        tan(x) + tan(3x),
+        tan(x)^2 + tan(2x),
+        sin(x)^2 + cos(2x),
+        (sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x)),
+        100000000cot(2x) * sec(4x) * sin(x),
+        # These integrands cancel to zero or divide by zero.
+        sin(x) + sin(-x),
+        cos(x) * (tan(x) + tan(-x)),
+        tan(x) + tan(-x),
+        sin(x) / (tan(x) + tan(-x)),
+        # These coefficients or frequencies overflow machine integers.
+        huge * sin(x) - (huge - 1) * sin(2x),
+        typemax(Int) * cos(x) * tan(x) + cos(x),
+        (typemax(Int) // 3) * tan(x) + (typemax(Int) // 3) * tan(2x),
+        sin(huge * x) * sin(2huge * x),
+    )
+    for integrand in integrands
+        @testset "$integrand" begin
+            @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+        end
+    end
+end
+
+@testset "[Risch] Large commensurate coefficients" begin
+    @variables x
+    points = (-2.9, -0.9, -1.0e-4, 0.2, 1.5, 4.1)
+    for (a, b) in ((10^18, 1), (1, 10^18), (big(10)^30, 1), (1, 1 // 10^12))
+        wa, wb = big(a), big(b)
+        cases = (
+            (a * cos(x) + b * cos(32x), t -> wa * sin(t) + wb * sin(32t) / 32),
+            (a * sin(x) + b * sin(2x), t -> -wa * cos(t) - wb * cos(2t) / 2),
+            (a * tan(x) + b * tan(2x), t -> -wa * log(abs(cos(t))) - wb * log(abs(cos(2t))) / 2),
+            (a * cot(x) + b * cot(2x), t -> wa * log(abs(sin(t))) + wb * log(abs(sin(2t))) / 2),
+            (
+                a * sec(x) + b * sec(2x),
+                t -> wa * log(abs(sec(t) + tan(t))) + wb * log(abs(sec(2t) + tan(2t))) / 2,
+            ),
+            (a * csc(x) + b * csc(2x), t -> wa * log(abs(tan(t / 2))) + wb * log(abs(tan(t))) / 2),
+        )
+        for (integrand, reference) in cases
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(result, x; expression = Val(false))
+            setprecision(BigFloat, 512) do
+                offset = at(0.37) - reference(big(0.37))
+                tolerance = 1.0e-12 * Float64(abs(wa) + abs(wb))
+                for point in points
+                    @test Float64(at(point)) ≈ Float64(reference(big(point)) + offset) atol = tolerance
+                end
+            end
+        end
     end
 end
 
