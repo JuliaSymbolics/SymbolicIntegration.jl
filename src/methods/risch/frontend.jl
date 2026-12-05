@@ -644,6 +644,29 @@ end
 
 _risch_constant_integrand(f, x) = SymbolicUtils.issym(x) && _risch_independent(f, x)
 
+function _risch_contains_type(f, type)
+    return SymbolicUtils.symtype(f) <: type ||
+        (iscall(f) && any(arg -> _risch_contains_type(arg, type), arguments(f)))
+end
+
+function _risch_exact_arithmetic(f)
+    if SymbolicUtils.isconst(f)
+        return unwrap_const(f) isa Union{Integer, Rational}
+    end
+    iscall(f) || return !(SymbolicUtils.symtype(f) <: AbstractFloat)
+
+    op = operation(f)
+    args = arguments(f)
+    exact_operation = if op === (^)
+        length(args) == 2 && SymbolicUtils.isconst(args[2]) && unwrap_const(args[2]) isa Integer
+    elseif op === (/)
+        any(arg -> _risch_contains_type(arg, Rational), args)
+    else
+        any(candidate -> op === candidate, (identity, +, -, *, abs))
+    end
+    return exact_operation && all(_risch_exact_arithmetic, args)
+end
+
 function _risch_widen_exact_coefficients(f)
     if SymbolicUtils.isconst(f)
         value = unwrap_const(f)
@@ -706,7 +729,13 @@ function integrate_risch(
     )
     f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
     if _risch_constant_integrand(f_symbolic, x_symbolic)
-        return Num(_risch_widen_exact_coefficients(f_symbolic)) * x
+        if _risch_exact_arithmetic(f_symbolic)
+            return Num(_risch_widen_exact_coefficients(f_symbolic)) * x
+        elseif _risch_contains_type(f_symbolic, AbstractFloat)
+            # Keep the coefficient's rounding separate from multiplication by x.
+            return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
+        end
+        return f * x
     end
     result_symbolic = integrate_risch(
         f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError

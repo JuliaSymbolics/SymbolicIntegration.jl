@@ -15,6 +15,8 @@ end
 
 @testset "Risch exact constant substitution" begin
     @variables x a
+    unsigned_third = UInt(1) // UInt(3)
+    unsigned_sum = term(+, unsigned_third, unsigned_third; type = Real)
     cases = (
         ("unsigned integer", Num(UInt(2)), 2, 2),
         ("unsigned rational", Num(UInt(1) // UInt(3)), 2, 1 // 3),
@@ -22,6 +24,7 @@ end
         ("unsigned symbolic product", UInt(2) * a, 2, 16),
         ("unsigned symbolic sum", a + UInt(2), 2, 10),
         ("unsigned rational product", Num(term(*, UInt(2) // UInt(3), a + UInt(2); type = Real)), 2, 20 // 3),
+        ("nested unsigned rational division", Num(term(/, unsigned_sum, 2; type = Real)), 2, 1 // 3),
         ("narrow signed integer", Num(Int8(100)), typemax(Int), 100),
         ("narrow signed rational", Num(Int8(101) // Int8(3)), typemax(Int), 101 // 3),
         ("narrow signed product", Num(term(*, Int8(20), Int8(20); type = Real)), 2, 400),
@@ -38,6 +41,44 @@ end
                     big(coefficient) * at
                 )
             end
+        end
+    end
+end
+
+@testset "Risch mixed constant substitution" begin
+    @variables x a b::Float16
+    held(op, args...) = Num(term(op, args...; type = Real))
+    function float_cases(T)
+        v = ldexp(one(T), precision(T))
+        fraction = T(0.1)
+        third = Int8(1) // Int8(3)
+        return (
+            ("$T sum", held(+, v, 1), v + 1),
+            ("$T product", held(*, fraction, UInt(3)), fraction * UInt(3)),
+            ("$T rational product", held(*, one(T), third), one(T) * third),
+            ("$T nested sum", held(-, held(+, v, 1), v), (v + 1) - v),
+            ("$T nested product", held(*, held(-, held(+, v, 1), v), 3), ((v + 1) - v) * 3),
+            ("$T parameter", held(-, held(+, v, 1), held(+, v, a)), (v + 1) - (v + Int8(1))),
+            ("$T signed zero", Num(-zero(T)), -zero(T)),
+        )
+    end
+    cases = (
+        (case for T in (Float16, Float32, Float64, BigFloat) for case in float_cases(T))...,
+        ("BigFloat outer product", held(*, big"0.25", held(+, Float16(2048), 1)), BigFloat(512)),
+        ("typed floating parameter", held(-, held(+, b, 1), b), Float16(0)),
+        ("held integer division", held(/, 1, 3), 1 / 3),
+        ("held transcendental", held(sin, 1), sin(1)),
+    )
+    at = Dict{Num, Real}(x => 2, a => Int8(1), b => Float16(2048))
+    evaluate(expr) = Symbolics.value(substitute(expr, at; fold = Val(true)))
+    for (name, f, expected) in cases, catch_errors in (true, false)
+        @testset "$name, catch_errors=$catch_errors" begin
+            result = integrate(f, x, RischMethod(; catch_errors))
+            derivative = expand_derivatives(Differential(x)(result))
+            @test isequal(evaluate(f), expected)
+            @test isequal(evaluate(derivative), expected)
+            @test typeof(evaluate(derivative)) === typeof(expected)
+            @test isequal(evaluate(result), expected * 2)
         end
     end
 end
