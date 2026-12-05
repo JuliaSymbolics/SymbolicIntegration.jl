@@ -185,6 +185,11 @@ factor, with the integration constants matched at the root when the
 integrand is regular there. Each connected component separated by a pole
 or an interval with negative radicand can have its own integration constant.
 
+Conjugate residues are combined into real logarithms and arctangents. Definite
+quadratic logarithm arguments are kept in completed-square form. Irrational
+coefficients and the constants that match the branches at a regular repeated
+root are evaluated at the active `BigFloat` precision.
+
 Quadratics with no open real domain, distinct radicands, and powers with
 denominators other than two are outside these substitutions.
 

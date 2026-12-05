@@ -216,6 +216,27 @@ function rationalize_if_possible(f::PolyRingElem{QQBarFieldElem})
     end
 end
 
+function eval_paired_logs(t::SumOfLogTerms, as, QQBar, var)
+    result = Term[]
+    for a in as
+        u, v = real(a), imag(a)
+        v < 0 && continue
+        p = polynomial(QQBar, [c(a) for c in coefficients(t.S)], var)
+        if iszero(v)
+            push!(result, FunctionTerm(log, u, positive_constant_coefficient(p)))
+        else
+            # Specialization can lower the degree of the imaginary part.
+            A, B = map_coefficients(real, p), map_coefficients(imag, p)
+            iszero(u) || push!(result, FunctionTerm(log, u, A^2 + B^2))
+            iszero(B) && continue
+            for term in LogToAtan(A, B)
+                degree(term.arg) > 0 && push!(result, FunctionTerm(atan, v * term.coeff, term.arg))
+            end
+        end
+    end
+    return result
+end
+
 function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool = false)
     var = string(symbols(parent(t.S))[1])
     F = base_ring(t.R)
@@ -234,6 +255,8 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool 
     # Find all roots including complex ones using the proper Nemo.jl API
     QQBar = algebraic_closure(Nemo.QQ)
     as = all_roots ? as : roots(QQBar, t.R)
+    real_output && pair_conjugates && return eval_paired_logs(t, as, QQBar, var)
+
     us = real.(as)
     vs = imag.(as)
     if iszero(vs) || !real_output

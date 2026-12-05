@@ -84,3 +84,92 @@
         @test (evaluate(result, 1) - evaluate(result, 1 - step)) / step ≈ 1
     end
 end
+
+@testset "Quadratic Euler primitive regressions" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    derivative(f) = Symbolics.expand_derivatives(Differential(x)(f))
+    s = sqrt(1 + x^2)
+    u = x + s
+    r(t) = 2 / ((t - 2)^2 + 1) - 2 / ((t - 1)^2 + 1) - 4 / ((t - 3)^2 + 1) - 4 / ((t - 4)^2 + 1)
+
+    @testset "Grouped conjugate residues" begin
+        cases = (
+            ("distinct roots", (1 + x / s) * r(u), BigFloat(3 // 4), -72 // 25),
+            ("repeated root", r(x + sqrt(x^2)), BigFloat(1), -9 // 5),
+        )
+        for (label, integrand, point, expected) in cases, methods in ((), (RischMethod(),))
+            @testset "$label $methods" begin
+                primitive = integrate(integrand, x, methods...)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+                result = value_at(primitive, point)
+                @test result isa Real && isfinite(result)
+                @test value_at(derivative(primitive), point) ≈ expected
+            end
+        end
+    end
+
+    @testset "Narrow positive logarithm arguments" begin
+        widths = (1 // 10^16, 1 // 10^18)
+        cases = (
+            ("distinct roots", u, 1 + x / s, 2, (0.75, 0.750000003)),
+            ("repeated root", sqrt(x^2), 1, 3, (3.0, 3.000000003)),
+        )
+        for (label, parameter, jacobian, center, (a, b)) in cases, width in widths
+            @testset "$label $width" begin
+                shifted = parameter - center
+                integrand = jacobian * shifted / (shifted^2 + width)
+                primitive = integrate(integrand, x, RischMethod())
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+                expected = setprecision(512) do
+                    pa = value_at(shifted, BigFloat(a))
+                    pb = value_at(shifted, BigFloat(b))
+                    (log1p(pb^2 / width) - log1p(pa^2 / width)) / 2
+                end
+                fa, fb = value_at(primitive, a), value_at(primitive, b)
+                @test all(t -> t isa Real && isfinite(t), (fa, fb))
+                @test isapprox(fb - fa, expected; rtol = 1.0e-6)
+            end
+        end
+    end
+
+    @testset "Euler scales at increased precision" begin
+        cases = (1 + x^2, 1 + 2x^2, 4 - x^2, 2 - x^2)
+        for radicand in cases
+            @testset "$radicand" begin
+                integrand = 1 / sqrt(radicand)
+                primitive = setprecision(256) do
+                    integrate(integrand, x, RischMethod())
+                end
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+                setprecision(512) do
+                    point = BigFloat(1)
+                    @test isapprox(value_at(derivative(primitive), point), value_at(integrand, point); rtol = 64eps(point))
+                end
+            end
+        end
+    end
+
+    @testset "Repeated-root matching at increased precision" begin
+        for a in (1, 2, 4)
+            @testset "scale squared $a" begin
+                integrand = 1 / (2 + sqrt(a * x^2))
+                primitive = setprecision(256) do
+                    integrate(integrand, x, RischMethod())
+                end
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+                setprecision(512) do
+                    h = BigFloat("1e-100")
+                    scale = sqrt(BigFloat(a))
+                    expected = log1p(scale * h / 2) / scale
+                    at_root = value_at(primitive, zero(h))
+                    @test iszero(at_root)
+                    for side in (-1, 1)
+                        increment = side * (value_at(primitive, side * h) - at_root)
+                        @test isapprox(increment, expected; rtol = big"1e-45")
+                    end
+                end
+            end
+        end
+    end
+end

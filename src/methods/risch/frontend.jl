@@ -729,29 +729,70 @@ function integrate_linear_radicals(f, x, radicals)
     return subst_tower(IntegrateRationalFunction(rational), [root]; real_logs = true)
 end
 
+algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
+@register_symbolic algebraic_root_value(root::QQBarFieldElem)
+
+euler_coefficient(c) = to_symb(c)
+
+function euler_coefficient(c::QQBarFieldElem)
+    degree(c) == 1 && return to_symb(c)
+    return SymbolicUtils.term(algebraic_root_value, c)
+end
+
+function substitute_euler(p::PolyRingElem, u)
+    return sum((euler_coefficient(c) * u^(i - 1) for (i, c) in enumerate(coefficients(p))); init = 0)
+end
+
+function substitute_euler(f::FracElem, u)
+    return substitute_euler(numerator(f), u) / substitute_euler(denominator(f), u)
+end
+
+substitute_euler(t::IdTerm, u) = substitute_euler(t.arg, u)
+
+function substitute_euler(t::FunctionTerm, u)
+    p = t.arg
+    if t.op === log && degree(p) == 2
+        a, b, c = coeff(p, 2), coeff(p, 1), coeff(p, 0)
+        center = divexact(-b, 2a)
+        vertex = c + divexact(b * center, 2)
+        if a * vertex > 0
+            return euler_coefficient(t.coeff) * log(
+                abs(euler_coefficient(a) * (u - euler_coefficient(center))^2 + euler_coefficient(vertex))
+            )
+        end
+    end
+    arg = substitute_euler(p, u)
+    return euler_coefficient(t.coeff) * t.op(t.op === log ? abs(arg) : arg)
+end
+
+function euler_primitive(rational, u)
+    terms = IntegrateRationalFunction(rational; pair_conjugates = true)
+    return sum(t -> substitute_euler(t, u), terms; init = 0)
+end
+
 function integrate_square_radicand(integrand, u, center, shifted, scale)
     left = integrand(center + u, -scale * u)
     right = integrand(center + u, scale * u)
     if left === nothing || right === nothing
         branch = left === nothing ? right : left
         branch === nothing && return nothing
-        terms = IntegrateRationalFunction(branch; pair_conjugates = true)
-        return subst_tower(terms, [shifted]; real_logs = true)
+        return euler_primitive(branch, shifted)
     end
     negative = Symbolics.unwrap(Num(shifted) < 0)
-    anchor = 0
+    anchor = big(0)
     while iszero(denominator(left)(anchor)) || iszero(denominator(right)(anchor))
         anchor += 1
     end
-    lterms = IntegrateRationalFunction(left; pair_conjugates = true)
-    rterms = IntegrateRationalFunction(right; pair_conjugates = true)
+    parameter = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real)
+    lprimitive = euler_primitive(left, parameter)
+    rprimitive = euler_primitive(right, parameter)
     # Keep the inactive branch away from its poles during eager substitution.
-    lvalue = subst_tower(lterms, [ifelse(negative, shifted, anchor)]; real_logs = true)
-    rvalue = subst_tower(rterms, [ifelse(negative, anchor, shifted)]; real_logs = true)
+    lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, anchor)))
+    rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, anchor, shifted)))
     if iszero(anchor)
-        origin = [zero(shifted)]
-        lvalue -= subst_tower(lterms, origin; real_logs = true)
-        rvalue -= subst_tower(rterms, origin; real_logs = true)
+        origin = Dict(parameter => anchor)
+        lvalue -= substitute(lprimitive, origin; fold = Val(false))
+        rvalue -= substitute(rprimitive, origin; fold = Val(false))
     end
     return ifelse(negative, lvalue, rvalue)
 end
@@ -801,7 +842,7 @@ function integrate_quadratic_radicals(f, x, radicals)
         yparam = (scale * (1 // 2)) * (u + d // u)
         jacobian = (1 // 2) * (1 + d // u^2)
         negative = Symbolics.unwrap(Num(shifted) < 0)
-        magnitude = root / to_symb(scale) + ifelse(negative, -shifted, shifted)
+        magnitude = root / euler_coefficient(scale) + ifelse(negative, -shifted, shifted)
         back = ifelse(negative, d / magnitude, magnitude)
     else
         # u = shifted/(root + scale), whose denominator is positive on the real domain.
@@ -809,15 +850,12 @@ function integrate_quadratic_radicals(f, x, radicals)
         xparam = center + (2scale * u) // den
         yparam = (scale * (1 + a * u^2)) // den
         jacobian = (2scale * (1 + a * u^2)) // den^2
-        back = shifted / (root + to_symb(scale))
+        back = shifted / (root + euler_coefficient(scale))
     end
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
-    terms = IntegrateRationalFunction(rational * jacobian; pair_conjugates = true)
-    return subst_tower(terms, [back]; real_logs = true)
+    return euler_primitive(rational * jacobian, back)
 end
-
-algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
 
 function integrate_radicals(f, x)
     SymbolicUtils.issym(x) || return nothing
@@ -833,15 +871,7 @@ function integrate_radicals(f, x)
     collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
     result = integrate_linear_radicals(f, x, radicals)
     result === nothing || return result
-    result = integrate_quadratic_radicals(f, x, radicals)
-    result isa SymbolicUtils.BasicSymbolic || return result
-    evaluable_roots = SymbolicUtils.Rewriters.Postwalk() do term
-        iscall(term) && operation(term) === Root || return nothing
-        return SymbolicUtils.term(
-            algebraic_root_value, only(arguments(term)); type = Real, shape = SymbolicUtils.shape(term)
-        )
-    end
-    return evaluable_roots(result)
+    return integrate_quadratic_radicals(f, x, radicals)
 end
 
 function integrate_risch(
