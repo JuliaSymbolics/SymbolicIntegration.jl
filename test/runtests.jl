@@ -61,6 +61,14 @@ end
         @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
         @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
         @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
+        for f in (1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2))
+            result = integrate(f, x, RischMethod())
+            residual = Symbolics.derivative(result, x) - f
+            evaluate = Symbolics.build_function(residual, x; expression = Val(false))
+            for point in (0.7 + 0im, 1.2 + 0im, 1.8 + 0im)
+                @test abs(evaluate(point)) < 1.0e-8
+            end
+        end
     end
 
     if TEST_GROUP == "all" || TEST_GROUP == "easy"
@@ -69,6 +77,8 @@ end
                 @test SymbolicIntegration isa Module
                 @test isdefined(SymbolicIntegration, :integrate)
             end
+
+            include("precompile.jl")
 
             @testset "[Both methods] Integration of simple functions" begin
                 @variables x

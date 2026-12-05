@@ -146,7 +146,8 @@ end
 function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     n = degree(f)
     X = gen(parent(f))
-    _, xys = polynomial_ring(Nemo.QQBar, vcat(:x, [Symbol("y$i") for i in 1:n]))
+    field = algebraic_closure(Nemo.QQ)
+    _, xys = polynomial_ring(field, vcat(:x, [Symbol("y$i") for i in 1:n]))
     x = xys[1]
     ys = xys[2:end]
 
@@ -161,13 +162,13 @@ function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     # over Galois conjugates (the loop above) leaves rational coefficients,
     # so go QQBar → Rational → Nemo.QQ rather than relying on a missing
     # direct `Nemo.QQField(::QQBarFieldElem)` constructor.
-    g = map_coefficients(c -> Nemo.QQ(Rational(c)), G(X, zeros(parent(X), n)...))
+    g = map_coefficients(c -> Nemo.QQ(Rational(c)), G(X, [zero(X) for _ in 1:n]...))
 
     # `g` is a polynomial over `Nemo.QQ`, but the symmetrisation above
     # guarantees its roots include all of `f`'s QQBar roots — so we must
     # lift to `QQBar` to find them. Plain `roots(g)` (over the base ring)
     # silently drops the irrational ones.
-    rs = roots(Nemo.QQBar, g)
+    rs = roots(field, g)
     return [r for r in rs if iszero(f(r))]
 end
 
