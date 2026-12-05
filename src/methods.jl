@@ -62,12 +62,12 @@ Configure the Risch algorithm for symbolic integration of elementary functions.
 # Symbolic parameters
 
 Symbols other than the integration variable are supported only in the shapes
-below. `u` is affine in the integration variable with a nonzero slope,
-and `c`, `b`, `d` are rational functions of the parameters.
+below. `u` is `s * x` or `s * x + o`, and `c`, `s`, `o`, `b`, `d` are products,
+quotients and integer powers of parameters and numeric literals.
 
 - Sums of monomials `c * x^n` with `n <= 4` and poles `c / u^n`, where the pole
-  orders add up to at most 2.
-- `c * g(u)` for `g` in `exp`, `log`, `tan`, `sinh`, `cosh`.
+  orders add up to at most 2 and each power or pole appears once.
+- `c * exp(u)` and `c * tan(u)`.
 - `c * atan(u) / (1 + u^2)`.
 - `c * exp(u) / (b + d * exp(u))`.
 

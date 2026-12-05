@@ -142,13 +142,16 @@ integrate((x+1)/(x+2), x)       # x - log(2 + x)
 
 Symbols other than the integration variable are real constants, and Risch
 computes with exact rational functions of them as coefficients. This is limited
-to the shapes below, where `u` is affine in `x` with a nonzero slope and `c`, `b`, `d` are rational functions of the parameters. Slopes and offsets
-may depend on the parameters.
+to the shapes below, where `u` is `s*x` or `s*x + o`, and `c`, `s`, `o`, `b` and
+`d` are *monomials*: products, quotients and integer powers of parameters and
+numeric literals. A sum or difference involving a parameter, such as `a + 1` or
+`(a - b)^2`, is not a monomial.
 
 | Shape | Notes |
 | --- | --- |
-| Sums of `c*x^n` and `c/u^n` | `n <= 4` for monomials; pole orders add up to at most 2 |
-| `c*g(u)` | `g` is `exp`, `log`, `tan`, `sinh` or `cosh` |
+| Sums of `c*x^n` and `c/u^n` | `n <= 4` for monomials; pole orders add up to at most 2; each power or pole appears once |
+| `c*exp(u)` | |
+| `c*tan(u)` | |
 | `c*atan(u)/(1 + u^2)` | |
 | `c*exp(u)/(b + d*exp(u))` | |
 
@@ -167,9 +170,9 @@ simplification of Symbolics.
 
 ```julia
 @variables x a b
-integrate(1 / (x + a), x, RischMethod())                          # log(abs(x + a))
-integrate(a * exp(a * x), x, RischMethod())                       # exp(a * x), valid also at a = 0
-integrate(a * cosh(a * x + b), x, RischMethod())                 # sinh(a*x + b) in exponentials
+integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
+integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # log(abs(a + x)) + log(abs(b + x))
+integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0
 ```
 
 A shape on the list can still have no answer. The method checks that the
@@ -179,12 +182,8 @@ divides by a parameter that may vanish while the integrand stays defined.
 Substituting a known parameter value before integration allows Risch to work
 with that particular integrand.
 
-`RischMethod` returns every other input with parameters unevaluated, and raises
-`NotImplementedError` with `catch_errors=false`. This includes `sin`, `cos` and
-the other functions not listed, sums such as `a*(sinh(x) + log(x))`, products and
-powers such as `a*exp(x)*sin(x)`, nested functions, symbolic exponents such as
-`x^a`, and quadratic denominators such as `1/(x^2 + a)`. These limits belong to `RischMethod`; automatic selection
-tries the rule-based method first.
+Every other input with parameters is unsupported, and `RischMethod` treats it as
+it would without parameter support.
 
 ### Radicals of One Linear Radicand
 
@@ -246,11 +245,6 @@ integrate(tan(x), x)            # Uses differential field extension
 ```
 
 ## Limitations
-
-Risch accepts supported elementary functions of one scalar argument. It
-leaves calls such as `atan(y, x)`, unevaluated symbolic function calls,
-and array and indexing operations unevaluated. Strict mode reports these
-cases with `NotImplementedError`.
 
 The Risch method, following Bronstein's book, does not handle:
 

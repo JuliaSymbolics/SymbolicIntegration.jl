@@ -747,18 +747,17 @@ function integrate_risch(
         max_radical_residue_degree::Integer = 4
     )
     return try
-        params = supported_parameters(f, x)
         p, funs, vars, args = try
-            analyze_expr(f, x, params)
+            analyze_expr(f, x)
         catch e
             e isa NotImplementedError || rethrow()
+            params = supported_parameters(f, x)
+            isempty(params) || return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params)
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             result === nothing && rethrow()
             return result
         end
-        if !isempty(params)
-            return integrate_symbolic_parameters(p, funs, vars, args, params)
-        elseif useQQBar
+        if useQQBar
             F = Nemo.QQBar
         else
             F = Nemo.QQ

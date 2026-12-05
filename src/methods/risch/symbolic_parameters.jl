@@ -1,4 +1,4 @@
-const PARAMETERIZED_RISCH_FUNCTIONS = (exp, log, tan, sinh, cosh)
+const PARAMETERIZED_RISCH_FUNCTIONS = (exp, tan)
 
 tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
 
@@ -33,71 +33,53 @@ end
 
 depends_on(f, x) = any(isequal(x), Symbolics.get_variables(f))
 
-# Value of an `x`-free rational expression in QQ(params), or `nothing`.
-function parameter_value(f, values)
+# A product, quotient or integer power of parameters and nonzero numeric literals.
+function is_monomial(f, x)
     f = unwrap_const(f)
-    f isa Number && !SymbolicUtils.issym(f) && !iscall(f) && return values.one * parameter_literal(f)
-    SymbolicUtils.issym(f) && return get(values.symbols, f, nothing)
+    SymbolicUtils.issym(f) && return !isequal(f, x)
+    iscall(f) || return !iszero(f)
     op, as = operation(f), arguments(f)
-    vals = [parameter_value(a, values) for a in (op === (^) ? as[1:1] : as)]
-    any(isnothing, vals) && return nothing
-    op === (+) && return sum(vals)
-    op === (*) && return prod(vals)
-    if op === (/)
-        return iszero(vals[2]) ? nothing : vals[1] // vals[2]
-    elseif op === (^)
-        n = Int(unwrap_const(as[2]))
-        n >= 0 && return vals[1]^n
-        return iszero(vals[1]) ? nothing : values.one // vals[1]^(-n)
-    end
-    return nothing
+    op === (^) && return is_monomial(as[1], x)
+    return (op === (*) || op === (/)) && all(a -> is_monomial(a, x), as)
 end
 
-# `f == coeff * prod(num) / prod(den)` with `coeff` in QQ(params) and every factor depending on `x`.
-function split_factors(f, x, values)
-    if !depends_on(f, x)
-        c = parameter_value(f, values)
-        return c === nothing ? nothing : (c, Any[], Any[])
-    end
+# `x`-dependent numerator and denominator factors of `f`, or `nothing` if a constant
+# factor is not a monomial.
+function split_factors(f, x)
+    is_monomial(f, x) && return Any[], Any[]
+    depends_on(f, x) || return nothing
     f = unwrap_const(f)
     if iscall(f) && operation(f) === (/)
-        p, q = (split_factors(a, x, values) for a in arguments(f))
-        (p === nothing || q === nothing || iszero(q[1])) && return nothing
-        return p[1] // q[1], vcat(p[2], q[3]), vcat(p[3], q[2])
+        p, q = (split_factors(a, x) for a in arguments(f))
+        (p === nothing || q === nothing) && return nothing
+        return vcat(p[1], q[2]), vcat(p[2], q[1])
     elseif iscall(f) && operation(f) === (*)
-        c, num, den = values.one, Any[], Any[]
+        num, den = Any[], Any[]
         for a in arguments(f)
-            r = split_factors(a, x, values)
+            r = split_factors(a, x)
             r === nothing && return nothing
-            c *= r[1]
-            append!(num, r[2])
-            append!(den, r[3])
+            append!(num, r[1])
+            append!(den, r[2])
         end
-        return c, num, den
+        return num, den
     end
-    return values.one, Any[f], Any[]
+    return Any[f], Any[]
 end
 
 terms_of(f) = iscall(f) && operation(f) === (+) ? arguments(f) : [f]
 
-# `c0 + c1 * x` with `c1` a nonzero element of QQ(params).
-function is_affine(u, x, values)
-    slope = zero(values.one)
-    for t in terms_of(unwrap_const(u))
-        r = split_factors(t, x, values)
-        r === nothing && return false
-        c, num, den = r
-        isempty(den) || return false
-        isempty(num) && continue
-        length(num) == 1 && isequal(only(num), x) || return false
-        slope += c
-    end
-    return !iszero(slope)
+is_factor(r, g) = r !== nothing && isempty(r[2]) && length(r[1]) == 1 && isequal(only(r[1]), g)
+
+# `s * x` or `s * x + o` with monomials `s` and `o`.
+function is_affine(u, x)
+    terms = terms_of(unwrap_const(u))
+    dependent = filter(t -> !is_monomial(t, x), terms)
+    return length(dependent) == 1 && length(terms) <= 2 && is_factor(split_factors(only(dependent), x), x)
 end
 
-function affine_call(f, ops, x, values)
+function affine_call(f, ops, x)
     return iscall(f) && any(g -> operation(f) === g, ops) && length(arguments(f)) == 1 &&
-        is_affine(only(arguments(f)), x, values)
+        is_affine(only(arguments(f)), x)
 end
 
 function power_base(f)
@@ -106,8 +88,8 @@ function power_base(f)
     return base, Int(unwrap_const(n))
 end
 
-# Degree of the linear-factor denominator of a monomial or pole term, or `nothing`.
-function rational_term_degree((c, num, den), x, values)
+# `(key, pole order)` of a monomial `x^n` or pole `1/u^n` term, or `nothing`.
+function rational_term((num, den), x)
     if isempty(den)
         degree = 0
         for g in num
@@ -115,55 +97,49 @@ function rational_term_degree((c, num, den), x, values)
             isequal(base, x) && n > 0 || return nothing
             degree += n
         end
-        return degree <= 4 ? 0 : nothing
+        return degree <= 4 ? (degree, 0) : nothing
     end
     isempty(num) && length(den) == 1 || return nothing
     base, n = power_base(only(den))
-    return 1 <= n <= 2 && is_affine(base, x, values) ? n : nothing
+    return 1 <= n <= 2 && is_affine(base, x) ? (only(den), n) : nothing
 end
 
-function is_rational_shape(factors, x, values)
-    c, num, den = factors
+function is_rational_shape((num, den), x)
     terms = if isempty(den) && length(num) == 1 && iscall(only(num)) && operation(only(num)) === (+)
-        [split_factors(t, x, values) for t in arguments(only(num))]
+        [split_factors(t, x) for t in arguments(only(num))]
     else
-        [factors]
+        [(num, den)]
     end
-    total = 0
-    for t in terms
-        t === nothing && return false
-        degree = rational_term_degree(t, x, values)
-        degree === nothing && return false
-        total += degree
-    end
-    return total <= 2
-end
-
-# `exp(u) / (b + d * exp(u))`, where `b` may be a sum of terms.
-function is_exponential_quotient(g, h, x, values)
-    affine_call(g, (exp,), x, values) || return false
-    parts = [split_factors(t, x, values) for t in terms_of(h)]
+    any(isnothing, terms) && return false
+    parts = [rational_term(t, x) for t in terms]
     any(isnothing, parts) && return false
-    dependent = filter(p -> !isempty(p[2]) || !isempty(p[3]), parts)
-    length(dependent) == 1 && length(parts) > 1 || return false
-    c, num, den = only(dependent)
-    return !iszero(c) && isempty(den) && length(num) == 1 && isequal(only(num), g)
+    # A repeated power or pole has a sum as its coefficient.
+    return allunique(first.(parts)) && sum(last, parts) <= 2
 end
 
-function is_supported_shape(f, x, values)
-    factors = split_factors(f, x, values)
+# `exp(u) / (b + d * exp(u))` with monomials `b` and `d`.
+function is_exponential_quotient(g, h, x)
+    affine_call(g, (exp,), x) || return false
+    terms = terms_of(h)
+    dependent = filter(t -> !is_monomial(t, x), terms)
+    return length(terms) == 2 && length(dependent) == 1 &&
+        is_factor(split_factors(only(dependent), x), g)
+end
+
+function is_supported_shape(f, x)
+    factors = split_factors(f, x)
     factors === nothing && return false
-    is_rational_shape(factors, x, values) && return true
-    _, num, den = factors
+    is_rational_shape(factors, x) && return true
+    num, den = factors
     if isempty(den) && length(num) == 1
-        return affine_call(only(num), PARAMETERIZED_RISCH_FUNCTIONS, x, values)
+        return affine_call(only(num), PARAMETERIZED_RISCH_FUNCTIONS, x)
     elseif length(num) == 1 && length(den) == 1
         g, h = only(num), only(den)
         if iscall(g) && operation(g) === atan && length(arguments(g)) == 1
             u = only(arguments(g))
-            return is_affine(u, x, values) && isequal(h, 1 + u^2)
+            return is_affine(u, x) && isequal(h, 1 + u^2)
         end
-        return is_exponential_quotient(g, h, x, values)
+        return is_exponential_quotient(g, h, x)
     end
     return false
 end
@@ -183,10 +159,7 @@ function supported_parameters(f, x)
         [params; x]
     ) || return ()
     within_size(f, 64) < 0 && return ()
-    C, gens = polynomial_ring(Nemo.QQ, [Symbol(:p, i) for i in eachindex(params)])
-    F = fraction_field(C)
-    values = (one = one(F), symbols = Dict(zip(params, F.(gens))))
-    return is_supported_shape(f, x, values) ? params : ()
+    return is_supported_shape(f, x) ? params : ()
 end
 
 parameter_literal(x::Union{Integer, Rational}) = x
@@ -215,10 +188,15 @@ function flatten_tower(p::MPolyRingElem{QQFieldElem}, generators, params, h)
     return AbstractAlgebra.evaluate(p, params)
 end
 
-function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars)
+# `p` divided by the monomial with exponents `shift`, term by term.
+function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars, shift = zeros(Int, length(vars)))
+    monomial(e) = prod(vars[i]^e[i] for i in eachindex(e) if e[i] > 0; init = 1)
+    function term(c, e)
+        t = to_symb(c) * monomial(e - shift)
+        return any(shift .> e) ? t / monomial(shift - e) : t
+    end
     return sum(
-        to_symb(c) * prod(vars[i]^e[i] for i in eachindex(e) if !iszero(e[i]); init = 1)
-            for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
+        term(c, e) for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
         init = 0
     )
 end
@@ -234,26 +212,21 @@ function require_existing_singularities(p, input_domain)
     return
 end
 
+# One logarithm per irreducible factor keeps products of nearby poles unexpanded.
 function parameter_log(p, vars, input_domain, height)
-    # Factors independent of the tower generators contribute an integration constant.
-    primitive_part = one(parent(p))
-    if !AbstractAlgebra.is_unit(p)
-        for (q, multiplicity) in factor(p)
-            if any(i -> degree(q, i) > 0, 1:height)
-                primitive_part *= q^multiplicity
-            end
-        end
+    AbstractAlgebra.is_unit(p) && return 0
+    logs = Any[]
+    for (q, multiplicity) in factor(p)
+        # Factors independent of the tower generators contribute an integration constant.
+        any(i -> degree(q, i) > 0, 1:height) || continue
+        require_existing_singularities(q, input_domain)
+        push!(logs, multiplicity * log(abs(mpoly_to_symbolic(q, vars))))
     end
-    require_existing_singularities(primitive_part, input_domain)
-    isone(primitive_part) && return 0
-    return log(abs(mpoly_to_symbolic(primitive_part, vars)))
+    return sum(logs; init = 0)
 end
 
 function integrate_symbolic_parameters(p, funs, vars, args, params)
-    # Rewriting a supported shape must leave a single tower generator.
     ops = operation.(funs[2:end])
-    length(ops) <= 1 ||
-        throw(NotImplementedError("Risch integration with symbolic parameters could not merge the tower generators"))
     param_names = [Symbol(:p, i) for i in eachindex(params)]
     C, cs = polynomial_ring(Nemo.QQ, param_names)
     F = fraction_field(C)
@@ -301,17 +274,19 @@ function integrate_symbolic_parameters(p, funs, vars, args, params)
     for (i, op) in enumerate(ops)
         arg = flat_expr(args[i + 1])
         input_domain *= denominator(arg)
-        op == log && (input_domain *= numerator(arg))
         op == exp && (input_domain *= flat_gens[i + 1])
     end
     flatten(f, h) = flatten_tower(f, flat_tower, flat_params, h)
     function to_symbolic(f, h)
         flat = flat_zero + flatten(f, h)
         den = denominator(flat)
-        num = mpoly_to_symbolic(numerator(flat), output_vars)
-        isone(den) && return num
+        isone(den) && return mpoly_to_symbolic(numerator(flat), output_vars)
         require_existing_singularities(den, input_domain)
-        return num / mpoly_to_symbolic(den, output_vars)
+        # A common denominator of parameter powers can overflow or underflow.
+        content = reduce((a, b) -> min.(a, b), AbstractAlgebra.exponent_vectors(den))
+        num = mpoly_to_symbolic(numerator(flat), output_vars, content)
+        primitive = mpoly_to_symbolic(den, output_vars, content)
+        return isequal(primitive, 1) ? num : num / primitive
     end
 
     return sum(g; init = 0) do term
