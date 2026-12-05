@@ -37,6 +37,28 @@ using Symbolics
     end
 end
 
+@testset "Negative-definite quadratic with divisions" begin
+    @variables x
+    q = -3 // 2 + x / 3 - 2x^2
+    integrand = (1 // 3 - 4x) / q
+    for (name, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+        @testset "$name" begin
+            result = integrate(integrand, x, args...)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath = nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath = nanmath)
+                expected = Symbolics.build_function(integrand, x; expression = Val(false), nanmath = nanmath)
+                for T in (Float64, BigFloat), point in (-2, -1 // 2, 0, 1 // 4, 2)
+                    value = f(T(point))
+                    @test value isa Real && isfinite(value)
+                    @test df(T(point)) ≈ expected(T(point))
+                end
+            end
+        end
+    end
+end
+
 @testset "Negative-definite quadratic in a power of x" begin
     @variables x a
     for q in (-1 - x^2 + x^3 - x^4, -1 + 3x^2 - x^4, a - x^2 - x^4, -1 - x^2 - x^4 + sin(x))
