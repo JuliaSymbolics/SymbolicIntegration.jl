@@ -158,6 +158,14 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+### Constant Integrands
+```julia
+integrate(Num(2), x, RischMethod())       # 2x
+integrate(sin(a) + a, x, RischMethod())   # (a + sin(a))*x
+```
+
+An integrand that does not depend on `x` is returned as its product with `x`. Integer and rational literals in a coefficient without parameters are evaluated exactly, as `BigInt` or `Rational{BigInt}`. A floating-point coefficient is rounded in its own precision before it is multiplied by `x`. Values substituted later for parameters follow Julia's native arithmetic for their types, so a fixed-width product can overflow; substitute widened values such as `big(n)` when that matters. Coefficients whose literal arithmetic could wrap, such as unsigned literals beside parameters, are left to the general algorithm.
+
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:

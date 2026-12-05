@@ -649,17 +649,12 @@ function _risch_contains_type(f, type)
         (iscall(f) && any(arg -> _risch_contains_type(arg, type), arguments(f)))
 end
 
-# Exact types whose native arithmetic with signed values neither narrows nor loses the sign.
-const _RISCH_WIDE_EXACT = Union{
-    Bool, Int, Int64, Int128, BigInt,
-    Rational{Int}, Rational{Int64}, Rational{Int128}, Rational{BigInt},
-}
-
+# Whether `f` is built from integer and rational literals only and evaluates exactly once widened.
 function _risch_exact_arithmetic(f)
     if SymbolicUtils.isconst(f)
         return unwrap_const(f) isa Union{Integer, Rational}
     end
-    iscall(f) || return SymbolicUtils.symtype(f) <: _RISCH_WIDE_EXACT
+    iscall(f) || return false
 
     op = operation(f)
     args = arguments(f)
@@ -675,35 +670,14 @@ function _risch_exact_arithmetic(f)
     return exact_operation && all(_risch_exact_arithmetic, args)
 end
 
-function _risch_exact_value(f)
-    if SymbolicUtils.isconst(f)
-        return unwrap_const(f) isa Union{Integer, Rational}
-    end
-    iscall(f) || return SymbolicUtils.symtype(f) <: Union{Integer, Rational}
-
-    op = operation(f)
-    args = arguments(f)
-    op === (/) && !any(arg -> _risch_contains_type(arg, Rational), args) && return false
-    return any(candidate -> op === candidate, (identity, +, -, *, /, ^, abs)) &&
-        all(_risch_exact_value, args)
-end
-
-function _risch_native_literal(value)
-    value isa Union{Integer, Rational} || return true
-    value isa _RISCH_WIDE_EXACT || return false
-    value isa Union{Bool, BigInt, Rational{BigInt}} && return true
-    # Leave headroom for arithmetic with substituted values.
-    return -typemax(Int32) <= numerator(value) <= typemax(Int32) &&
-        denominator(value) <= typemax(Int32)
-end
-
-# Whether a coefficient can be evaluated in its own types, without widening.
+# Whether a coefficient can be evaluated natively: parameters follow the substituted values'
+# arithmetic, but literal-only exact arithmetic, which would wrap or throw, is excluded.
 function _risch_native_safe(f)
-    SymbolicUtils.isconst(f) && return _risch_native_literal(unwrap_const(f))
-    if !iscall(f)
-        type = SymbolicUtils.symtype(f)
-        return !(type <: Union{Integer, Rational}) || type <: _RISCH_WIDE_EXACT
+    if SymbolicUtils.isconst(f)
+        # An unsigned value multiplied by a negative `x` wraps.
+        return !(unwrap_const(f) isa Union{Unsigned, Rational{<:Unsigned}})
     end
+    iscall(f) || return true
 
     op = operation(f)
     args = arguments(f)
@@ -721,8 +695,7 @@ function _risch_native_safe(f)
     end
     arithmetic || return true
     op === (/) && !any(arg -> _risch_contains_type(arg, Rational), args) && return true
-    # Arithmetic between exact values can wrap or throw.
-    exact = count(_risch_exact_value, args)
+    exact = count(_risch_exact_arithmetic, args)
     return length(args) == 1 ? exact == 0 : exact < 2
 end
 
