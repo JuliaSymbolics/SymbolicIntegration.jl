@@ -829,7 +829,7 @@ substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, d
 function substitute_euler(t::FunctionTerm, u, denominator_roots)
     p = t.arg
     if t.op === log
-        # Monic factors contribute the same increment, including at a branch anchor.
+        # Monic factors change the logarithm by a constant, which leaves its increments unchanged.
         logs = (
             multiplicity * log(abs(euler_factor(u - euler_coefficient(center), height2)))
                 for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
@@ -855,30 +855,36 @@ function euler_primitive(rational, u; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
+# Poles of the rational function in u whose terms cannot be evaluated accurately: a real pole in
+# the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
+# 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
+# a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
+function has_unstable_pole(rational, in_range, d = nothing)
+    roots = distinct_euler_roots(denominator(rational))
+    modulus2(r) = real(r)^2 + imag(r)^2
+    for (i, r) in enumerate(roots)
+        isreal(r) && in_range(real(r)) && return true
+        m = modulus2(r)
+        d === nothing || iszero(m) || d <= 2^20 * m && m <= 2^20 * d || return true
+        any(s -> 2^38 * modulus2(r - s) <= max(m, modulus2(s)), @view roots[(i + 1):end]) && return true
+    end
+    return false
+end
+
 function integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
     left = integrand(center + u, -scale * u)
     right = integrand(center + u, scale * u)
-    if left === nothing || right === nothing
-        branch = left === nothing ? right : left
-        branch === nothing && return nothing
-        return euler_primitive(branch, shifted; max_residue_degree)
-    end
+    (left === nothing || right === nothing) && return nothing
+    (has_unstable_pole(left, <=(0)) || has_unstable_pole(right, >=(0))) && return nothing
     negative = Symbolics.unwrap(Num(shifted) < 0)
-    anchor = big(0)
-    while iszero(denominator(left)(anchor)) || iszero(denominator(right)(anchor))
-        anchor += 1
-    end
     parameter = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real)
     lprimitive = euler_primitive(left, parameter; max_residue_degree)
     rprimitive = euler_primitive(right, parameter; max_residue_degree)
-    # Keep the inactive branch away from its poles during eager substitution.
-    lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, anchor)))
-    rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, anchor, shifted)))
-    if iszero(anchor)
-        origin = Dict(parameter => anchor)
-        lvalue -= substitute(lprimitive, origin; fold = Val(false))
-        rvalue -= substitute(rprimitive, origin; fold = Val(false))
-    end
+    origin = Dict(parameter => 0)
+    lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, 0))) -
+        substitute(lprimitive, origin; fold = Val(false))
+    rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, 0, shifted))) -
+        substitute(rprimitive, origin; fold = Val(false))
     return ifelse(negative, lvalue, rvalue)
 end
 
@@ -925,19 +931,21 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     end
     iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
 
-    # The expanded radicand cancels near the vertex.
-    root = sqrt(to_symb(a) * shifted^2 + to_symb(vertex))
-    # u = shifted + root/scale, and u*(root/scale - shifted) = vertex/a.
+    # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
+    # u*(root/scale - shifted) = d.
     d = vertex / a
     xparam = center + (1 // 2) * (u - d // u)
     yparam = (scale * (1 // 2)) * (u + d // u)
     jacobian = (1 // 2) * (1 + d // u^2)
-    negative = Symbolics.unwrap(Num(shifted) < 0)
-    magnitude = root / euler_coefficient(scale) + ifelse(negative, -shifted, shifted)
-    back = ifelse(negative, d / magnitude, magnitude)
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
-    return euler_primitive(rational * jacobian, back; max_residue_degree)
+    rational *= jacobian
+    has_unstable_pole(rational, >(0), algebraic(d)) && return nothing
+    negative = Symbolics.unwrap(Num(shifted) < 0)
+    half_width = euler_coefficient(rationalize_if_possible(sqrt(algebraic(d))))
+    magnitude = hypot(shifted, half_width) + ifelse(negative, -shifted, shifted)
+    back = ifelse(negative, d / magnitude, magnitude)
+    return euler_primitive(rational, back; max_residue_degree)
 end
 
 function integrate_radicals(f, x; max_residue_degree::Integer)

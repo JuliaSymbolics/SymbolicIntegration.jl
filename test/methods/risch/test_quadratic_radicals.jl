@@ -12,8 +12,8 @@
         ),
         ("rational coefficient radicand", sqrt((2 // 1) * x^2 + (-2 // 1) * x + 1), (-2.0, 0.0, 0.5, 2.0)),
         ("rational integer power in the radicand", 1 / sqrt(1 + (x - 2)^(2 // 1)), (-1.0, 2.0, 4.0)),
-        ("rational integer denominator power", sqrt(x^2 + 1) / (x + 2)^(2 // 1), (-3.0, 0.0, 3.0)),
-        ("negative rational integer power", sqrt(x^2 + 1) * (x + 2)^(-2 // 1), (-3.0, 0.0, 3.0)),
+        ("rational integer denominator power", sqrt(x^2 + 1) / (x^2 + 2)^(2 // 1), (-3.0, 0.0, 3.0)),
+        ("negative rational integer power", sqrt(x^2 + 1) * (x^2 + 2)^(-2 // 1), (-3.0, 0.0, 3.0)),
         (
             "negative rational integer power in the radicand",
             1 / sqrt(1 + (x + 1)^(-2 // 1) * (x^2 + 2x + 1) * x^2),
@@ -23,10 +23,7 @@
         ("irrational scale with nonreal residues", 1 / (1 + (x + sqrt(2x^2 + 1) - 2)^2), (-3.0, 0.0, 3.0)),
         ("negative half-integer power", (x^2 + 1)^(-3 // 2), (-2.0, -0.5, 0.0, 0.5, 2.0)),
         ("perfect square across its zero", sqrt(x^2 - 2x + 1), (-4.0, 0.9, 1.0, 1.1, 4.0)),
-        ("reciprocal of a perfect square root", 1 / sqrt(2x^2 - 4x + 2), (-4.0, 0.9, 1.1, 4.0)),
         ("perfect square with an inactive pole", 1 / (x + sqrt(x^2 - 2x + 1)), (-4.0, 1 // 2, 1.0, 1.5, 4.0)),
-        ("perfect square regular on the right", 1 / (x + sqrt(x^2)), (0.5, 1.0, 4.0)),
-        ("perfect square regular on the left", 1 / (x - sqrt(x^2)), (-4.0, -1.0, -0.5)),
     )
 
     unsupported = (
@@ -75,25 +72,31 @@ end
 @testset "Quadratic radicand classes" begin
     @variables x
     evaluate(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
-    # Radicand, whether RischMethod integrates its square root, and a point of its domain.
+    # Radicand, whether RischMethod integrates 1/sqrt(Q) and sqrt(Q)/(1 + x^2), and a point
+    # of the domain; 1/sqrt(Q) is singular at a repeated zero.
     classes = (
-        ("two zeros, a > 0, rational", x^2 - 2x - 3, false, nothing),
-        ("two zeros, a > 0, irrational", x^2 - 2, false, nothing),
-        ("two zeros, a < 0, rational", -x^2 + 2x, false, nothing),
-        ("two zeros, a < 0, irrational", 2 - x^2, false, nothing),
-        ("no zero, a > 0, rational scale", x^2 + 2x + 5, true, 0.5),
-        ("no zero, a > 0, irrational scale", 2x^2 + 1, true, 0.5),
-        ("no zero, a < 0", -x^2 - 1, false, nothing),
-        ("repeated zero, a > 0", x^2 - 2x + 1, true, 2.0),
-        ("repeated zero, a < 0", -x^2 + 2x - 1, false, nothing),
-        ("repeated zero, center not a binary float", 9x^2 - 6x + 1, false, nothing),
-        ("no zero, binary center, narrow vertex", x^2 - 2x + (1 + 1 // big(10)^300), true, 1.5),
-        ("no zero, center not a binary float, wide vertex", x^2 - 2x / 3 + (1 // 9 + 1 // 10^8), true, 0.5),
-        ("no zero, center not a binary float, narrow vertex", x^2 - 2x / 3 + (1 // 9 + 1 // big(10)^30), false, nothing),
-        ("constant", (x^2 - 1) / (x^2 - 1), false, nothing),
+        ("two zeros, a > 0, rational", x^2 - 2x - 3, (false, false), nothing),
+        ("two zeros, a > 0, irrational", x^2 - 2, (false, false), nothing),
+        ("two zeros, a < 0, rational", -x^2 + 2x, (false, false), nothing),
+        ("two zeros, a < 0, irrational", 2 - x^2, (false, false), nothing),
+        ("no zero, a > 0, rational scale", x^2 + 2x + 5, (true, true), 0.5),
+        ("no zero, a > 0, irrational scale", 2x^2 + 1, (true, true), 0.5),
+        ("no zero, a < 0", -x^2 - 1, (false, false), nothing),
+        ("repeated zero, a > 0", x^2 - 2x + 1, (false, true), 2.0),
+        ("repeated zero, a < 0", -x^2 + 2x - 1, (false, false), nothing),
+        ("repeated zero, center not a binary float", 9x^2 - 6x + 1, (false, false), nothing),
+        ("no zero, binary center, narrow vertex", x^2 - 2x + (1 + 1 // big(10)^300), (true, false), 1.5),
+        ("no zero, center not a binary float, wide vertex", x^2 - 2x / 3 + (1 // 9 + 1 // 10^8), (true, false), 0.5),
+        (
+            "no zero, center not a binary float, narrow vertex", x^2 - 2x / 3 + (1 // 9 + 1 // big(10)^30),
+            (false, false), nothing,
+        ),
+        ("constant", (x^2 - 1) / (x^2 - 1), (false, false), nothing),
     )
-    @testset "$label, $shape, catch_errors=$catch_errors" for (label, radicand, supported, point) in classes,
-            (shape, integrand) in (("1/sqrt(Q)", 1 / sqrt(radicand)), ("sqrt(Q)/(1 + x^2)", sqrt(radicand) / (1 + x^2))),
+    @testset "$label, $shape, catch_errors=$catch_errors" for (label, radicand, supports, point) in classes,
+            (shape, integrand, supported) in zip(
+                ("1/sqrt(Q)", "sqrt(Q)/(1 + x^2)"), (1 / sqrt(radicand), sqrt(radicand) / (1 + x^2)), supports
+            ),
             catch_errors in (false, true)
         method = RischMethod(; catch_errors)
         if supported
@@ -190,7 +193,7 @@ end
     end
 
     @testset "Narrow positive logarithm arguments" begin
-        widths = (1 // 10^16, 1 // 10^18)
+        widths = (1 // 10^10, 1 // 10^11)
         cases = (
             ("distinct roots", u, 1 + x / s, 2, (0.75, 0.750000003)),
             ("repeated root", sqrt(x^2), 1, 3, (3.0, 3.000000003)),
@@ -298,8 +301,8 @@ end
 
     @testset "Rational terms at repeated roots" begin
         for (scale, center, width, step, power) in (
-                    (1, 3, 1 // 10^16, 1.0e-8, 2),
-                    (2, 5, 1 // 10^12, 5.0e-7, 2),
+                    (1, 3, 1 // 10^10, 1.0e-6, 2),
+                    (2, 5, 1 // 10^10, 5.0e-6, 2),
                     (1, 3, 1 // 10^16, 1.0e-4, 4),
                 ), side in (-1, 1)
             @testset "scale=$scale, power=$power, side=$side" begin
@@ -322,9 +325,9 @@ end
             return h / 3 * (f(a) + f(b) + sum(i -> (isodd(i) ? 4 : 2) * f(a + i * h), 1:(n - 1)))
         end
         for (radicand, multiplier, denominator, intervals) in (
-                (t -> 1 + 2t^2, t -> 1, t -> 1 + t, ((-2.5, -2.1), (0.31, 0.57))),
-                (t -> 1 + 3t^2, t -> 1, t -> 2 + t, ((-3.5, -3.1), (0.31, 0.57))),
-                (t -> 3 + 2t + 5t^2, t -> 2 + 5t + t^2, t -> 1 + 4t - 7t^2, ((-1.5, -1.25), (1.25, 1.5))),
+                (t -> 1 + 2t^2, t -> 1, t -> 1 + t^2, ((-2.5, -2.1), (0.31, 0.57))),
+                (t -> 1 + 3t^2, t -> 1, t -> 2 + t + t^2, ((-3.5, -3.1), (0.31, 0.57))),
+                (t -> 3 + 2t + 5t^2, t -> 2 + 5t + t^2, t -> 1 + 4t + 7t^2, ((-1.5, -1.25), (1.25, 1.5))),
             )
             integrand(t) = multiplier(t) * sqrt(radicand(t)) / denominator(t)
             f = integrand(x)
@@ -378,7 +381,7 @@ end
                 ) for k in 0:3
             )...,
         )
-        for (label, rational) in patterns, w in (1 // 10^8, 1 // 2), methods in ((), (RischMethod(catch_errors = false),))
+        for (label, rational) in patterns, w in (1 // 10^5, 1 // 2), methods in ((), (RischMethod(catch_errors = false),))
             @testset "$label, width $w, $methods" begin
                 integrand(t) = (1 + t / sqrt(1 + t^2)) * rational(w, euler(t))
                 primitive = integrate(integrand(x), x, methods...)
@@ -425,7 +428,7 @@ end
     )
     derivative_in_x(P, qx) = substitute(Symbolics.derivative(P, s), Dict(s => qx)) * Symbolics.derivative(qx, x)
     @testset "rational center, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side) in branches,
-            k in (1, 2, 4, 7), w in (1 // 10^12, 1 // 10^6, 1 // 2), j in (0, k, 2k)
+            k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
         # The numerator s^j vanishes to order j at the peak of width sqrt(w).
         P = s^j / ((s^2 + w)^k * (s^2 + 1))
         integrand = derivative_in_x(P, qx)
@@ -472,17 +475,16 @@ end
         abs(left + right - whole) <= 1.0e-40 * abs(whole) + 1.0e-60 && return left + right
         return quadrature(g, lo, mid, left) + quadrature(g, mid, hi, right)
     end
-    # Integrands in x, the shift s = x - center, and the root r of a*s^2 + v; the flag marks
-    # integrands that are regular at the center.
+    # Integrands in x, the shift s = x - center, and the root r of a*s^2 + v, and whether v is
+    # supported. For v < 1, 1/(1 + sqrt(Q)) has an Euler pole sqrt(v)/2 times the half-width.
     shapes = (
-        ("1/sqrt(Q)", (x, s, r) -> 1 / r, true),
-        ("sqrt(Q)", (x, s, r) -> r, true),
-        ("x/sqrt(Q)", (x, s, r) -> x / r, true),
-        ("(x - center)^2/sqrt(Q)", (x, s, r) -> s^2 / r, true),
-        ("Q^(-3/2)", (x, s, r) -> 1 / r^3, true),
-        ("Q^(3/2)", (x, s, r) -> r^3, true),
-        ("1/(1 + sqrt(Q))", (x, s, r) -> 1 / (1 + r), true),
-        ("1/((x - center) sqrt(Q))", (x, s, r) -> 1 / (s * r), false),
+        ("1/sqrt(Q)", (x, s, r) -> 1 / r, Returns(true)),
+        ("sqrt(Q)", (x, s, r) -> r, Returns(true)),
+        ("x/sqrt(Q)", (x, s, r) -> x / r, Returns(true)),
+        ("(x - center)^2/sqrt(Q)", (x, s, r) -> s^2 / r, Returns(true)),
+        ("Q^(-3/2)", (x, s, r) -> 1 / r^3, Returns(true)),
+        ("Q^(3/2)", (x, s, r) -> r^3, Returns(true)),
+        ("1/(1 + sqrt(Q))", (x, s, r) -> 1 / (1 + r), v -> v >= 1 // 2^18),
     )
     # Intervals in units of the half-width sqrt(v/a) from the center.
     sides = (
@@ -494,11 +496,16 @@ end
         v = a * height
         root = sqrt(a * x^2 - 2a * center * x + (a * center^2 + v))
         width = setprecision(() -> sqrt(big(height)), 256)
-        for (label, g, regular_at_center) in shapes
+        for (label, g, supported) in shapes
+            if !supported(v)
+                @test_throws SymbolicIntegration.NotImplementedError integrate(
+                    g(x, x - center, root), x, RischMethod(catch_errors = false)
+                )
+                continue
+            end
             F = integrate(g(x, x - center, root), x, RischMethod(catch_errors = false))
             dF = Symbolics.derivative(F, x)
             @testset "a=$a, center=$center, height=$height, $label, $side" for (side, lo, hi) in sides
-                side == "across" && !regular_at_center && continue
                 xa, xb = Float64.(center .+ (lo, hi) .* width)
                 fa, fb = value_at(F, xa), value_at(F, xb)
                 slopes = (value_at(dF, xa), value_at(dF, xb))
@@ -515,6 +522,108 @@ end
                     @test isapprox(slope, expected; rtol = 1.0e-12)
                 end
             end
+        end
+    end
+end
+
+@testset "Poles of the integrand in the Euler parameter" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    s = sqrt(x^2 + 1)
+    du = 1 + x / s
+    peak(t, c, h) = 1 / ((t - c)^2 + h^2)
+    euler_peak(c, h, u = c) = (t -> atan((t + sqrt(1 + t^2) - c) / h) / h, (u - 1 // u) / 2)
+    # The Euler parameter is u = x + s > 0, or x on each side of the repeated zero of x^2.
+    # Poles of the integrand in u at c ± i*h are declined when h <= 2^-20 |c|, and so are real
+    # poles in the range of u and poles more than 2^10 times nearer to 0 or farther from it than
+    # the vertex half-width. Accepted rows give the primitive, the peak points in x and a width.
+    rows = (
+        ("real pole at x = 3/4", 1 / (x + s - 2), nothing),
+        ("real pole at the vertex", 1 / sqrt(x^2 - 2x + 1), nothing),
+        ("real pole of the rational part", 1 / ((x - 1) * s), nothing),
+        ("singular for x < 0", 1 / (x + sqrt(x^2)), nothing),
+        ("singular for x > 0", 1 / (x - sqrt(x^2)), nothing),
+        ("peak at u = 2, h = 2^-19", du * peak(x + s, 2, 1 // big(2)^19), nothing),
+        ("peak at |x| = 3, h = 3 * 2^-20", peak(sqrt(x^2), 3, 3 // big(2)^20), nothing),
+        ("peak at u = 2, h = 2^-18", du * peak(x + s, 2, 1 // big(2)^18), (euler_peak(2, 1 // big(2)^18)..., 1 // big(2)^18)),
+        (
+            "peak at |x| = 3, h = 3 * 2^-19", peak(sqrt(x^2), 3, 3 // big(2)^19),
+            (t -> sign(t) * atan((abs(t) - 3) / (3 // big(2)^19)) / (3 // big(2)^19), (3, -3), 3 // big(2)^19),
+        ),
+        ("pole pair at u = -2, h = 10^-30", du * peak(x + s, -2, 1 // big(10)^30), nothing),
+        ("pole pair at |x| = -3, h = 3 * 2^-20", peak(sqrt(x^2), -3, 3 // big(2)^20), nothing),
+        ("poles at |u| = 2^-11", du * peak(x + s, 0, 1 // big(2)^11), nothing),
+        ("poles at |u| = 2^11", du * peak(x + s, 0, big(2)^11), nothing),
+        ("pole pair at u = -2, h = 1/2", du * peak(x + s, -2, 1 // 2), (euler_peak(-2, 1 // 2)..., 1)),
+        ("poles at |u| = 2^-9", du * peak(x + s, 0, 1 // big(2)^9), (euler_peak(0, 1 // big(2)^9, 1 // big(2)^9)..., 1)),
+        ("poles at |u| = 2^9", du * peak(x + s, 0, big(2)^9), (euler_peak(0, big(2)^9, big(2)^9)..., 1)),
+    )
+    @testset "$label, catch_errors=$catch_errors" for (label, integrand, accepted) in rows, catch_errors in (false, true)
+        method = RischMethod(; catch_errors)
+        if accepted === nothing
+            if catch_errors
+                @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, method)))
+            else
+                @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
+            end
+            continue
+        end
+        primitive, centers, width = accepted
+        F = integrate(integrand, x, method)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+        dF = Symbolics.derivative(F, x)
+        for precision in (53, 64, 256), center in centers, (lo, hi) in ((-1, 1), (0, 3), (-30, -1))
+            T = precision == 53 ? Float64 : BigFloat
+            # Float64 points evaluate with the default BigFloat precision. Rounding u - c is
+            # amplified by at most |c|/h < 2^20.
+            working = T === Float64 ? 256 : precision
+            rtol = 64 * 2.0^(21 - working)
+            a, b = setprecision(() -> T.(center .+ (lo, hi) .* width), precision)
+            fa, fb, slope = setprecision(() -> (value_at(F, a), value_at(F, b), value_at(dF, b)), working)
+            increment, expected_slope = setprecision(2048) do
+                primitive(big(b)) - primitive(big(a)), value_at(integrand, big(b))
+            end
+            @test all(isfinite, (fa, fb, slope))
+            @test isapprox(fb - fa, increment; rtol)
+            @test isapprox(slope, expected_slope; rtol)
+        end
+    end
+end
+
+@testset "Completed square at extreme argument and vertex scales" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    # a*x^2 + v with the integrand 1/sqrt(Q) or sqrt(Q), its primitive in x, and an interval.
+    shapes = (
+        ("1/sqrt(Q)", (t, a, v) -> 1 / sqrt(a * t^2 + v), (t, a, v) -> asinh(sqrt(a / v) * t) / sqrt(a)),
+        (
+            "sqrt(Q)", (t, a, v) -> sqrt(a * t^2 + v),
+            (t, a, v) -> (t * sqrt(a * t^2 + v) + v / sqrt(a) * asinh(sqrt(a / v) * t)) / 2,
+        ),
+    )
+    rows = (
+        (1, 1, (1.0e160, 2.0e160)),
+        (1, 1, (-2.0e160, -1.0e160)),
+        (1, 1, (-1.0e300, 1.0e300)),
+        (2, 1, (1.0e160, 2.0e160)),
+        (1, 1 // big(10)^350, (1.0e-175, 2.0e-175)),
+        (1, 1 // big(10)^350, (-2.0e-175, -1.0e-175)),
+        (1, 1 // big(10)^350, (1.0e160, 2.0e160)),
+        (1, big(10)^300, (-2.0e160, 1.0e160)),
+    )
+    @testset "a=$a, v=$(Float64(v)), $interval, $label" for (a, v, interval) in rows, (label, g, G) in shapes
+        integrand = g(x, a, v)
+        F = integrate(integrand, x, RischMethod(catch_errors = false))
+        dF = Symbolics.derivative(F, x)
+        for T in (Float64, BigFloat)
+            p, q = T.(interval)
+            fp, fq, slope = value_at(F, p), value_at(F, q), value_at(dF, q)
+            increment, expected_slope = setprecision(2048) do
+                G(big(q), a, v) - G(big(p), a, v), g(big(q), a, v)
+            end
+            @test all(isfinite, (fp, fq, slope))
+            @test isapprox(fq - fp, increment; rtol = 64eps(Float64))
+            @test isapprox(slope, expected_slope; rtol = 64eps(Float64))
         end
     end
 end

@@ -189,33 +189,51 @@ The radicand must have a positive leading coefficient and no two distinct
 real zeros. Its center `x₀ = -b/(2a)` must be a `Float64` value, or the
 radicand must have no real zero and a vertex height `c/a - x₀²` of at least
 `x₀²/2^40`, so that rounding the center at 64 bits or more stays far below
-the vertex half-width. Other radicands raise `NotImplementedError`, which
+the vertex half-width.
+
+The integrand must be finite on the whole real line. The substitution turns
+it into a rational function of the Euler parameter `u`, which ranges over
+`u > 0` for a radicand without real zeros and over each side of `u = 0` for
+`u = x - x₀` at a repeated zero. Its poles are decided with exact algebraic
+arithmetic, and the integrand is declined when
+
+- a real pole lies in the range of `u`, which is a singularity of the
+  integrand;
+- two poles lie within `2^-19` of their modulus of each other, such as a
+  conjugate pair `c ± ih` with `h ≤ 2^-20 |c|`, whose terms cancel in
+  floating point;
+- for a radicand without real zeros, a nonzero pole lies more than `2^10`
+  times nearer to `u = 0` or farther from it than the vertex half-width
+  `sqrt(c/a - x₀²)`.
+
+Other radicands and integrands raise `NotImplementedError`, which
 `catch_errors=true` turns into an unevaluated integral.
 
 ```julia
 integrate(1 / sqrt(x^2 + 1), x, RischMethod())
 integrate(sqrt(x^2 - 2x + 1), x, RischMethod())
-integrate(1 / sqrt(x^2 - 1), x, RischMethod())   # returns ∫(1 / sqrt(x^2 - 1), x)
+integrate(1 / sqrt(x^2 - 1), x, RischMethod())              # returns ∫(1 / sqrt(x^2 - 1), x)
+integrate(1 / (x + sqrt(x^2 + 1) - 2), x, RischMethod())    # pole at x = 3/4, returns ∫(…, x)
+integrate(1 / (1 + sqrt(x^2 + 1 // big(10)^30)), x, RischMethod())  # pole at u ≈ -5e-31, returns ∫(…, x)
 ```
 
 A radicand without real zeros applies the substitution on the whole real
 line. A radicand with a repeated zero uses the absolute value of a linear
-factor, with the integration constants matched at the zero when the
-integrand is regular there. Each connected component separated by a pole
-can have its own integration constant.
+factor, with the integration constants matched at the zero.
 
-The antiderivative writes the square root from the exact center `x₀` and
-vertex value `v` of the radicand, as `sqrt(a*(x - x₀)^2 + v)`. On the side
-of the center where the Euler parameter would cancel, it is written in its
-rationalized form. A narrow radicand far from the origin therefore keeps its
-accuracy at floating-point inputs.
+The antiderivative evaluates the square root from the exact center `x₀` and
+vertex value `v` of the radicand, as `sqrt(a) * hypot(x - x₀, sqrt(v/a))`,
+which neither overflows for large arguments nor underflows for small vertex
+values. On the side of the center where the Euler parameter would cancel, it
+is written in its rationalized form. A narrow radicand far from the origin
+therefore keeps its accuracy at floating-point inputs.
 
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
 to the transformed rational function as for linear radicands. Definite
 quadratic logarithm arguments are kept in completed-square form. Irrational
 coefficients, and the constants that match the branches at a
-regular repeated root, are evaluated at the active `BigFloat` precision.
+repeated root, are evaluated at the active `BigFloat` precision.
 
 Rational terms are split into one partial fraction per real factor of their
 denominator. Each numerator is a polynomial in the distance from its pole's
