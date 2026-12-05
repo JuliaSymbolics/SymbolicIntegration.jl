@@ -11,7 +11,8 @@ method owns backend-specific keyword arguments; callers can use the two-argument
 form when the backend is selected automatically, or pass a concrete method to
 select one implementation explicitly. Implementations should return a
 `Symbolics.Num` antiderivative or an unevaluated symbolic integral when the
-backend cannot solve the problem.
+backend cannot solve the problem. Use [`unevaluated_integral`](@ref) to
+construct that result.
 
 # Minimal interface
 
@@ -53,6 +54,17 @@ integrate(x, x, MyMethod())
 ```
 """
 abstract type AbstractIntegrationMethod end
+
+"""
+    unevaluated_integral(f::Num, x::Num)
+
+Return a symbolic `Num` that holds the indefinite integral of `f` with
+respect to `x`. Integration backends can use this constructor for inputs
+they cannot solve.
+"""
+function unevaluated_integral(f::Num, x::Num)
+    return Symbolics.wrap(∫(SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)))
+end
 
 """
     RischMethod(; use_algebraic_closure=false, catch_errors=true)
