@@ -419,12 +419,12 @@ function analyze_expr(
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     end
 
-    # General function handling (for exp, log, atan, tan that didn't get transformed above)
+    # General function handling for transcendental functions retained in the tower
     i = findfirst(x -> hash(x) == hash(f), funs)
     if i !== nothing
         return vars[i]
     end
-    op in [exp, log, atan, tan] ||
+    op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
     p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
@@ -581,11 +581,13 @@ function TowerOfDifferentialFields(terms::Vector{Term})
             H = (t^2 + 1) * D(f)
         elseif op == atan
             H = D(f) // (f^2 + 1) + 0 * t
+        elseif op == acot
+            H = -D(f) // (f^2 + 1) + 0 * t
         else
             @assert false # never reach this point
         end
 
-        if op == log || op == atan
+        if op == log || op == atan || op == acot
             # Check condition of Theorem 5.1.1
             u, ρ = InFieldDerivative(constant_coefficient(H), D)
             if ρ > 0
