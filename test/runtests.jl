@@ -1,4 +1,5 @@
 using Test
+using TOML
 using SymbolicIntegration
 using Symbolics
 using AbstractAlgebra
@@ -79,11 +80,20 @@ end
             # RischIntegrate.jl needs Julia 1.12, so the extension is tested in its own environment
             if VERSION >= v"1.12"
                 @testset "RischIntegrate extension" begin
-                    project = joinpath(@__DIR__, "rischintegrate")
-                    script = joinpath(project, "runtests.jl")
-                    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
-                    cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
-                    @test success(pipeline(cmd; stdout, stderr))
+                    test_dir = joinpath(@__DIR__, "rischintegrate")
+                    script = joinpath(test_dir, "runtests.jl")
+                    source_files = readdir(test_dir)
+                    mktempdir() do project
+                        project_toml = TOML.parsefile(joinpath(test_dir, "Project.toml"))
+                        project_toml["sources"]["SymbolicIntegration"]["path"] = dirname(@__DIR__)
+                        open(joinpath(project, "Project.toml"), "w") do io
+                            TOML.print(io, project_toml)
+                        end
+                        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
+                        cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
+                        @test success(pipeline(cmd; stdout, stderr))
+                    end
+                    @test readdir(test_dir) == source_files
                 end
             end
 
