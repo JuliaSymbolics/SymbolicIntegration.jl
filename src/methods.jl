@@ -149,16 +149,13 @@ integrate(exp(x), x)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
-    f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
-    _risch_constant_integrand(f_symbolic, x_symbolic) && return f * x
-
-    result = integrate_rule_based(f_symbolic, x_symbolic; verbose = verbose, kwargs...)
+    result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
     !contains_int(result) && return Symbolics.wrap(result)
 
     verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
 
-    result = integrate_risch(f_symbolic, x_symbolic; kwargs...)
+    result = integrate_risch(f.val, x.val; kwargs...)
     !contains_int(result) && return result
 
     verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)

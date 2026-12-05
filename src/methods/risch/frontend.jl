@@ -677,12 +677,17 @@ integrate(exp(x), x)  # exp(x)
 integrate(log(x), x)  # -x + x*log(x)
 ```
 """
-function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
+function integrate_risch(
+        f::Symbolics.Num, x::Symbolics.Num; useQQBar::Bool = false,
+        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
+    )
     f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
     if _risch_constant_integrand(f_symbolic, x_symbolic)
         return f * x
     end
-    result_symbolic = integrate_risch(f_symbolic, x_symbolic; kwargs...)
+    result_symbolic = integrate_risch(
+        f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError
+    )
     return Symbolics.Num(result_symbolic)
 end
 

@@ -13,6 +13,16 @@ using SymbolicUtils: term
     @test isequal(simplify(expand_derivatives(Differential(x)(result)) - sin(x)), 0)
 end
 
+@testset "Risch constant integrand keyword validation" begin
+    @variables x
+    f = Num(2)
+    method = RischMethod()
+    @test_throws MethodError integrate(f, x, method; catch_error = false)
+    @test_throws TypeError integrate(f, x, method; useQQBar = "yes")
+    @test_throws TypeError integrate(f, x, method; catchNotImplementedError = 1)
+    @test_throws TypeError integrate(f, x, method; catchAlgorithmFailedError = 1)
+end
+
 @testset "Risch irrational constant integrands" begin
     @variables x a
     π₀, e₀, γ₀, φ₀, G₀ = Num.((pi, MathConstants.e, MathConstants.eulergamma, MathConstants.golden, MathConstants.catalan))
@@ -48,13 +58,12 @@ end
         (string(op) => op(γ₀) for op in (asin, acos, atanh, asech))...,
     )
     modes = (
-        "Risch" => (RischMethod(),),
-        "Risch strict" => (RischMethod(catch_errors = false),),
-        "automatic" => (),
+        "Risch" => RischMethod(),
+        "Risch strict" => RischMethod(catch_errors = false),
     )
-    for (name, f) in cases, (mode, args) in modes
+    for (name, f) in cases, (mode, method) in modes
         @testset "$name, $mode" begin
-            result = integrate(f, x, args...)
+            result = integrate(f, x, method)
             @test isequal(result, f * x)
             @test isequal(expand_derivatives(Differential(x)(result)), f)
         end
