@@ -246,7 +246,6 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
             ) for a in as
         ]
     end
-    r = LogToReal(t)
     result = Term[]
     for i in 1:length(as)
         a = as[i]
@@ -256,29 +255,30 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
                 result, FunctionTerm(
                     log, rationalize_if_possible(u), rationalize_if_possible(
                         positive_constant_coefficient(
-                            polynomial(QQBar, [c(u) for c in coefficients(r.S)], var)
+                            polynomial(QQBar, [c(u) for c in coefficients(t.S)], var)
                         )
                     )
                 )
             )
         elseif v > 0
+            # LogToAtan must run on the specialized polynomials: with (u, v) as
+            # indeterminates, its denominators can vanish at this residue.
+            Sa = [c(a) for c in coefficients(t.S)]
+            A = polynomial(QQBar, real.(Sa), var)
+            B = polynomial(QQBar, imag.(Sa), var)
             if !iszero(u)
                 push!(
                     result, FunctionTerm(
-                        log, rationalize_if_possible(r.LT.coeff * u), rationalize_if_possible(
-                            positive_constant_coefficient(
-                                polynomial(QQBar, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(r.LT.arg)], var)
-                            )
+                        log, rationalize_if_possible(u), rationalize_if_possible(
+                            positive_constant_coefficient(A^2 + B^2)
                         )
                     )
                 )
             end
-            for AT in r.ATs
+            for AT in LogToAtan(A, B)
                 push!(
                     result, FunctionTerm(
-                        atan, rationalize_if_possible(AT.coeff * v), rationalize_if_possible(
-                            polynomial(QQBar, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(AT.arg)], var)
-                        )
+                        atan, rationalize_if_possible(AT.coeff * v), rationalize_if_possible(AT.arg)
                     )
                 )
             end
@@ -286,7 +286,6 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
     end
     return result
 end
-
 
 function IntegrateRationalFunction(f::FracElem{P}) where {T <: FieldElement, P <: PolyRingElem{T}}
     # See Bronstein's book, Section 2.5, p. 52
