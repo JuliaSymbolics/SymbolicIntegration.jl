@@ -770,8 +770,10 @@ function integrate_risch(
             g = subst_tower(g, funs)
             if SymbolicUtils.isadd(g)
                 g -= sum(
-                    t for t in Symbolics.terms(g) if
-                        SymbolicUtils.isconst(SymbolicUtils.unwrap(t))
+                    (
+                        t for t in Symbolics.terms(g) if
+                            SymbolicUtils.isconst(SymbolicUtils.unwrap(t))
+                    ); init = 0
                 )
             end
             if ρ <= 0
