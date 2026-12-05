@@ -944,11 +944,51 @@ function together(expr)
 end
 
 
+const ExactAffineCoefficient = Union{Integer, Rational}
+
+affine_arithmetic_call(c) = iscall(c) && operation(c) in (+, -, *, /, ^)
+
+function has_inexact_affine_constant(c)
+    value = SymbolicUtils.unwrap_const(c)
+    value isa Number && return !(value isa ExactAffineCoefficient)
+    return affine_arithmetic_call(c) && any(has_inexact_affine_constant, arguments(c))
+end
+
+function widen_affine_coefficient(c)
+    value = SymbolicUtils.unwrap_const(c)
+    value isa ExactAffineCoefficient && return big(value)
+    affine_arithmetic_call(c) || return c
+    return operation(c)(map(widen_affine_coefficient, arguments(c))...)
+end
+
+function affine_cross_product(a, b)
+    if has_inexact_affine_constant(a) || has_inexact_affine_constant(b)
+        return a * b
+    end
+    return widen_affine_coefficient(a) * widen_affine_coefficient(b)
+end
+
 # LinearPairQ[u,v,x] returns True iff u and v are linear not equal x but u/v is a constant wrt x.
 function linear_pair(u, v, x)
-    return linear(u, x) && linear(v, x) &&
-        !eq(u, x) && !eq(v, x) &&
-        eq(ext_coeff(u, x) * ext_coeff(v, 1) - ext_coeff(u, 1) * ext_coeff(v, x), 0)
+    slope_u, intercept_u, linear_u = Symbolics.linear_expansion(simplify(u; expand = true), x)
+    linear_u && !eq(slope_u, 0) || return false
+    slope_v, intercept_v, linear_v = Symbolics.linear_expansion(simplify(v; expand = true), x)
+    linear_v && !eq(slope_v, 0) && !eq(u, x) && !eq(v, x) || return false
+
+    coefficients = map(
+        SymbolicUtils.unwrap_const ∘ SymbolicUtils.unwrap, (slope_u, intercept_u, slope_v, intercept_v)
+    )
+    a, b, c, d = coefficients
+    left = affine_cross_product(a, d)
+    right = affine_cross_product(b, c)
+    # Floating-point comparisons use the promotion type of the input coefficients.
+    if all(coefficient -> coefficient isa Real, coefficients)
+        float_type = promote_type(map(typeof, coefficients)...)
+        if float_type <: AbstractFloat
+            return eq(convert(float_type, left), convert(float_type, right))
+        end
+    end
+    return eq(left, right)
 end
 
 # returns true if u is a algebraic function of x
