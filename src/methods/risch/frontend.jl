@@ -649,7 +649,33 @@ function _risch_contains_type(f, type)
         (iscall(f) && any(arg -> _risch_contains_type(arg, type), arguments(f)))
 end
 
+# Exact types whose native arithmetic with signed values neither narrows nor loses the sign.
+const _RISCH_WIDE_EXACT = Union{
+    Bool, Int, Int64, Int128, BigInt,
+    Rational{Int}, Rational{Int64}, Rational{Int128}, Rational{BigInt},
+}
+
 function _risch_exact_arithmetic(f)
+    if SymbolicUtils.isconst(f)
+        return unwrap_const(f) isa Union{Integer, Rational}
+    end
+    iscall(f) || return SymbolicUtils.symtype(f) <: _RISCH_WIDE_EXACT
+
+    op = operation(f)
+    args = arguments(f)
+    exact_operation = if op === (^)
+        length(args) == 2 && SymbolicUtils.isconst(args[2]) &&
+            unwrap_const(args[2]) isa Integer &&
+            (unwrap_const(args[2]) >= 0 || _risch_contains_type(args[1], Rational))
+    elseif op === (/)
+        any(arg -> _risch_contains_type(arg, Rational), args)
+    else
+        any(candidate -> op === candidate, (identity, +, -, *, abs))
+    end
+    return exact_operation && all(_risch_exact_arithmetic, args)
+end
+
+function _risch_exact_value(f)
     if SymbolicUtils.isconst(f)
         return unwrap_const(f) isa Union{Integer, Rational}
     end
@@ -657,14 +683,47 @@ function _risch_exact_arithmetic(f)
 
     op = operation(f)
     args = arguments(f)
-    exact_operation = if op === (^)
-        length(args) == 2 && SymbolicUtils.isconst(args[2]) && unwrap_const(args[2]) isa Integer
-    elseif op === (/)
-        any(arg -> _risch_contains_type(arg, Rational), args)
-    else
-        any(candidate -> op === candidate, (identity, +, -, *, abs))
+    op === (/) && !any(arg -> _risch_contains_type(arg, Rational), args) && return false
+    return any(candidate -> op === candidate, (identity, +, -, *, /, ^, abs)) &&
+        all(_risch_exact_value, args)
+end
+
+function _risch_native_literal(value)
+    value isa Union{Integer, Rational} || return true
+    value isa _RISCH_WIDE_EXACT || return false
+    value isa Union{Bool, BigInt, Rational{BigInt}} && return true
+    # Leave headroom for arithmetic with substituted values.
+    return -typemax(Int32) <= numerator(value) <= typemax(Int32) &&
+        denominator(value) <= typemax(Int32)
+end
+
+# Whether a coefficient can be evaluated in its own types, without widening.
+function _risch_native_safe(f)
+    SymbolicUtils.isconst(f) && return _risch_native_literal(unwrap_const(f))
+    if !iscall(f)
+        type = SymbolicUtils.symtype(f)
+        return !(type <: Union{Integer, Rational}) || type <: _RISCH_WIDE_EXACT
     end
-    return exact_operation && all(_risch_exact_arithmetic, args)
+
+    op = operation(f)
+    args = arguments(f)
+    arithmetic = any(candidate -> op === candidate, (+, -, *, /, ^, abs))
+    # A floating literal converts the other literal before the operation, whatever its type.
+    if arithmetic && length(args) == 2 && all(SymbolicUtils.isconst, args) &&
+            any(arg -> unwrap_const(arg) isa AbstractFloat, args)
+        return true
+    end
+    all(_risch_native_safe, args) || return false
+    # A negative integer power of a non-floating base can throw.
+    if op === (^) && SymbolicUtils.isconst(args[2])
+        exponent = unwrap_const(args[2])
+        exponent isa Integer && exponent < 0 && return false
+    end
+    arithmetic || return true
+    op === (/) && !any(arg -> _risch_contains_type(arg, Rational), args) && return true
+    # Arithmetic between exact values can wrap or throw.
+    exact = count(_risch_exact_value, args)
+    return length(args) == 1 ? exact == 0 : exact < 2
 end
 
 function _risch_widen_exact_coefficients(f)
@@ -731,11 +790,12 @@ function integrate_risch(
     if _risch_constant_integrand(f_symbolic, x_symbolic)
         if _risch_exact_arithmetic(f_symbolic)
             return Num(_risch_widen_exact_coefficients(f_symbolic)) * x
-        elseif _risch_contains_type(f_symbolic, AbstractFloat)
+        elseif _risch_native_safe(f_symbolic)
             # Keep the coefficient's rounding separate from multiplication by x.
-            return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
+            _risch_contains_type(f_symbolic, AbstractFloat) &&
+                return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
+            return f * x
         end
-        return f * x
     end
     result_symbolic = integrate_risch(
         f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError

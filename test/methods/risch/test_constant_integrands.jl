@@ -97,6 +97,138 @@ end
     end
 end
 
+@testset "Risch typed parameter signed substitution" begin
+    @variables x a::Int
+    cases = (
+        (UInt(2) * a, 16),
+        (a + UInt(2), 10),
+        (Num(term(*, UInt(2) // UInt(3), a + UInt(2); type = Real)), 20 // 3),
+    )
+    for (f, coefficient) in cases, catch_errors in (true, false)
+        @testset "$f, catch_errors=$catch_errors" begin
+            result = integrate(f, x, RischMethod(; catch_errors))
+            for at in (-2, 2)
+                values = Dict{Num, Real}(a => 8, x => at)
+                @test Symbolics.value(substitute(result, values)) == coefficient * at
+            end
+        end
+    end
+end
+
+@testset "Risch constant shortcut selection" begin
+    @variables x a n::Int u::UInt s::Int8 q::Rational{UInt} z::Integer
+    held(op, args...) = Num(term(op, args...; type = Real))
+    function check_deferred(f)
+        expected = Num(SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
+        @test isequal(integrate(f, x, RischMethod()), expected)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(
+            f, x, RischMethod(catch_errors = false)
+        )
+    end
+
+    @testset "unsigned arithmetic with an untyped parameter: $f" for f in (
+            UInt(2) * a,
+            a + UInt(2),
+            held(*, UInt(2) // UInt(3), held(+, a, UInt(2))),
+        )
+        check_deferred(f)
+    end
+
+    unsigned_types = (UInt8, UInt16, UInt32, UInt64, UInt128)
+    narrow_types = (Int8, Int16, Int32)
+    literals = (
+        (T(2) for T in (unsigned_types..., narrow_types...))...,
+        (T(2) // T(3) for T in (unsigned_types..., narrow_types...))...,
+    )
+    held_positions = (
+        "product" => c -> held(*, c, a),
+        "sum" => c -> held(+, a, c),
+        "factor of a sum" => c -> held(*, c, held(+, a, c)),
+        "literal sum" => c -> held(sin, held(+, c, c)),
+        "literal product" => c -> held(sin, held(*, c, c)),
+        "function argument" => c -> held(sin, held(*, c, a)),
+        "typed parameter" => c -> held(sin, held(*, c, n)),
+    )
+    @testset "$(typeof(c)) in $position" for c in literals, (position, build) in held_positions
+        check_deferred(build(c))
+    end
+
+    @testset "canonical unsigned $(T) in $position" for T in (UInt64, UInt128), (position, build) in (
+                "product" => c -> c * a,
+                "sum" => c -> a + c,
+                "function argument" => c -> sin(c * a),
+                "irrational product" => c -> c * Num(pi),
+            )
+        check_deferred(build(T(2)))
+    end
+
+    # SymbolicUtils stores narrower literals of canonical expressions as `Int`.
+    @testset "canonical $T literal" for T in (UInt8, UInt16, UInt32, narrow_types...)
+        result = integrate(T(100) * a, x, RischMethod(catch_errors = false))
+        @test Symbolics.value(substitute(result, Dict(a => Int8(8), x => -2))) == -1600
+    end
+
+    deferred = (
+        "unsigned parameter" => Num(u),
+        "unsigned parameter product" => 2 * u,
+        "narrow parameter product" => s * s,
+        "unsigned rational parameter" => Num(q),
+        "abstract integer parameter" => Num(z),
+        "large literal times parameter" => held(*, typemax(Int), a),
+        "large literal in a function" => held(sin, typemax(Int128)),
+        "large rational plus parameter" => held(+, a, typemax(Int) // 1),
+        "literal sum with a float after" => held(+, typemax(Int), 1, 0.5),
+        "literal product in a function" => held(sin, held(*, 10^9, 10^9)),
+        "literal negation in a function" => held(sin, held(-, typemin(Int))),
+        "literal absolute value in a function" => held(sin, held(abs, typemin(Int))),
+        "negative power of a literal" => held(^, 2, -1),
+        "negative power of an irrational" => held(^, pi, -1),
+    )
+    @testset "$name" for (name, f) in deferred
+        # The backend integrates some of these itself.
+        @test !SymbolicIntegration._risch_exact_arithmetic(Symbolics.unwrap(f))
+        @test !SymbolicIntegration._risch_native_safe(Symbolics.unwrap(f))
+    end
+
+    # Literal coefficients without parameters are exact for every integer type.
+    types = (Bool, Int8, Int16, Int32, Int64, Int128, BigInt, unsigned_types...)
+    @testset "exact $T literals" for T in types
+        top = T === Bool ? true : T === BigInt ? big(2)^200 : typemax(T)
+        two = T === Bool ? true : T(2)
+        cases = (
+            Num(top) => big(top),
+            Num(T === Bool ? 1 // 1 : top // one(T)) => big(top) // 1,
+            held(+, top, top) => 2 * big(top),
+            held(*, top, top) => big(top)^2,
+            held(identity, held(*, top, two)) => big(top) * big(two),
+            held(^, two, 3) => big(two)^3,
+            held(^, T === Bool ? 1 // 1 : two // one(T), -1) => 1 // big(two),
+        )
+        for (f, coefficient) in cases
+            result = integrate(f, x, RischMethod(catch_errors = false))
+            for at in (-3, typemax(Int))
+                @test Symbolics.value(substitute(result, Dict(x => at); fold = Val(true))) ==
+                    coefficient * at
+            end
+        end
+    end
+
+    accepted = (
+        "floating literal and unsigned literal" => held(*, 0.5, UInt(6)),
+        "floating literal and narrow literal" => held(+, Int8(100), 0.5f0),
+        "signed literal and parameter" => held(*, 100, a),
+        "typed signed parameter" => sin(n) + 2 * a,
+        "integer quotient" => held(/, 1, 3),
+        "irrational power" => 2^Num(pi),
+    )
+    @testset "$name" for (name, f) in accepted
+        result = integrate(f, x, RischMethod(catch_errors = false))
+        values = Dict{Num, Real}(a => Int8(8), n => 8, x => -2)
+        evaluate(expr) = Symbolics.value(substitute(expr, values; fold = Val(true)))
+        @test evaluate(result) ≈ evaluate(f) * -2
+    end
+end
+
 @testset "Risch constant integrand keyword validation" begin
     @variables x
     f = Num(2)
