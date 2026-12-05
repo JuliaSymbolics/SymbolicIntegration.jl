@@ -70,6 +70,23 @@ end
                 @test isdefined(SymbolicIntegration, :integrate)
             end
 
+            @testset "RischIntegrateMethod without RischIntegrate" begin
+                @variables x
+                @test_throws ArgumentError integrate(x, x, RischIntegrateMethod())
+                @test_throws "import RischIntegrate" integrate(x, RischIntegrateMethod())
+            end
+
+            # RischIntegrate.jl needs Julia 1.12, so the extension is tested in its own environment
+            if VERSION >= v"1.12"
+                @testset "RischIntegrate extension" begin
+                    project = joinpath(@__DIR__, "rischintegrate")
+                    script = joinpath(project, "runtests.jl")
+                    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
+                    cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
+                    @test success(pipeline(cmd; stdout, stderr))
+                end
+            end
+
             @testset "[Both methods] Integration of simple functions" begin
                 @variables x
 
