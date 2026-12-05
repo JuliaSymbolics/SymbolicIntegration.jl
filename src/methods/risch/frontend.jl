@@ -644,6 +644,29 @@ end
 
 _risch_constant_integrand(f, x) = SymbolicUtils.issym(x) && _risch_independent(f, x)
 
+function _risch_widen_exact_coefficients(f)
+    if SymbolicUtils.isconst(f)
+        value = unwrap_const(f)
+        if value isa Union{Integer, Rational} && isbits(value)
+            return SymbolicUtils.Const{SymbolicUtils.SymReal}(big(value))
+        end
+        return f
+    end
+    iscall(f) || return f
+
+    args = arguments(f)
+    widened = map(_risch_widen_exact_coefficients, args)
+    all(i -> widened[i] === args[i], eachindex(args)) && return f
+
+    op = operation(f)
+    type = SymbolicUtils.symtype(f)
+    if SymbolicUtils.isterm(f)
+        # Keep held arithmetic calls unevaluated during reconstruction.
+        return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, widened; type, metadata = metadata(f))
+    end
+    return maketerm(typeof(f), op, widened, metadata(f); type)
+end
+
 """
     integrate(f, x; kwargs...)
 
@@ -683,7 +706,7 @@ function integrate_risch(
     )
     f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
     if _risch_constant_integrand(f_symbolic, x_symbolic)
-        return f * x
+        return Num(_risch_widen_exact_coefficients(f_symbolic)) * x
     end
     result_symbolic = integrate_risch(
         f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError

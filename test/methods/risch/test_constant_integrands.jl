@@ -13,6 +13,35 @@ using SymbolicUtils: term
     @test isequal(simplify(expand_derivatives(Differential(x)(result)) - sin(x)), 0)
 end
 
+@testset "Risch exact constant substitution" begin
+    @variables x a
+    cases = (
+        ("unsigned integer", Num(UInt(2)), 2, 2),
+        ("unsigned rational", Num(UInt(1) // UInt(3)), 2, 1 // 3),
+        ("unsigned sum", Num(term(+, UInt(2), UInt(3); type = Real)), 2, 5),
+        ("unsigned symbolic product", UInt(2) * a, 2, 16),
+        ("unsigned symbolic sum", a + UInt(2), 2, 10),
+        ("unsigned rational product", Num(term(*, UInt(2) // UInt(3), a + UInt(2); type = Real)), 2, 20 // 3),
+        ("narrow signed integer", Num(Int8(100)), typemax(Int), 100),
+        ("narrow signed rational", Num(Int8(101) // Int8(3)), typemax(Int), 101 // 3),
+        ("narrow signed product", Num(term(*, Int8(20), Int8(20); type = Real)), 2, 400),
+        ("narrow symbolic product", Int8(100) * a, Int8(2), 800),
+        ("narrow symbolic rational sum", a + (Int8(125) // Int8(3)), Int8(2), 149 // 3),
+        ("machine signed integer", Num(typemax(Int)), 2, typemax(Int)),
+    )
+    for (name, f, point, coefficient) in cases, catch_errors in (true, false)
+        @testset "$name, catch_errors=$catch_errors" begin
+            result = integrate(f, x, RischMethod(; catch_errors))
+            for at in (-point, point)
+                @test isequal(
+                    Symbolics.value(substitute(result, Dict(x => at, a => Int8(8)))),
+                    big(coefficient) * at
+                )
+            end
+        end
+    end
+end
+
 @testset "Risch constant integrand keyword validation" begin
     @variables x
     f = Num(2)
