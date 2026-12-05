@@ -132,11 +132,11 @@ makes the unqualified name ambiguous.
 
 # Keyword Arguments
 
-- `catch_errors::Bool=true`: Whether to return an unevaluated integral when
-  RischIntegrate.jl has no answer that can be represented as a `Symbolics.Num`.
-  This covers its `NotElementary`, `RischNotImplemented` and `TimedOut` exceptions,
-  and answers containing root sums. When `false`, the exception propagates, and a
-  root-sum answer throws an `ArgumentError`. Other errors always propagate.
+- `catch_errors::Bool=true`: Whether to return an unevaluated integral for
+  exceptions defined by RischIntegrate.jl (including `NotElementary`,
+  `RischNotImplemented` and `TimedOut`) and for answers containing root sums.
+  When `false`, the backend exception propagates and a root-sum answer throws
+  an `ArgumentError`. Exceptions from other modules always propagate.
 
 # Fields
 
@@ -342,7 +342,10 @@ RischIntegrate.jl, which must be loaded; see [`RischIntegrateMethod`](@ref).
 # Keyword Arguments
 
 - `kwargs...`: Forwarded to `RischIntegrate.integrate`, for example `timeout`
-  or `signs`.
+  or `signs`. Custom `build` and `lift` callbacks must produce a result that can
+  be represented as a `Symbolics.Num`. An incompatible callback result throws
+  an `ArgumentError` in either `catch_errors` mode. For other output formats,
+  call `RischIntegrate.integrate` directly on the unwrapped terms.
 
 # Returns
 

@@ -8,7 +8,7 @@ The two-argument form `integrate(f, x)` never uses it.
 
 ## Setup
 
-RischIntegrate.jl needs Julia 1.12 or later.
+The extension requires RischIntegrate.jl 1.6 or later and Julia 1.12 or later.
 
 ```julia
 using Pkg
@@ -37,10 +37,16 @@ Keywords given to `integrate` are passed on to `RischIntegrate.integrate`:
 integrate(1 / (x^2 + a), x, RischIntegrateMethod(); signs = [a => :negative], timeout = 60)
 ```
 
-An unevaluated integral is returned when RischIntegrate.jl proves that there is no elementary
-(or supported special-function) antiderivative, does not implement the integrand, or runs past
-`timeout`. With `RischIntegrateMethod(catch_errors = false)` its `NotElementary`,
-`RischNotImplemented` or `TimedOut` exception is thrown instead.
+Custom `build` and `lift` callbacks must produce a result that can be represented as a
+`Symbolics.Num`. An incompatible callback result throws an `ArgumentError` in either
+`catch_errors` mode. For other output formats, call `RischIntegrate.integrate` directly on the
+unwrapped terms.
+
+The default method returns an unevaluated integral for exceptions defined by RischIntegrate.jl.
+These include `NotElementary` when the backend finds no elementary or supported special-function
+antiderivative, `RischNotImplemented` for unsupported integrands, and `TimedOut` when it runs past
+`timeout`. With `RischIntegrateMethod(catch_errors = false)`, the backend exception propagates.
+Exceptions from other modules always propagate.
 
 Some of its answers are sums over the roots of a polynomial, which have no `Symbolics.Num` form.
 These also give an unevaluated integral (an `ArgumentError` with `catch_errors = false`), so when

@@ -1,8 +1,9 @@
 module SymbolicIntegrationRischIntegrateExt
 
-using RischIntegrate: RischIntegrate
+import RischIntegrate
 using SymbolicIntegration: SymbolicIntegration, RischIntegrateMethod
 using Symbolics: Symbolics, Num
+using SymbolicUtils: BasicSymbolic, symtype
 
 function SymbolicIntegration.integrate_rischintegrate(
         f::Num, x::Num, method::RischIntegrateMethod; kwargs...
@@ -10,17 +11,17 @@ function SymbolicIntegration.integrate_rischintegrate(
     result = try
         RischIntegrate.integrate(Symbolics.unwrap(f), Symbolics.unwrap(x); kwargs...)
     catch err
-        no_answer = err isa Union{
-            RischIntegrate.NotElementary, RischIntegrate.RischNotImplemented,
-            RischIntegrate.TimedOut,
-        }
-        method.catch_errors && no_answer && return unevaluated(f, x)
+        if method.catch_errors && err isa Exception && parentmodule(typeof(err)) === RischIntegrate
+            return unevaluated(f, x)
+        end
         rethrow()
     end
-    if result isa Union{
-            RischIntegrate.IntegralWithRootSums,
-            RischIntegrate.ComplexIntegralWithRootSums,
-        }
+    if applicable(Num, result) &&
+            (!(result isa BasicSymbolic) || symtype(result) <: Number) &&
+            (!(result isa Complex) || isreal(result))
+        return Num(result)
+    end
+    if parentmodule(typeof(result)) === RischIntegrate
         method.catch_errors && return unevaluated(f, x)
         throw(
             ArgumentError(
@@ -29,7 +30,12 @@ function SymbolicIntegration.integrate_rischintegrate(
             )
         )
     end
-    return Num(result)
+    throw(
+        ArgumentError(
+            "RischIntegrate returned a result of type $(typeof(result)) that cannot be represented as a Symbolics.Num; " *
+                "call RischIntegrate.integrate on the unwrapped terms for other output formats"
+        )
+    )
 end
 
 unevaluated(f::Num, x::Num) = Num(SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
