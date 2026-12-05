@@ -60,6 +60,35 @@ using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
+function dilog_exponential_ratio(u::Real)
+    u = float(u)
+    iszero(u) && return one(u)
+    u < 0 && return -PolyLog.reli(2, -expm1(u)) / u
+    # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
+    return PolyLog.reli(2, -expm1(-u)) / u + u / 2
+end
+@register_symbolic dilog_exponential_ratio(u)
+
+function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+    SymbolicUtils.unwrap_const(base) === ℯ || return nothing
+    eq(m, 1) && eq(n, 1) && eq(c, 0) && eq(e, 0) || return nothing
+    constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
+    if constant isa Real && exponential isa Real
+        constant != exponential && constant == -exponential || return nothing
+    else
+        eq(a, -b) || return nothing
+    end
+    rate = f * g
+    all((b, rate)) do parameter
+        value = SymbolicUtils.unwrap_const(parameter)
+        return value isa Real ? isfinite(value) && !iszero(value) :
+            SymbolicUtils.symtype(parameter) <: Real
+    end || return nothing
+
+    u = (weighted ? rate : -rate) * x
+    return (d ⨸ b) * (x ⨸ rate) * dilog_exponential_ratio(u)
+end
+
 using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
 @register_symbolic FresnelIntegrals.fresnels(z)

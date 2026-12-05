@@ -15,6 +15,50 @@ using Symbolics
     end
 end
 
+@testset "Removable exponential quotients at zero" begin
+    @variables x a k
+    cases = (
+        ("positive", x / (exp(x) - 1), 1, 1, false),
+        ("negative", x / (1 - exp(x)), -1, 1, false),
+        ("weighted", x * exp(x) / (exp(x) - 1), 1, 1, true),
+        ("symbolic coefficient and rate", x / (a * exp(k * x) - a), -3, -2, false),
+        ("weighted symbolic coefficient and rate", x * exp(k * x) / (a * exp(k * x) - a), 3, -2, true),
+        ("large symbolic rate", x / (a * exp(k * x) - a), 3, 10^10, false),
+    )
+    for (name, integrand, coefficient, rate, weighted) in cases
+        F = integrate(integrand, x, RuleBasedMethod())
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        if weighted && rate == 1
+            @test isfinite(f(4611686018427387905 // 9223372036854775783, coefficient, rate))
+        end
+        for T in (Float32, Float64, BigFloat)
+            @testset "$name, $T" begin
+                δ = (T === Float32 ? 1.0f-8 : eps(T) / 8) / abs(rate)
+                left, right = f(-δ, coefficient, rate), f(δ, coefficient, rate)
+                @test isfinite(left)
+                @test isfinite(right)
+                @test isfinite(f(zero(T), coefficient, rate))
+                @test (right - left) / (2δ) ≈ inv(T(coefficient * rate)) rtol = 8eps(T)
+
+                # A centered difference balances roundoff and truncation at this step.
+                step = cbrt(eps(T))
+                for (t, h, tolerance) in (
+                        (-δ, δ / 2, 8eps(T)),
+                        (δ, δ / 2, 8eps(T)),
+                        (T(-0.6) / abs(rate), step / abs(rate), 8step^2),
+                        (T(0.7) / abs(rate), step / abs(rate), 8step^2),
+                    )
+                    u = rate * t
+                    expected = t / (coefficient * expm1(u))
+                    weighted && (expected *= exp(u))
+                    derivative = (f(t + h, coefficient, rate) - f(t - h, coefficient, rate)) / (2h)
+                    @test derivative ≈ expected rtol = tolerance
+                end
+            end
+        end
+    end
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do
