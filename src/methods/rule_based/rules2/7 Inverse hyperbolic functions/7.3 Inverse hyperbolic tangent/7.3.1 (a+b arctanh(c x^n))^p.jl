@@ -98,4 +98,13 @@ file_rules = [
     # Unintegrable[((~a) + (~b)*acoth((~c)*(~x)^(~n)))^(~p), (~x)] : nothing)
 
 
+    (
+        "7_3_1_11",
+        :(real_atanh((~!a) + (~!c) * (~x))) => :(
+            !contains_var((~a), (~c), (~x)) && !eq((~c), 0) ?
+                let z = (~a) + (~c) * (~x)
+                    (z * real_atanh(z) + atanh_log_term(z) ⨸ 2) ⨸ (~c)
+            end : nothing
+        ),
+    )
 ]
