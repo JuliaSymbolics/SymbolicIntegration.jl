@@ -114,7 +114,46 @@ end
             unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, strict)
             @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
-            @test isequal(Symbolics.unwrap(integrate(f, x)), unevaluated)
+        end
+    end
+end
+
+@testset "Risch multiple tangent generators with symbolic parameters" begin
+    @variables x a b
+    strict = RischMethod(catch_errors = false)
+    for f in (
+            a * (sin(x) + sin(4x)),
+            a * (sin((2 // 3) * x) + sin((8 // 3) * x)),
+            a * sin(x) + cos(b * x),
+            a * (tan(x) + tan(2x)),
+            exp(x) * sin(x) + a * cos(3x),
+        )
+        @testset "$f" begin
+            unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+            @test_throws "at most one tangent generator" integrate(f, x, strict)
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+        end
+    end
+end
+
+@testset "Automatic selection with symbolic parameters" begin
+    @variables x a
+    Dx = Differential(x)
+    for (f, kwargs) in (
+            (a * sin(3x + 5)^2 * cos(3x + 5), (;)),
+            (a * sin(x)^2, (; use_gamma = true)),
+            (a * (sin(x) + sin(4x)), (;)),
+            (a * (sin((2 // 3) * x) + sin((8 // 3) * x)), (;)),
+        )
+        @testset "$f" begin
+            g = integrate(f, x; kwargs...)
+            @test !SymbolicIntegration.contains_int(g)
+            df = expand_derivatives(Dx(g))
+            for (xv, av) in ((-0.8, -2), (0.3, 0), (1.1, 3))
+                vals = Dict(x => xv, a => av)
+                evaluate(y) = Symbolics.value(substitute(y, vals; fold = Val(true)))
+                @test evaluate(df) ≈ evaluate(f)
+            end
         end
     end
 end
@@ -122,7 +161,7 @@ end
 @testset "Supported trigonometric integrands" begin
     @variables x a
     Dx = Differential(x)
-    for f in (a * atan(x) / (1 + x^2), a * sin(x), a * cosh(x), sin(x)^4)
+    for f in (a * atan(x) / (1 + x^2), a * sin(x), a * cosh(x), a * (sin(x) + cos(x)), sin(x)^4)
         for g in (integrate(f, x, RischMethod(catch_errors = false)), integrate(f, x))
             df = expand_derivatives(Dx(g))
             for (xv, av) in ((-0.8, -2), (0.3, 0), (1.1, 3), (3.4, 2))

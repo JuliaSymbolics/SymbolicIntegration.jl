@@ -96,6 +96,9 @@ end
 
 function integrate_symbolic_parameters(p, funs, vars, args, params)
     ops = operation.(funs[2:end])
+    # Coupled tangent reduction exhausts memory over a parameter field.
+    count(==(tan), ops) > 1 &&
+        throw(NotImplementedError("Risch integration with symbolic parameters supports at most one tangent generator"))
     if exp in ops && tan in ops
         # Use tangent reduction for independent exponential and tangent generators.
         order = exponential_first_order(ops, vars, args)

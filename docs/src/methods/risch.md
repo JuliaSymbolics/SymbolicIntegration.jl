@@ -162,10 +162,14 @@ Symbolic powers such as `x^a` and algebraic residue roots outside the
 parameter field are unsupported. With `catch_errors=false`, these cases and results
 that would introduce new singularities raise `NotImplementedError`.
 
-With symbolic parameters, both Risch and automatic selection leave products,
-nested calls, and non-unit powers of trigonometric or hyperbolic functions
-unevaluated, including in denominators. A single factor such as `a*sin(x)`
-or `a/cosh(x)` can still be passed to the integration algorithms.
+With symbolic parameters, `RischMethod` leaves products, nested calls, and
+non-unit powers of trigonometric or hyperbolic functions unevaluated,
+including in denominators. It also leaves expressions that need more than one
+tangent generator unevaluated. `sin(u)` and `cos(u)` use the generator
+`tan(u/2)`, so `a*(sin(x) + cos(x))` needs one generator while
+`a*(sin(x) + sin(4x))` needs two. With `catch_errors=false`, these inputs raise
+`NotImplementedError`. These limits belong to `RischMethod`; automatic
+selection tries the rule-based method first.
 
 ### Exponential Functions
 ```julia
