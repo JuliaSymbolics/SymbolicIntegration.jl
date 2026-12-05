@@ -461,7 +461,7 @@ end
 # end
 
 function rational_multiple(a, b)
-    q = SymbolicUtils.simplify(a / b)
+    q = SymbolicUtils.unwrap_const(SymbolicUtils.simplify(a / b))
     q isa Integer || q isa Rational || error("not a rational multiple")
     return q
 end

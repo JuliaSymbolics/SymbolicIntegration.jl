@@ -87,6 +87,7 @@ end
             include("methods/risch/test_algorithm_internals.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_commensurate_arguments.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
 
             # test internals of rulebased methods
