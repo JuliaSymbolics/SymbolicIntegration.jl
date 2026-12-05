@@ -205,6 +205,10 @@ arithmetic, and the integrand is declined when
 - for a radicand without real zeros, a nonzero pole lies more than `2^10`
   times nearer to `u = 0` or farther from it than the vertex half-width
   `sqrt(c/a - x₀²)`.
+- the product of `(2|r|/|Im r|)^(m - 1)` over the nonreal poles `r` of
+  multiplicity `m` exceeds `2^128`. The rational part of the antiderivative
+  has its numerator in powers of `u`, which cancels by up to this factor near
+  narrow repeated poles.
 
 Other radicands and integrands raise `NotImplementedError`, which
 `catch_errors=true` turns into an unevaluated integral.
@@ -234,14 +238,6 @@ to the transformed rational function as for linear radicands. Definite
 quadratic logarithm arguments are kept in completed-square form. Irrational
 coefficients, and the constants that match the branches at a
 repeated root, are evaluated at the active `BigFloat` precision.
-
-Rational terms are split into one partial fraction per real factor of their
-denominator. Each numerator is a polynomial in the distance from its pole's
-real part, computed exactly, so a narrow peak keeps its accuracy at
-floating-point inputs. This requires the real part and the squared imaginary
-part of every pole of a rational term to have algebraic degree at most two.
-Otherwise the integral raises `NotImplementedError`, which `catch_errors=true`
-turns into an unevaluated integral.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.

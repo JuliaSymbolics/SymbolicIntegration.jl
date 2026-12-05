@@ -777,51 +777,16 @@ end
 
 euler_factor(t, height2) = height2 === nothing ? t : t^2 + euler_coefficient(height2)
 
-function euler_base_element(F, c)
-    if c isa QQBarFieldElem && !(F isa QQBarField)
-        degree(c) == 1 || return nothing
-        return F(Rational{BigInt}(c))
-    end
-    return F(c)
-end
-
-# A narrow factor is tiny near its center, and so is the numerator of its partial fraction.
-# Coefficients of powers of (u - center) keep that small value, which powers of u cancel.
-function euler_partial_fraction(num, den, center, height2, multiplicity, u)
-    all(a -> !(a isa QQBarFieldElem) || degree(a) <= 2, (center, height2)) || throw(
-        NotImplementedError("rational term with a pole whose real part or squared imaginary part has algebraic degree above 2")
-    )
-    F = base_ring(parent(den))
-    c = euler_base_element(F, center)
-    h2 = height2 === nothing ? zero(F) : euler_base_element(F, height2)
-    if c === nothing || h2 === nothing
-        F = algebraic_closure(Nemo.QQ)
-        c, h2 = F(center), height2 === nothing ? zero(F) : F(height2)
-        S, _ = polynomial_ring(F, :z)
-        num, den = map_coefficients(F, num; parent = S), map_coefficients(F, den; parent = S)
-    end
-    z = gen(parent(den))
-    shift(p, d) = foldl((acc, i) -> acc * (z + d) + coeff(p, i), degree(p):-1:0; init = zero(z))
-    factor = height2 === nothing ? z : z^2 + h2
-    modulus = shift(factor, -c)^multiplicity
-    cofactor = rem(divexact(den, modulus), modulus)
-    local_numerator, _ = gcdx(shift(cofactor, c), factor^multiplicity, shift(rem(num, modulus), c))
-    t = u - euler_coefficient(c)
-    return substitute_euler(local_numerator, t) / euler_factor(t, height2)^multiplicity
-end
-
 substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
 
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
-    scale = inv(leading_coefficient(q))
-    whole, num = divrem(scale * numerator(f), scale * q)
-    q *= scale
-    fractions = (
-        euler_partial_fraction(num, q, center, height2, multiplicity, u)
+    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler(numerator(f), u)
+    factors = (
+        euler_factor(u - euler_coefficient(center), height2)^multiplicity
             for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
     )
-    return substitute_euler(whole, u) + sum(fractions; init = 0)
+    return num / prod(factors; init = 1)
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
@@ -859,14 +824,25 @@ end
 # the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
 # 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
 # a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
+# The rational part of the primitive has a numerator in powers of u, which near a nonreal pole r
+# of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The product of these factors must
+# stay below 2^128, so the default 256-bit evaluation keeps 128 bits.
 function has_unstable_pole(rational, in_range, d = nothing)
-    roots = distinct_euler_roots(denominator(rational))
+    q = denominator(rational)
+    roots = distinct_euler_roots(q)
+    squarefree_parts = Squarefree(q)
     modulus2(r) = real(r)^2 + imag(r)^2
+    algebraic = algebraic_closure(Nemo.QQ)
+    cancellation2 = one(algebraic)
     for (i, r) in enumerate(roots)
         isreal(r) && in_range(real(r)) && return true
         m = modulus2(r)
         d === nothing || iszero(m) || d <= 2^20 * m && m <= 2^20 * d || return true
         any(s -> 2^38 * modulus2(r - s) <= max(m, modulus2(s)), @view roots[(i + 1):end]) && return true
+        isreal(r) && continue
+        multiplicity = findfirst(part -> iszero(part(r)), squarefree_parts)
+        cancellation2 *= (4m * inv(imag(r)^2))^(multiplicity - 1)
+        cancellation2 > algebraic(big(2)^256) && return true
     end
     return false
 end

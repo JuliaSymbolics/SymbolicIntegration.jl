@@ -417,25 +417,23 @@ end
     end
 end
 
-@testset "Euler rational terms at narrow repeated factors" begin
+@testset "Euler rational terms at repeated poles" begin
     @variables x s
     value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
-    # q(x), the point where q = 0, and the side of it to step to.
-    branches = (
-        ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1),
-        ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1),
-        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1),
-    )
     derivative_in_x(P, qx) = substitute(Symbolics.derivative(P, s), Dict(s => qx)) * Symbolics.derivative(qx, x)
-    @testset "rational center, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side) in branches,
-            k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
-        # The numerator s^j vanishes to order j at the peak of width sqrt(w).
-        P = s^j / ((s^2 + w)^k * (s^2 + 1))
+    # Integrates the derivative of P(q(x)) and returns whether it was accepted; an accepted
+    # primitive must match the increment of P and the integrand at Float64 points.
+    function accurate_or_declined(P, qx, a, b)
         integrand = derivative_in_x(P, qx)
-        F = integrate(integrand, x, RischMethod(catch_errors = false))
-        a, b = minmax(x0, x0 + side * 1.0e-6)
+        F = try
+            integrate(integrand, x, RischMethod(catch_errors = false))
+        catch e
+            e isa SymbolicIntegration.NotImplementedError || rethrow()
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, RischMethod())))
+            return false
+        end
         fa, fb, dfb = value_at(F, a), value_at(F, b), value_at(Symbolics.derivative(F, x), b)
-        increment, slope = setprecision(512) do
+        increment, slope = setprecision(1024) do
             P_at(t) = Symbolics.value(substitute(P, Dict(s => value_at(qx, big(t))); fold = Val(true)))
             P_at(b) - P_at(a), value_at(integrand, big(b))
         end
@@ -443,12 +441,28 @@ end
         # The O(1) integration constant limits 256-bit increments to about 1e-77 absolute.
         @test isapprox(fb - fa, increment; rtol = 1.0e-6, atol = 1.0e-60)
         @test isapprox(dfb, slope; rtol = 1.0e-6, atol = 1.0e-60)
+        return true
     end
-    @testset "quartic center, $label, k=$k" for (label, qx, _, _) in branches, k in (1, 3)
-        g = s^2 + 2s - 1
-        integrand = derivative_in_x(g^(2k) / ((g^2 + 1 // 10^12)^k * (s^2 + 1)), qx)
-        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, RischMethod())))
-        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+
+    # q(x), the point where q = 0, and the side of it to step to.
+    branches = (
+        ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1),
+        ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1),
+        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1),
+    )
+    @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side) in branches,
+            k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
+        # The numerator s^j vanishes to order j at the peak of width sqrt(w).
+        accepted = accurate_or_declined(s^j / ((s^2 + w)^k * (s^2 + 1)), qx, minmax(x0, x0 + side * 1.0e-6)...)
+        w == 1 // 2 && @test accepted
+        w == 1 // 10^10 && k >= 4 && @test !accepted
+    end
+    # Clustered real poles outside the range of the Euler parameter.
+    @testset "inactive real poles, k=$k" for k in (7, 9)
+        P = 1 / ((s + 1)^k * (s + 1 + 1 // 2^17)^k)
+        @test accurate_or_declined(P, x + sqrt(1 + x^2), -0.25, 0.5)
+        @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25)
+        @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125)
     end
 end
 
