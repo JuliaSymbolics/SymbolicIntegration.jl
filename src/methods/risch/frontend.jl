@@ -691,7 +691,7 @@ function collect_radicals!(radicals, f, x)
     return true
 end
 
-function integrate_linear_radicals(f, x, radicals, useQQBar)
+function integrate_linear_radicals(f, x, radicals)
     radicand, _ = first(values(radicals))
     affine = Symbolics.linear_expansion(radicand, x)
     slope, intercept, linear = affine
@@ -714,8 +714,7 @@ function integrate_linear_radicals(f, x, radicals, useQQBar)
         replacements[radical] = x^Int(power)
     end
     transformed = substitute(f, replacements; fold = Val(true)) * (q / a) * x^(q - 1)
-    field = useQQBar ? algebraic_closure(Nemo.QQ) : Nemo.QQ
-    _, u = polynomial_ring(field, :u)
+    _, u = polynomial_ring(Nemo.QQ, :u)
     rational = transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
 
     root = if q == 2
@@ -733,6 +732,12 @@ end
 function integrate_square_radicand(integrand, u, center, shifted, scale)
     left = integrand(center + u, -scale * u)
     right = integrand(center + u, scale * u)
+    if left === nothing || right === nothing
+        branch = left === nothing ? right : left
+        branch === nothing && return nothing
+        terms = IntegrateRationalFunction(branch; pair_conjugates = true)
+        return subst_tower(terms, [shifted]; real_logs = true)
+    end
     negative = Symbolics.unwrap(Num(shifted) < 0)
     anchor = 0
     while iszero(denominator(left)(anchor)) || iszero(denominator(right)(anchor))
@@ -751,7 +756,7 @@ function integrate_square_radicand(integrand, u, center, shifted, scale)
     return ifelse(negative, lvalue, rvalue)
 end
 
-function integrate_quadratic_radicals(f, x, radicals, useQQBar)
+function integrate_quadratic_radicals(f, x, radicals)
     _, z = polynomial_ring(Nemo.QQ, :z)
     radicand, _ = first(values(radicals))
     quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
@@ -777,10 +782,15 @@ function integrate_quadratic_radicals(f, x, radicals, useQQBar)
 
     algebraic = algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a > 0 ? a : vertex)))
-    field = useQQBar || scale isa QQBarFieldElem ? algebraic : Nemo.QQ
+    field = scale isa QQBarFieldElem ? algebraic : Nemo.QQ
     _, u = polynomial_ring(field, :u)
-    integrand(xparam, yparam) =
-        transform_symtree_to_mpoly(rational_expression, [x, y], [xparam, yparam]) // one(u)
+    _, xy = polynomial_ring(field, [:x, :y])
+    expression = transform_symtree_to_mpoly(unwrap_const(rational_expression), [x, y], xy) // one(first(xy))
+    function integrand(xparam, yparam)
+        den = denominator(expression)(xparam, yparam)
+        iszero(den) && return nothing
+        return numerator(expression)(xparam, yparam) // den
+    end
     iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale)
 
     root = sqrt(radicand)
@@ -801,17 +811,37 @@ function integrate_quadratic_radicals(f, x, radicals, useQQBar)
         jacobian = (2scale * (1 + a * u^2)) // den^2
         back = shifted / (root + to_symb(scale))
     end
-    rational = integrand(xparam, yparam) * jacobian
-    terms = IntegrateRationalFunction(rational; pair_conjugates = true)
+    rational = integrand(xparam, yparam)
+    rational === nothing && return nothing
+    terms = IntegrateRationalFunction(rational * jacobian; pair_conjugates = true)
     return subst_tower(terms, [back]; real_logs = true)
 end
 
-function integrate_radicals(f, x, useQQBar)
+algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
+
+function integrate_radicals(f, x)
     SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
-    result = integrate_linear_radicals(f, x, radicals, useQQBar)
-    return result === nothing ? integrate_quadratic_radicals(f, x, radicals, useQQBar) : result
+    result = integrate_linear_radicals(f, x, radicals)
+    result === nothing || return result
+    result = integrate_quadratic_radicals(f, x, radicals)
+    result isa SymbolicUtils.BasicSymbolic || return result
+    evaluable_roots = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === Root || return nothing
+        return SymbolicUtils.term(
+            algebraic_root_value, only(arguments(term)); type = Real, shape = SymbolicUtils.shape(term)
+        )
+    end
+    return evaluable_roots(result)
 end
 
 function integrate_risch(
@@ -823,7 +853,7 @@ function integrate_risch(
             analyze_expr(f, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_radicals(f, x, useQQBar)
+            result = integrate_radicals(f, x)
             result === nothing && rethrow()
             return result
         end
