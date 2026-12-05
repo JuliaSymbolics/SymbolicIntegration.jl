@@ -158,14 +158,6 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
-### Constant Integrands
-```julia
-integrate(Num(2), x, RischMethod())       # 2x
-integrate(sin(a) + a, x, RischMethod())   # (a + sin(a))*x
-```
-
-For a scalar integration symbol, an integrand independent of that symbol and built from numeric literals, scalar parameters, supported arithmetic and elementary functions is returned multiplied by it. Other expressions, and coefficients containing unsigned literals, go through the general Risch algorithm. The coefficient is evaluated before it is multiplied by `x`: substituting values gives the coefficient's value times the value of `x`, in Julia's native arithmetic for the substituted types. A fixed-width product can overflow; substitute widened values such as `big(n)` when that matters.
-
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:

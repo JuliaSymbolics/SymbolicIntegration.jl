@@ -619,35 +619,20 @@ end
 
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
 
-const _RISCH_SCALAR_OPERATIONS = (
-    identity, +, -, *, /, ^, abs, sqrt, cbrt,
-    exp, exp2, exp10, expm1, log, log2, log10, log1p,
-    sin, cos, tan, csc, sec, cot, sinpi, cospi, asin, acos, atan, acsc, asec, acot,
-    sinh, cosh, tanh, csch, sech, coth, asinh, acosh, atanh, acsch, asech, acoth,
-)
+_risch_widen(c::Union{Int8, Int16, Int32}) = Int(c)
+_risch_widen(c::Rational{<:Union{Int8, Int16, Int32}}) = Rational{Int}(c)
+_risch_widen(c) = c
 
-function _risch_independent(f, x)
-    isequal(f, x) && return false
-    if SymbolicUtils.isconst(f)
-        value = unwrap_const(f)
-        return value isa Union{BigInt, BigFloat, Rational{BigInt}} ||
-            (value isa Real && isbits(value))
+function _risch_numeric_constant(f)
+    # Symbolics represents an irrational constant such as `Num(π)` as `identity(π)`.
+    if iscall(f) && operation(f) === identity && length(arguments(f)) == 1
+        f = only(arguments(f))
+        SymbolicUtils.isconst(f) && unwrap_const(f) isa AbstractIrrational || return nothing
     end
-    SymbolicUtils.symtype(f) <: Real || return false
-    SymbolicUtils.issym(f) && return true
-    iscall(f) && !SymbolicUtils.isarrayop(f) || return false
-    # Only traverse operations whose arguments account for all symbolic state.
-    op = operation(f)
-    return any(candidate -> op === candidate, _RISCH_SCALAR_OPERATIONS) &&
-        all(arg -> _risch_independent(arg, x), arguments(f))
-end
-
-_risch_constant_integrand(f, x) = SymbolicUtils.issym(x) && _risch_independent(f, x)
-
-# Unsigned literals wrap when the antiderivative is evaluated at a negative point.
-function _risch_contains_unsigned(f)
-    SymbolicUtils.isconst(f) && return unwrap_const(f) isa Union{Unsigned, Rational{<:Unsigned}}
-    return iscall(f) && any(_risch_contains_unsigned, arguments(f))
+    SymbolicUtils.isconst(f) || return nothing
+    c = unwrap_const(f)
+    c isa Real && !(c isa Union{Unsigned, Rational{<:Unsigned}}) && isfinite(c) || return nothing
+    return _risch_widen(c)
 end
 
 """
@@ -683,20 +668,12 @@ integrate(exp(x), x)  # exp(x)
 integrate(log(x), x)  # -x + x*log(x)
 ```
 """
-function integrate_risch(
-        f::Symbolics.Num, x::Symbolics.Num; useQQBar::Bool = false,
-        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
-    )
-    f_symbolic, x_symbolic = SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)
-    if _risch_constant_integrand(f_symbolic, x_symbolic) &&
-            !_risch_contains_unsigned(f_symbolic)
-        SymbolicUtils.issym(f_symbolic) && return f * x
-        # A held product evaluates the coefficient before multiplying it by `x`.
-        return Num(SymbolicUtils.term(*, f_symbolic, x_symbolic; type = Real))
-    end
-    result_symbolic = integrate_risch(
-        f_symbolic, x_symbolic; useQQBar, catchNotImplementedError, catchAlgorithmFailedError
-    )
+function integrate_risch(f::Symbolics.Num, x::Symbolics.Num; kwargs...)
+    c = _risch_numeric_constant(f.val)
+    c !== nothing && SymbolicUtils.issym(x.val) && return Num(c) * x
+    # Extract SymbolicUtils expressions from Symbolics.Num wrappers
+    result_symbolic = integrate_risch(f.val, x.val; kwargs...)
+    # Wrap result back in Symbolics.Num
     return Symbolics.Num(result_symbolic)
 end
 
