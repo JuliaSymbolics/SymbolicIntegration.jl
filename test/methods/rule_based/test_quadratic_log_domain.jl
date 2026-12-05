@@ -61,3 +61,35 @@ end
         end
     end
 end
+
+@testset "Binomial logarithm domain" begin
+    @variables x a
+    for (n, c, d) in ((4, 1, 1), (6, 2, 3), (8, 3 // 2, 1 // 2))
+        q = -c - d * x^n
+        integrand = n * d * x^(n - 1) / q
+        for method in (nothing, RuleBasedMethod())
+            result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+            @test isequal(simplify(result + log(-q)), 0)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            f = Symbolics.build_function(result, x; expression = Val(false))
+            df = Symbolics.build_function(derivative, x; expression = Val(false))
+            for T in (Float64, BigFloat), point in (-2, -1, 0, 1, 2)
+                v = T(point)
+                @test f(v) ≈ -log(T(c) + T(d) * v^n)
+                @test df(v) ≈ -T(n * d) * v^(n - 1) / (T(c) + T(d) * v^n)
+            end
+        end
+    end
+    for (c, d, n) in ((-1.0, -1.0, 4), (-1, -1.0, 6), (a, -1, 4), (-1, -1, 3))
+        @test !SymbolicIntegration.negative_definite_binomial(Symbolics.value(c), Symbolics.value(d), n)
+    end
+    for q in (-1 - x^3, 1 - x^4, -1 + x^4, 1 + x^4, a - x^4)
+        n = isequal(q, -1 - x^3) ? 3 : 4
+        integrand = x^(n - 1) / q
+        for method in (nothing, RuleBasedMethod())
+            result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+            coefficient = isequal(q, 1 + x^4) || isequal(q, -1 + x^4) ? 1 : -1
+            @test isequal(simplify(result - (1 // (coefficient * n)) * log(q); expand = true), 0)
+        end
+    end
+end
