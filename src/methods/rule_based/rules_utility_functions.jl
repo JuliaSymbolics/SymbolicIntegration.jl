@@ -59,9 +59,28 @@ end
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
 function negative_definite_quadratic(a, b, c)
-    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
-    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
-    a, b, c = map(Rational{BigInt}, (a, b, c))
+    a, b, c = map((a, b, c)) do v
+        v = SymbolicUtils.unwrap_const(v)
+        # SymbolicUtils can represent named irrational constants as identity calls.
+        if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+            inner = SymbolicUtils.unwrap_const(only(arguments(v)))
+            (inner === π || inner === ℯ) && return inner
+        end
+        return v
+    end
+    exact_number(v) = v isa Union{Integer, Rational, AbstractFloat} && isfinite(v)
+    if all(exact_number, (a, b, c))
+        a, b, c = map(Rational{BigInt}, (a, b, c))
+    else
+        all(v -> exact_number(v) || v === π || v === ℯ, (a, b, c)) || return false
+        R = Nemo.ArbField(256)
+        a, b, c = map((a, b, c)) do v
+            v === π && return Nemo.const_pi(R)
+            v === ℯ && return Nemo.const_e(R)
+            return R(Nemo.QQ(Rational{BigInt}(v)))
+        end
+    end
+    # Strict ball comparisons require the intervals to be disjoint.
     return c < 0 && b^2 < 4 * a * c
 end
 

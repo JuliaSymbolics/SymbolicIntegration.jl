@@ -37,6 +37,69 @@ using Symbolics
     end
 end
 
+@testset "Irrational quadratic logarithms" begin
+    @variables x a
+    lower = big(3141592653589793) // big(10)^15
+    upper = big(3141592653589794) // big(10)^15
+    π_upper = Rational{BigInt}(BigFloat(π, RoundUp; precision = 512))
+    for (constant, linear, quadratic, expected) in (
+            (-3, π, -2, true),
+            (-3, ℯ, -2, true),
+            (-lower^2 / 4, π, -1, false),
+            (-upper^2 / 4, π, -1, true),
+            (-π_upper^2 / 4, π, -1, false),
+            (-1, 2, -1, false),
+            (-3, Base.MathConstants.eulergamma, -2, false),
+            (-3, a, -2, false),
+            (-3, π, -Inf, false),
+        )
+        @test SymbolicIntegration.negative_definite_quadratic(constant, linear, quadratic) == expected
+    end
+
+    for args in ((), (RuleBasedMethod(),)), catch_errors in (true, false)
+        options = (;
+            catchNotImplementedError = catch_errors, catchAlgorithmFailedError = catch_errors,
+        )
+        for k in (π, ℯ)
+            q = -3 + k * x - 2x^2
+            result = integrate((k - 4x) / q, x, args...; options...)
+            @test isequal(simplify(result - log(3 - k * x + 2x^2)), 0)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            f = Symbolics.build_function(result, x; expression = Val(false))
+            df = Symbolics.build_function(derivative, x; expression = Val(false))
+            for T in (Float64, BigFloat), point in (-2, 0, 1, 2)
+                t = T(point)
+                qt = -3 + k * t - 2t^2
+                value = f(t)
+                @test value isa Real && isfinite(value)
+                @test isapprox(value, log(-qt); rtol = 8eps(Float64))
+                @test isapprox(df(t), (k - 4t) / qt; rtol = 8eps(Float64))
+            end
+        end
+
+        for (q, sign, point) in (
+                (-1 - x - x^2, -1, 1),
+                (1 + x + x^2, 1, 1),
+                (3 + π * x + 2x^2, 1, 1),
+                (-1 + π * x + x^2, 1, 1),
+                (-lower^2 / 4 + π * x - x^2, 1, 0),
+                (-π_upper^2 / 4 + π * x - x^2, 1, 0),
+                (1 + Base.MathConstants.eulergamma * x + x^2, 1, 1),
+                (a + x + x^2, 1, 1),
+            )
+            expected = log(sign * q)
+            dq = Symbolics.expand_derivatives(Differential(x)(q))
+            result = integrate(dq / q, x, args...; options...)
+            @test isequal(simplify(result - expected), 0)
+            f = Symbolics.build_function(result, x, a; expression = Val(false))
+            reference = Symbolics.build_function(expected, x, a; expression = Val(false))
+            for T in (Float64, BigFloat)
+                @test isequal(f(T(point), T(2)), reference(T(point), T(2)))
+            end
+        end
+    end
+end
+
 @testset "Negative-definite quadratic in a power of x" begin
     @variables x a
     for q in (-1 - x^2 + x^3 - x^4, -1 + 3x^2 - x^4, a - x^2 - x^4, -1 - x^2 - x^4 + sin(x))
