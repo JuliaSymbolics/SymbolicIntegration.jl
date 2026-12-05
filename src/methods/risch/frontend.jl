@@ -270,38 +270,11 @@ function subst_tower(ts::Vector{Term}, subs::Vector)
     return sum([subst_tower(t, subs) for t in ts])
 end
 
-harmonic_coefficient(c, subs) = unwrap_const(subst_tower(c, subs, 1))
-
-function tangent_polynomial(p, d, angle, subs)
-    _, z = polynomial_ring(Nemo.QQ, :z)
-    real_part = zero(z)
-    imag_part = zero(z)
-    # The coefficient of z^k represents frequency 2k-d in the homogeneous polynomial.
-    for k in 0:degree(p)
-        c = harmonic_coefficient(coeff(p, k), subs)
-        iszero(c) && continue
-        basis = Nemo.QQ(c * (-1)^(k ÷ 2)) * (z - 1)^k * (z + 1)^(d - k)
-        if iseven(k)
-            real_part += basis
-        else
-            imag_part -= basis
-        end
-    end
-    scale = Nemo.QQ(big(2)^d)
-    value = to_symb(divexact(coeff(real_part, d ÷ 2) * iseven(d), scale))
-    for k in (d ÷ 2 + 1):d
-        a = (2k - d) * angle
-        value += to_symb(divexact(2coeff(real_part, k), scale)) * cos(a) -
-            to_symb(divexact(2coeff(imag_part, k), scale)) * sin(a)
-    end
-    d == 0 && return value
-    sine, cosine = sin(angle), cos(angle)
-    near_axis = min(abs(sine), abs(cosine)) < 1 // (2d)
-    homogeneous = sum(
-        k -> harmonic_coefficient(coeff(p, k), subs) * sine^k * cosine^(d - k),
+function homogenize_tangent(p, degree_bound, sine, cosine, subs)
+    return sum(
+        k -> subst_tower(coeff(p, k), subs, 1) * sine^k * cosine^(degree_bound - k),
         0:degree(p); init = 0
     )
-    return ifelse(near_axis, homogeneous, value)
 end
 
 function subst_harmonic_term(term, subs)
@@ -311,238 +284,54 @@ function subst_harmonic_term(term, subs)
     return subst_tower(term, subs)
 end
 
-function harmonic_log_ratio(terms, subs, D)
-    logs = [
-        term for term in terms if term isa FunctionTerm && term.op == log &&
-            !iszero(term.arg) && !iszero(term.coeff) && height(parent(term.arg)) == 2
+function scaled_exponential_terms(p, a, subs)
+    hi = degree(p)
+    lo = findfirst(k -> !iszero(coeff(p, k)), 0:hi) - 1
+    positive = max(a, zero(a))
+    negative = a - positive
+    # Factor out the dominant power at either end of the positive exponential axis.
+    terms = [
+        subst_tower(coeff(p, k), subs, 1) * exp((k - hi) * positive + (k - lo) * negative)
+            for k in lo:hi
     ]
-    isempty(logs) && return nothing
-    all(term -> term.arg isa PolyRingElem, logs) ||
-        throw(NotImplementedError("commensurate logarithm has a nonpolynomial argument"))
-    weights = map(logs) do term
-        c = unwrap_const(subst_tower(term.coeff, subs))
-        c isa Union{Integer, Rational} ||
-            throw(NotImplementedError("commensurate logarithm has a nonconstant coefficient"))
-        Rational(c)
-    end
-    scale = reduce(gcd, abs.(weights))
-    orders = [numerator(w / scale) for w in weights]
-    sum(abs(n) * max(1, degree(term.arg)) for (term, n) in zip(logs, orders)) <= 256 ||
-        throw(NotImplementedError("commensurate logarithms require a high-degree joint argument"))
-    p = q = one(first(logs).arg)
-    for (term, n) in zip(logs, orders)
-        all(c -> isconstant(c, BaseDerivation(D)), coefficients(term.arg)) ||
-            throw(NotImplementedError("commensurate logarithm has variable coefficients"))
-        if n > 0
-            p *= term.arg^Int(n)
-        else
-            q *= term.arg^Int(-n)
-        end
-    end
-    ratio = p // q
-    return to_symb(scale), numerator(ratio), denominator(ratio)
+    return terms, hi * positive + lo * negative
 end
 
-function logabs_near_one(value, remainder)
-    nearby = abs(remainder) <= 1 // 2
-    return ifelse(nearby, log1p(ifelse(nearby, remainder, 0)), log(abs(value)))
+function scaled_exponential_logarithm(terms, a)
+    logabs = log(abs(sum(terms)))
+    length(terms) == 1 && return logabs
+    nonnegative = a >= zero(a)
+    dominant = ifelse(nonnegative, last(terms), first(terms))
+    remainder = sum(@view(terms[2:(end - 1)]); init = 0) +
+        ifelse(nonnegative, first(terms), last(terms))
+    relative = remainder / dominant
+    nearby = abs(relative) <= 1 // 2
+    return ifelse(nearby, log(abs(dominant)) + log1p(ifelse(nearby, relative, 0)), logabs)
 end
 
-function lowest_power(p)
-    return findfirst(k -> !iszero(coeff(p, k)), 0:degree(p)) - 1
-end
-
-function exponential_chart_power(p, chart)
-    lo, hi = lowest_power(p), degree(p)
-    return chart < 0 ? lo : chart > 0 ? hi : (lo + hi) ÷ 2
-end
-
-harmonic_exp(x::Float64) = abs(x) < 700 ? exp(x) : exp(BigFloat(x))
-harmonic_exp(x::Real) = exp(x)
-
-harmonic_atan(y::Real, x::Real) = atan(big(y), big(x))
-
-harmonic_center(x::Float64) = BigFloat(x)
-harmonic_center(x::Real) = x
-
-@register_symbolic harmonic_exp(x)
-@register_symbolic harmonic_atan(y, x)
-@register_symbolic harmonic_center(x)
-Symbolics.@register_derivative harmonic_exp(x) 1 harmonic_exp(x)
-Symbolics.@register_derivative harmonic_center(x) 1 SymbolicUtils.unwrap(Num(1))
-Symbolics.@register_derivative harmonic_atan(y, x) 1 x / (x^2 + y^2)
-Symbolics.@register_derivative harmonic_atan(y, x) 2 -y / (x^2 + y^2)
-
-exponential_power(a, k) = iszero(k) ? 1 : harmonic_exp(k * a)
-
-function exponential_polynomial(p, a, shift, chart, subs)
-    iszero(p) && return 0
-    if chart == 0
-        p = p(gen(parent(p)) + 1)
-        u = expm1(a)
-        return exponential_power(a, -shift) * sum(
-            k -> harmonic_coefficient(coeff(p, k), subs) * u^k, 0:degree(p); init = 0
-        )
+function subst_exponential_primitive(term, a, subs)
+    iszero(term.arg) && return zero(a)
+    height(parent(term.arg)) < 2 && return subst_harmonic_term(term, subs)
+    if term isa IdTerm
+        p, pshift = scaled_exponential_terms(numerator(term.arg), a, subs)
+        q, qshift = scaled_exponential_terms(denominator(term.arg), a, subs)
+        return exp(pshift - qshift) * sum(p) / sum(q)
+    elseif term.op == log
+        p, shift = scaled_exponential_terms(term.arg, a, subs)
+        return subst_tower(term.coeff, subs) * (shift + scaled_exponential_logarithm(p, a))
     end
-    return sum(
-        k -> harmonic_coefficient(coeff(p, k), subs) * exponential_power(a, k - shift),
-        lowest_power(p):degree(p); init = 0
-    )
-end
-
-function exponential_logarithm(p, q, a, pk, qk, chart, anchor, subs)
-    t = gen(parent(p))
-    pc = chart == 0 ? p(one(base_ring(parent(p)))) : coeff(p, pk)
-    qc = chart == 0 ? q(one(base_ring(parent(q)))) : coeff(q, qk)
-    if harmonic_coefficient(pc * qc, subs) < 0
-        anchor = -anchor
-    end
-    p *= inv(anchor)
-    remainder = p * t^qk - q * t^pk
-    denominator = exponential_polynomial(q, a, qk, chart, subs)
-    return logabs_near_one(
-        exponential_polynomial(p, a, pk, chart, subs) / denominator,
-        exponential_polynomial(remainder, a, pk + qk, chart, subs) / denominator
-    )
-end
-
-function center_exponential_rational(p, q)
-    lo = lowest_power(p) - lowest_power(q)
-    hi = degree(p) - degree(q)
-    low_value = lo == 0 ? coeff(p, lowest_power(p)) / coeff(q, lowest_power(q)) : 0
-    high_value = hi == 0 ? leading_coefficient(p) / leading_coefficient(q) : 0
-    if lo >= 0 && hi <= 0 && low_value != high_value
-        throw(NotImplementedError("commensurate exponential rational primitive has distinct finite limits"))
-    end
-    return p - (iszero(low_value) ? high_value : low_value) * q
-end
-
-function exponential_base_shift(terms, D)
-    base_D = BaseDerivation(D)
-    shift = zero(constant_field(D))
-    for term in terms
-        if term isa IdTerm && height(parent(term.arg)) < 2 && !iszero(term.arg)
-            rate = base_D(term.arg) / coeff(MonomialDerivative(D), 1)
-            isconstant(rate, base_D) ||
-                throw(NotImplementedError("commensurate exponential primitive has a nonlinear base term"))
-            shift += constantize(rate, base_D)
-        end
-    end
-    return to_symb(shift)
-end
-
-function exponential_log_anchor(p, q, scale, base_shift, subs)
-    low = coeff(p, lowest_power(p)) / coeff(q, lowest_power(q))
-    high = leading_coefficient(p) / leading_coefficient(q)
-    flat_left = iszero(base_shift + scale * (lowest_power(p) - lowest_power(q)))
-    flat_right = iszero(base_shift + scale * (degree(p) - degree(q)))
-    if flat_left && flat_right
-        lo, hi = harmonic_coefficient(low, subs), harmonic_coefficient(high, subs)
-        abs(lo) == abs(hi) ||
-            throw(NotImplementedError("commensurate exponential logarithm has distinct finite limits"))
-    end
-    if flat_left
-        anchor = low
-    elseif flat_right
-        anchor = high
-    else
-        unit = one(base_ring(parent(q)))
-        anchor = iszero(q(unit)) ? unit : p(unit) / q(unit)
-    end
-    iszero(anchor) && return one(anchor)
-    return harmonic_coefficient(anchor, subs) < 0 ? -anchor : anchor
-end
-
-function subst_exponential_chart(terms, a, chart, log_ratio, anchor, base_shift, subs)
-    result = zero(a)
-    shift = base_shift
-    if !isnothing(log_ratio)
-        scale, p, q = log_ratio
-        pk, qk = exponential_chart_power(p, chart), exponential_chart_power(q, chart)
-        shift += scale * (pk - qk)
-        result += scale * exponential_logarithm(p, q, a, pk, qk, chart, anchor, subs)
-    end
-    for term in terms
-        iszero(term.arg) && continue
-        if height(parent(term.arg)) < 2
-            term isa IdTerm || (result += subst_harmonic_term(term, subs))
-        elseif term isa IdTerm
-            p, q = numerator(term.arg), denominator(term.arg)
-            p = center_exponential_rational(p, q)
-            iszero(p) && continue
-            pk, qk = exponential_chart_power(p, chart), exponential_chart_power(q, chart)
-            result += exponential_power(a, pk - qk) * exponential_polynomial(p, a, pk, chart, subs) /
-                exponential_polynomial(q, a, qk, chart, subs)
-        elseif term.op == atan
-            c = unwrap_const(subst_tower(term.coeff, subs))
-            abs(c) < maxintfloat(Float64) ||
-                throw(NotImplementedError("commensurate exponential arctangent has a large plateau offset"))
-            p = term.arg
-            k = chart < 0 ? 0 : exponential_chart_power(p, chart)
-            result += c * harmonic_atan(exponential_polynomial(p, a, k, chart, subs), exponential_power(a, -k))
-        elseif term.op != log
-            throw(NotImplementedError("unsupported commensurate exponential primitive"))
-        end
-    end
-    return result + shift * a
-end
-
-function subst_exponential_primitive(terms, a, subs, D)
-    max_degree = 1
-    for term in terms
-        (iszero(term.arg) || height(parent(term.arg)) < 2) && continue
-        (term isa IdTerm || term.arg isa PolyRingElem) ||
-            throw(NotImplementedError("commensurate exponential primitive has a nonpolynomial function argument"))
-        polys = term isa IdTerm ? (numerator(term.arg), denominator(term.arg)) : (term.arg,)
-        for p in polys
-            all(c -> isconstant(c, BaseDerivation(D)), coefficients(p)) ||
-                throw(NotImplementedError("commensurate exponential primitive has variable coefficients"))
-            max_degree = max(max_degree, degree(p))
-        end
-    end
-    base_shift = exponential_base_shift(terms, D)
-    log_ratio = harmonic_log_ratio(terms, subs, D)
-    anchor = nothing
-    if !isnothing(log_ratio)
-        scale, p, q = log_ratio
-        anchor = exponential_log_anchor(p, q, scale, base_shift, subs)
-        max_degree = max(max_degree, degree(p) + degree(q))
-    end
-    # Limit the Taylor shift to the region where the translated powers stay well conditioned.
-    boundary = 1 // (2 * max_degree)
-    args = (log_ratio, anchor, base_shift, subs)
-    middle = subst_exponential_chart(terms, harmonic_center(min(max(a, -boundary), boundary)), 0, args...)
-    left = subst_exponential_chart(terms, min(a, zero(a)), -1, args...)
-    right = subst_exponential_chart(terms, max(a, zero(a)), 1, args...)
-    return ifelse(a <= -boundary, left, ifelse(a >= boundary, right, middle))
-end
-
-function tangent_logarithm(p, q, angle, subs)
-    d = max(degree(p), degree(q))
-    c, b = constant_coefficient(p), constant_coefficient(q)
-    denominator = tangent_polynomial(q, d, angle, subs)
-    if iszero(c) || iszero(b)
-        return log(abs(tangent_polynomial(p, d, angle, subs) / denominator))
-    end
-    p *= b / c
-    return logabs_near_one(
-        tangent_polynomial(p, d, angle, subs) / denominator,
-        tangent_polynomial(p - q, d, angle, subs) / denominator
-    )
+    return subst_harmonic_term(term, subs)
 end
 
 function subst_harmonic_primitive(terms, subs, D)
     result = zero(first(subs))
     angle = arguments(subs[2])[1]
     if operation(subs[2]) == exp
-        return subst_exponential_primitive(terms, angle, subs, D)
+        return sum(term -> subst_exponential_primitive(term, angle, subs), terms; init = result)
     end
 
-    log_ratio = harmonic_log_ratio(terms, subs, D)
-    if !isnothing(log_ratio)
-        scale, p, q = log_ratio
-        result += scale * tangent_logarithm(p, q, angle, subs)
-    end
+    sine, cosine = sin(angle), cos(angle)
+    chart_residue = zero(constant_field(D))
     for term in terms
         iszero(term.arg) && continue
         if height(parent(term.arg)) < 2
@@ -551,14 +340,23 @@ function subst_harmonic_primitive(terms, subs, D)
             p, q = numerator(term.arg), denominator(term.arg)
             all(c -> isconstant(c, BaseDerivation(D)), Iterators.flatten((coefficients(p), coefficients(q)))) ||
                 throw(NotImplementedError("commensurate tangent antiderivative has variable coefficients"))
-            if !iszero(constant_coefficient(q))
-                p -= (constant_coefficient(p) / constant_coefficient(q)) * q
-            end
             d = max(degree(p), degree(q))
-            result += tangent_polynomial(p, d, angle, subs) / tangent_polynomial(q, d, angle, subs)
-        elseif term.op != log
+            result += homogenize_tangent(p, d, sine, cosine, subs) /
+                homogenize_tangent(q, d, sine, cosine, subs)
+        elseif term.op == log
+            p = term.arg
+            all(c -> isconstant(c, BaseDerivation(D)), coefficients(p)) ||
+                throw(NotImplementedError("commensurate tangent logarithm has variable coefficients"))
+            d = degree(p)
+            result += subst_tower(term.coeff, subs) * log(abs(homogenize_tangent(p, d, sine, cosine, subs)))
+            chart_residue += d * term.coeff
+        else
             throw(NotImplementedError("commensurate tangent antiderivative may have a branch discontinuity"))
         end
+    end
+    # Cancelling the common cosine powers before substitution removes chart poles.
+    if !iszero(chart_residue)
+        result -= subst_tower(chart_residue, subs) * log(abs(cosine))
     end
     return result
 end
