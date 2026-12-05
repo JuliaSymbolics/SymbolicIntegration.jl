@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using SymbolicUtils
 
 # Trig integrals via Risch require `Complexify`, which constructs ℚ(i) as
 # `Q[I]/(I²+1)`. Under current Nemo this used to throw `MethodError` on
@@ -52,6 +53,39 @@ end
             f = Symbolics.build_function(residual, x; expression = Val(false))
             for v in (-2.0, -0.75, -0.1, 0.1, 0.75, 2.0)
                 @test isapprox(f(v), 0; atol = 1.0e-10)
+            end
+        end
+    end
+end
+
+@testset "[Risch] Inverse cotangent of polynomial and rational functions" begin
+    @variables x
+    cases = (
+        (1 + x^2, (-2.0, -1.0, 0.0, 1.0, 2.0)),
+        ((2 + 3x^2) / (1 + x^2), (-2.0, -1.0, 0.0, 1.0, 2.0)),
+        (x / (1 + x^2), (-2.0, -1.0, -0.25, 0.25, 1.0, 2.0)),
+        ((x - 1) / (x + 1), (-2.0, -1.25, -0.75, 0.0, 0.75, 1.25, 2.0)),
+    )
+
+    numeric_roots = SymbolicUtils.Postwalk() do term
+        if SymbolicUtils.iscall(term) && SymbolicUtils.operation(term) === SymbolicIntegration.Root
+            return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))))
+        end
+        return term
+    end
+
+    for (argument, points) in cases, (mode, method) in (("default", ()), ("RischMethod()", (RischMethod(),)))
+        @testset "acot($argument), $mode" begin
+            result = integrate(acot(argument), x, method...)
+            @test !SymbolicIntegration.contains_int(result)
+            numeric = Symbolics.Num(numeric_roots(Symbolics.unwrap(result)))
+            evaluate_primitive = Symbolics.build_function(numeric, x; expression = Val(false))
+            slope = Symbolics.build_function(Symbolics.derivative(numeric, x), x; expression = Val(false))
+            evaluate_argument = Symbolics.build_function(argument, x; expression = Val(false))
+            for point in points
+                value = evaluate_primitive(point)
+                @test isreal(value) && isfinite(value)
+                @test isapprox(slope(point), atan(inv(evaluate_argument(point))); atol = 1.0e-10)
             end
         end
     end
