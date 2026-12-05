@@ -8,7 +8,7 @@ using Symbolics
     cases = (
         (cos(x) * tan(x), t -> -cos(t)),
         (cos(x) * tan(-x / 2), t -> cos(t) - 2log(abs(cos(t / 2)))),
-        (cos(x) + cos(32x), t -> sin(t) + sin(32t) / 32),
+        (cos(x) + cos(31x), t -> sin(t) + sin(31t) / 31),
     )
     for (integrand, reference) in cases
         @testset "$integrand" begin
@@ -38,6 +38,18 @@ end
         sin(x)^2 + cos(2x),
         (sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x)),
         100000000cot(2x) * sec(4x) * sin(x),
+        # These primitives need logarithms of sin(θ) or sin(kθ) ± cos(kθ).
+        cot(x) + cot(2x),
+        csc(x) + csc(2x),
+        sec(x) + sec(2x),
+        10^16 * cot(x) + sin(4x),
+        # The terms of these primitives cancel where they all vanish.
+        tan(x) - tan(2x) / 2,
+        sin(x) * sin(2x),
+        2sin(x) - sin(2x),
+        10^16 * (sin(x) - sin(2x) / 2) + cos(x),
+        cos(x) + cos(2x),
+        cos(x) + cos(32x),
         # These integrands cancel to zero or divide by zero.
         sin(x) + sin(-x),
         cos(x) * (tan(x) + tan(-x)),
@@ -63,15 +75,9 @@ end
     for (a, b) in ((10^18, 1), (1, 10^18), (big(10)^30, 1), (1, 1 // 10^12))
         wa, wb = big(a), big(b)
         cases = (
-            (a * cos(x) + b * cos(32x), t -> wa * sin(t) + wb * sin(32t) / 32),
+            (a * cos(x) + b * cos(31x), t -> wa * sin(t) + wb * sin(31t) / 31),
             (a * sin(x) + b * sin(2x), t -> -wa * cos(t) - wb * cos(2t) / 2),
             (a * tan(x) + b * tan(2x), t -> -wa * log(abs(cos(t))) - wb * log(abs(cos(2t))) / 2),
-            (a * cot(x) + b * cot(2x), t -> wa * log(abs(sin(t))) + wb * log(abs(sin(2t))) / 2),
-            (
-                a * sec(x) + b * sec(2x),
-                t -> wa * log(abs(sec(t) + tan(t))) + wb * log(abs(sec(2t) + tan(2t))) / 2,
-            ),
-            (a * csc(x) + b * csc(2x), t -> wa * log(abs(tan(t / 2))) + wb * log(abs(tan(t))) / 2),
         )
         for (integrand, reference) in cases
             result = integrate(integrand, x, RischMethod(catch_errors = false))
@@ -127,23 +133,27 @@ end
 @testset "[Risch] Real harmonic antiderivatives" begin
     @variables x
     cases = (
-        (sin, z -> -cos(z), (-2.2, -0.2, pi, 4.1)),
-        (cos, sin, (-2.2, -0.2, pi, 4.1)),
-        (tan, z -> -log(abs(cos(z))), (-0.9, 0.0, 0.9, 2.2)),
-        (cot, z -> log(abs(sin(z))), (-2.2, -0.9, 0.2, 2.2)),
-        (sec, z -> log(abs(sec(z) + tan(z))), (-0.9, 0.2, 0.9, pi)),
-        (csc, z -> log(abs(tan(z / 2))), (-2.2, -0.9, 0.2, 2.2)),
+        (sin, 2, z -> -cos(z) - cos(2z) / 2, (-2.2, -0.2, pi, 4.1)),
+        (cos, 3, z -> sin(z) + sin(3z) / 3, (-2.2, -0.2, pi, 4.1)),
+        (tan, 2, z -> -log(abs(cos(z))) - log(abs(cos(2z))) / 2, (-0.9, 0.0, 0.9, 2.2)),
+        (cot, 2, nothing, ()),
+        (sec, 2, nothing, ()),
+        (csc, 2, nothing, ()),
     )
     integer_types = (Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, BigInt)
-    for (f, antiderivative, points) in cases
+    unevaluated(f) = isequal(integrate(f, x, RischMethod()), SymbolicIntegration.∫(f, x))
+    for (f, harmonic, reference, points) in cases
         @testset "$f" begin
             for T in (Bool, integer_types...)
-                m, n = T(1), T === Bool ? 2 : T(2)
+                m, n = T(1), T === Bool ? harmonic : T(harmonic)
                 integrand = f(m * x) + f(n * x)
+                if isnothing(reference)
+                    @test unevaluated(integrand)
+                    continue
+                end
                 result = integrate(integrand, x, RischMethod())
                 @test !SymbolicIntegration.contains_int(result)
                 eval_at = Symbolics.build_function(result, x; expression = Val(false))
-                reference(z) = antiderivative(z) + antiderivative(2z) / 2
                 for point in points
                     a, b = point - 0.015, point + 0.015
                     values = eval_at.((a, point, b))
@@ -152,9 +162,61 @@ end
                 end
             end
             for n in (map(T -> T(67), integer_types)..., typemin(Int), typemin(Int128), typemax(UInt128), big(2)^128)
-                integrand = f(x) + f(n * x)
-                @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+                @test unevaluated(f(x) + f(n * x))
             end
+        end
+    end
+end
+
+# The references vanish at x = 0, so the values themselves must be accurate.
+@testset "[Risch] Commensurate primitives keep small values" begin
+    @variables x
+    c = 10^16
+    sines(a, b) = t -> a * (1 - cos(t)) + b * (1 - cos(2t)) / 2
+    tangents(a, b) = t -> -a * log(abs(cos(t))) - b * log(abs(cos(2t))) / 2
+    small = (7.0e-9, -7.0e-9, 1.0e-4)
+    cases = (
+        (c * sin(x) + c * sin(2x), sines(c, c), (small..., 2.0 * pi)),
+        (c * sin(x) + sin(2x), sines(c, 1), small),
+        (sin(x) - c * sin(2x), sines(1, -c), small),
+        (c * tan(x) + c * tan(2x), tangents(c, c), (small..., Float64(pi))),
+        (c * tan(x) + tan(2x), tangents(c, 1), (small..., Float64(pi))),
+        (tan(x) - c * tan(2x), tangents(1, -c), (small..., Float64(pi))),
+        (cos(x) * tan(x), t -> 1 - cos(t), (small..., 2.0 * pi)),
+        (cos(x) * tan(-x / 2), t -> cos(t) - 1 - 2log(abs(cos(t / 2))), small),
+    )
+    for (integrand, reference, points) in cases
+        @testset "$integrand" begin
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(result, x; expression = Val(false))
+            for point in points
+                value = at(point)
+                precise = setprecision(() -> at(big(point)), BigFloat, 256)
+                setprecision(BigFloat, 1024) do
+                    expected = reference(big(point))
+                    @test value ≈ expected rtol = 2.0e-10
+                    @test precise ≈ expected rtol = 1.0e-60
+                end
+            end
+        end
+    end
+end
+
+@testset "[Risch] Commensurate exponentials stay unsupported" begin
+    @variables x
+    integrands = (
+        exp(x) / (1 + exp(2x)),
+        exp(x) / (1 + exp(-2x)),
+        exp(x / 2) / (1 + exp(x)),
+        10^18 * (exp(x) + 2exp(2x)) / (1 + exp(x) + exp(2x)),
+        sinh(x) / (1 + cosh(2x)),
+        tanh(x) + tanh(2x),
+        exp(x) * (sin(x) + sin(2x)),
+    )
+    for integrand in integrands
+        @testset "$integrand" begin
+            @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+            @test_throws "hidden algebraic dependency" integrate(integrand, x, RischMethod(catch_errors = false))
         end
     end
 end

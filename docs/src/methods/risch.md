@@ -203,16 +203,20 @@ in one shared angle `θ`, with harmonic orders up to 64. This requires the defau
 integer or rational coefficients, in the trigonometric functions of those
 arguments; `log(x) + cos(x) * tan(x)` is not supported. A real primitive is
 returned only when it consists of a trigonometric polynomial and logarithms of
-`sin(θ)`, `cos(θ)`, `cos(2θ)`, `sin(θ) ± cos(θ)` or `sin(2θ) ± cos(2θ)`, as for
-`cos(x) * tan(x)`, `sin(x) + sin(2x)` or `tan(x) + tan(2x)`.
+`cos(θ)` or `cos(2θ)`, as for `cos(x) * tan(x)`, `sin(x) + sin(2x)` or
+`tan(x) + tan(2x)`. It is written with `log1p` and squared sines so that it
+vanishes term by term at `θ = 0`. The difference of two nearby values still
+loses digits where the primitive itself is not small.
 
 All other such integrands are left unevaluated (or raise `NotImplementedError`
 with `catch_errors=false`), including those whose primitive needs:
 
 - other rational functions of sine and cosine, such as
   `(sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x))`;
-- other logarithms, such as for `tan(x) + tan(3x)`;
-- terms in `x` itself, such as for `sin(x)^2 + cos(2x)`.
+- other logarithms, such as for `tan(x) + tan(3x)` or `sec(x) + sec(2x)`;
+- terms in `x` itself, such as for `sin(x)^2 + cos(2x)`;
+- terms that largely cancel each other where they all vanish, such as for
+  `sin(x) * sin(2x)`, `tan(x) - tan(2x) / 2` or `cos(x) + cos(2x)`.
 
 The same applies when rewriting the coefficients overflows machine integers, or
 when a coefficient of the shared angle exceeds `typemax(Int32)`.

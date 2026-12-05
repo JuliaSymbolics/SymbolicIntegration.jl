@@ -166,6 +166,31 @@ function tan2sincos(f::K, arg::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal
     # variable t representing tan(arg) to a SymbolicUtils expression which is
     # a quotient in which both numerator and denominator are linear combinations
     # of expressions of the form cos(2*j*arg) or sin(2*j*arg) where j is an integer >=0.
+    ps, qs, rs, ss = tan_fourier_coefficients(f)
+
+    arg2 = 2 * arg
+    num = subst_tower(ps[1], vars, h - 1)
+    for j in 2:length(ps)
+        num += subst_tower(ps[j], vars, h - 1) * cos((j - 1) * arg2)
+    end
+    for j in 2:length(qs)
+        num += subst_tower(qs[j], vars, h - 1) * sin((j - 1) * arg2)
+    end
+    den = subst_tower(rs[1], vars, h - 1)
+    for j in 2:length(rs)
+        den += subst_tower(rs[j], vars, h - 1) * cos((j - 1) * arg2)
+    end
+    for j in 2:length(ss)
+        den += subst_tower(ss[j], vars, h - 1) * sin((j - 1) * arg2)
+    end
+    # `/` not `//`: under SymbolicUtils v4 there is no `//` method for two
+    # `BasicSymbolic{SymReal}` operands; `/` produces the same symbolic
+    # rational expression.
+    return num / den
+end
+
+function tan_fourier_coefficients(f::K) where
+    {T <: FieldElement, P <: PolyRingElem{T}, K <: FracElem{P}}
     k = base_ring(base_ring(parent(f)))
     kz, I = polynomial_ring(k, :I)
     kI = generic_residue_field(kz, I^2 + 1)[1]
@@ -194,26 +219,7 @@ function tan2sincos(f::K, arg::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal
     qs = -convolution(bs, cs, -1, output_size = N) + convolution(as, ds, -1, output_size = N)
     rs = convolution(cs, cs, +1, output_size = N) + convolution(ds, ds, +1, output_size = N)
     ss = 2 * convolution(cs, ds, -1)
-
-    arg2 = 2 * arg
-    num = subst_tower(ps[1], vars, h - 1)
-    for j in 2:length(ps)
-        num += subst_tower(ps[j], vars, h - 1) * cos((j - 1) * arg2)
-    end
-    for j in 2:length(qs)
-        num += subst_tower(qs[j], vars, h - 1) * sin((j - 1) * arg2)
-    end
-    den = subst_tower(rs[1], vars, h - 1)
-    for j in 2:length(rs)
-        den += subst_tower(rs[j], vars, h - 1) * cos((j - 1) * arg2)
-    end
-    for j in 2:length(ss)
-        den += subst_tower(ss[j], vars, h - 1) * sin((j - 1) * arg2)
-    end
-    # `/` not `//`: under SymbolicUtils v4 there is no `//` method for two
-    # `BasicSymbolic{SymReal}` operands; `/` produces the same symbolic
-    # rational expression.
-    return num / den
+    return ps, qs, rs, ss
 end
 
 function subst_tower(f::F, vars::Vector, h::Int) where
@@ -272,18 +278,13 @@ function subst_tower(ts::Vector{Term}, subs::Vector; real_logs::Bool = false)
     return sum([subst_tower(t, subs, real_logs) for t in ts])
 end
 
-# For these monic p, p(tan(angle)) * cos(angle)^degree(p) equals h up to sign.
-# `nothing` stands for h = 1.
-function tangent_log_factor(p, angle)
+# p(tan(angle)) * cos(angle)^2 is -cos(2 * angle) for p = t^2 - 1, giving 2, and
+# 1 for p = t^2 + 1, giving `nothing`.
+function tangent_log_multiple(p)
     t = gen(parent(p))
     q = divexact(p, leading_coefficient(p))
-    q == t && return sin(angle)
-    q == t - 1 && return sin(angle) - cos(angle)
-    q == t + 1 && return sin(angle) + cos(angle)
     q == t^2 + 1 && return nothing
-    q == t^2 - 1 && return cos(2 * angle)
-    q == t^2 + 2 * t - 1 && return sin(2 * angle) - cos(2 * angle)
-    q == t^2 - 2 * t - 1 && return sin(2 * angle) + cos(2 * angle)
+    q == t^2 - 1 && return 2
     throw(NotImplementedError("commensurate tangent logarithm of $p is not supported"))
 end
 
@@ -319,13 +320,11 @@ function exact_tangent_integrand(f, x, angle, xR, t)
     return divide(1 + u^2, 1 - u^2)
 end
 
-# The supported log factors give simple poles and Fourier terms give powers of
+# The supported log factor gives simple poles and Fourier terms give powers of
 # 1 + t^2. Refusing other poles up front also skips arbitrarily long integrations.
 function check_tangent_poles(den, t)
-    for factor in (t, t - 1, t + 1, t^2 + 2 * t - 1, t^2 - 2 * t - 1)
-        divisible, quotient = Nemo.divides(den, factor)
-        divisible && (den = quotient)
-    end
+    divisible, quotient = Nemo.divides(den, t^2 - 1)
+    divisible && (den = quotient)
     while ((divisible, quotient) = Nemo.divides(den, t^2 + 1))[1]
         den = quotient
     end
@@ -334,10 +333,29 @@ function check_tangent_poles(den, t)
     return
 end
 
+# Refuses increments of one order that cancel between terms by more than a factor of 16.
+function check_tangent_increments(increments)
+    sum(abs, increments; init = Nemo.QQ(0)) <= 16 * abs(sum(increments; init = Nemo.QQ(0))) ||
+        throw(NotImplementedError("commensurate tangent antiderivative has cancelling terms"))
+    return
+end
+
+# The primitive vanishes at angle = 0 term by term: log|cos| is written with `log1p`
+# and cos(2j * angle) - 1 as -2sin(j * angle)^2, so small values are not differences.
 function subst_tangent_primitive(terms, subs, D)
     result = zero(first(subs))
     angle = arguments(subs[2])[1]
-    isconst_coefficient(c) = isconstant(c, BaseDerivation(D))
+    BD = BaseDerivation(D)
+    isconst_coefficient(c) = isconstant(c, BD)
+    rational(c) = c isa Nemo.QQFieldElem ? c : constantize(c, BD)
+    log_abs_cos(k) = -log1p(tan(k * angle)^2) / 2
+    # Taylor coefficients at θ = 0: (j, c) for c * θ from sin(2j * θ), and c for
+    # c * θ^2 from the terms even in θ.
+    first_order = Tuple{Int, Nemo.QQFieldElem}[]
+    second_order = Nemo.QQFieldElem[]
+    # gcd of the harmonics j, and whether a term is nonzero at θ = π / 2period.
+    period = 0
+    offset = false
     rationals = []
     chart_residue = zero(constant_field(D))
     for term in terms
@@ -353,9 +371,12 @@ function subst_tangent_primitive(terms, subs, D)
             p = term.arg
             all(isconst_coefficient, coefficients(p)) ||
                 throw(NotImplementedError("commensurate tangent logarithm has variable coefficients"))
-            h = tangent_log_factor(p, angle)
-            if h !== nothing
-                result += subst_tower(term.coeff, subs) * log(abs(h))
+            k = tangent_log_multiple(p)
+            if k !== nothing
+                c = subst_tower(term.coeff, subs)
+                result += c * log_abs_cos(k)
+                push!(second_order, -k^2 * rational(term.coeff) // 2)
+                period = 1
             end
             chart_residue += degree(p) * term.coeff
         else
@@ -370,12 +391,30 @@ function subst_tangent_primitive(terms, subs, D)
             q == leading_coefficient(q) * (1 + gen(parent(q))^2)^(degree(q) ÷ 2) ||
             throw(NotImplementedError("commensurate tangent rational term is not supported"))
         if degree(q) > 0
-            result += tan2sincos(f, angle, subs, 2)
+            # The denominator of a trigonometric polynomial is the constant rs[1].
+            ps, qs, rs, _ = tan_fourier_coefficients(f)
+            harmonics = [(j, -2 * ps[j + 1] // rs[1], qs[j + 1] // rs[1]) for j in 1:(length(ps) - 1)]
+            period = reduce(gcd, [j for (j, a, b) in harmonics if !iszero(a) || !iszero(b)]; init = period)
+            for (j, a, b) in harmonics
+                result += subst_tower(a, subs, 1) * sin(j * angle)^2 +
+                    subst_tower(b, subs, 1) * sin(2j * angle)
+                push!(first_order, (j, 2j * rational(b)))
+                push!(second_order, j^2 * rational(a))
+                offset |= !iszero(a) && isodd(j ÷ period)
+            end
         end
     end
     # Cancelling the common cosine powers before substitution removes chart poles.
     if !iszero(chart_residue)
-        result -= subst_tower(chart_residue, subs) * log(abs(cos(angle)))
+        result -= subst_tower(chart_residue, subs) * log_abs_cos(1)
+        push!(second_order, rational(chart_residue) // 2)
+    end
+    # Increments that cancel where every term vanishes lose the primitive's digits:
+    # at θ = 0, and at θ = π / 2period unless a term is nonzero there.
+    check_tangent_increments(last.(first_order))
+    check_tangent_increments(second_order)
+    if iszero(chart_residue) && !offset && period > 0
+        check_tangent_increments([isodd(j ÷ period) ? -c : c for (j, c) in first_order])
     end
     return result
 end
