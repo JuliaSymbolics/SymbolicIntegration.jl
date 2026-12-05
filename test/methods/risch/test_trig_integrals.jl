@@ -42,3 +42,17 @@ using Symbolics
         end
     end
 end
+
+@testset "[Risch] Inverse cotangent" begin
+    @variables x
+    for integrand in (acot(x), x * acot(x), acot(2x + 1))
+        @testset "$integrand" begin
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            residual = Symbolics.derivative(result, x) - integrand
+            f = Symbolics.build_function(residual, x; expression = Val(false))
+            for v in (-2.0, -0.75, -0.1, 0.1, 0.75, 2.0)
+                @test isapprox(f(v), 0; atol = 1.0e-10)
+            end
+        end
+    end
+end
