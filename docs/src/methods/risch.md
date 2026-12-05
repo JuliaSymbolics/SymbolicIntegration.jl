@@ -147,6 +147,10 @@ can be written using `sqrt`, `cbrt`, or exact rational exponents such as
 the exponents' denominators, integrates in `u` with `u^q = a*x + b`, and
 substitutes the real root back into the result.
 
+An exact rational exponent with denominator one is an integer power. The
+transformed rational function is integrated over the rationals with either
+setting of `use_algebraic_closure`.
+
 ```julia
 integrate(x * sqrt(1 + 3x), x, RischMethod())
 ```

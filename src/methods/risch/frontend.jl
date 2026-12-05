@@ -691,8 +691,16 @@ function collect_radicals!(radicals, f, x)
     return true
 end
 
-function integrate_linear_radicals(f, x, useQQBar)
+function integrate_linear_radicals(f, x)
     SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
     radicand, _ = first(values(radicals))
@@ -717,8 +725,7 @@ function integrate_linear_radicals(f, x, useQQBar)
         replacements[radical] = x^Int(power)
     end
     transformed = substitute(f, replacements; fold = Val(true)) * (q / a) * x^(q - 1)
-    field = useQQBar ? algebraic_closure(Nemo.QQ) : Nemo.QQ
-    _, u = polynomial_ring(field, :u)
+    _, u = polynomial_ring(Nemo.QQ, :u)
     rational = transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
 
     root = if q == 2
@@ -742,7 +749,7 @@ function integrate_risch(
             analyze_expr(f, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_linear_radicals(f, x, useQQBar)
+            result = integrate_linear_radicals(f, x)
             result === nothing && rethrow()
             return result
         end
