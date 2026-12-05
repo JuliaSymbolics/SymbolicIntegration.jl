@@ -3,6 +3,7 @@ import SymbolicIntegration
 using SpecialFunctions
 using Symbolics
 using SymbolicIntegration: eq
+using SymbolicUtils: arguments, iscall, operation
 
 
 @testset "General" begin
@@ -234,6 +235,126 @@ end
         g = antiderivative(1 / (1 - x^2), method)
         for t in (1.0f-6, 1.0f-8)
             @test g(t) - g(-t) ≈ 2t rtol = 4 * eps(Float32)
+        end
+    end
+end
+
+@testset "atanh rules apply to real_atanh" begin
+    @variables x u1(x) u2(x) u3(x) u4(x)
+    D = Differential(x)
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t, dt) = (f(t + dt) - f(t - dt)) / (2dt)
+    keeps_branches(r) = !occursin(r"\batanh\(", string(r))
+
+    quadratic = 1 / (1 - x^2)
+    both_sides = (-1.7, -0.4, 0.3, 1.25)
+    positive = (0.3, 0.6, 1.25, 1.7)
+    complex_points = (0.2 + 0.25im, 1.5 + 0.75im)
+    first_primitive(g, method) = integral(g, method)
+    F(u) = SymbolicIntegration.real_atanh(u)
+
+    # (first integrand, second integrand built from the first primitive, real points)
+    elementary = [
+        (quadratic, g -> g, both_sides),
+        (1 / (x^2 - 1), g -> g, both_sides),
+        (1 / (4 - 9x^2), g -> g, both_sides),
+        (1 / (2 - 3x^2), g -> g, both_sides),
+        (1 / ((x + 1)^2 * (x - 1)^2), g -> g, both_sides),
+        (1 / (1 - x^2)^3, g -> g, both_sides),
+        (quadratic, g -> x * g, both_sides),
+        (1 / (4 - 9x^2), g -> x^2 * g, both_sides),
+        (quadratic, g -> (1 + x) * g, both_sides),
+        (quadratic, g -> (2 + 3x)^2 * g, both_sides),
+        (quadratic, g -> g / x^2, both_sides),
+        (quadratic, g -> g / x^3, both_sides),
+        (quadratic, g -> sqrt(x) * g, positive),
+        (quadratic, g -> g / sqrt(x), positive),
+        (quadratic, g -> 1 + 2g, both_sides),
+        (quadratic, _ -> F(-x / 2), (-2.5, -0.4, 0.3, 3.0)),
+        (quadratic, _ -> F(x^2), both_sides),
+        (quadratic, _ -> x^3 * F(x^2), both_sides),
+        (quadratic, _ -> F(1 / x), both_sides),
+        (quadratic, _ -> F(sqrt(x)), positive),
+    ]
+    @testset "second integral $i" for (i, (g, outer, points)) in enumerate(elementary)
+        for method in methods
+            integrand = outer(first_primitive(g, method))
+            second = integral(integrand, method)
+            @test !SymbolicIntegration.contains_int(second)
+            @test keeps_branches(second)
+            f = compiled(integrand)
+            df = compiled(Symbolics.expand_derivatives(D(second)))
+            for t in points
+                @test df(t) ≈ f(t) rtol = 1.0e-8
+            end
+            # real logarithms in a primitive are only defined on part of the line,
+            # so the primitive itself is checked off the real axis
+            P = compiled(second)
+            for z in complex_points
+                @test chord(P, z, 1.0e-6) ≈ f(z) rtol = 1.0e-7
+                @test chord(P, z, 1.0e-6im) ≈ f(z) rtol = 1.0e-7
+            end
+        end
+    end
+
+    # polylogarithm results have no registered derivative or complex method
+    polylog = [
+        (g -> g / x, both_sides),
+        (g -> g / (1 + x), (-0.4, 0.3, 1.25, 1.7)),
+        (g -> g / (1 - x), (-1.7, -1.25, -0.4, 0.3)),
+        (_ -> F(x^2) / x, both_sides),
+    ]
+    @testset "polylogarithm integral $i" for (i, (outer, points)) in enumerate(polylog)
+        for method in methods
+            integrand = outer(first_primitive(quadratic, method))
+            second = integral(integrand, method)
+            @test !SymbolicIntegration.contains_int(second)
+            @test keeps_branches(second)
+            f, P = compiled(integrand), compiled(second)
+            for t in points
+                @test chord(P, t, 1.0e-6) ≈ f(t) rtol = 1.0e-7
+            end
+        end
+    end
+
+    # integration by parts of these powers leaves an integral for the caller
+    function derivative_through_integrals(r)
+        found = []
+        collect_integrals(e) = iscall(e) && (
+            operation(e) === SymbolicIntegration.∫ ? push!(found, e) :
+                foreach(collect_integrals, arguments(e))
+        )
+        collect_integrals(Symbolics.unwrap(r))
+        @test 0 < length(found) <= 4
+        names = [u1, u2, u3, u4][eachindex(found)]
+        d = Symbolics.expand_derivatives(
+            D(Symbolics.substitute(r, Dict(Num.(found) .=> names)))
+        )
+        return Symbolics.substitute(
+            d, Dict(D.(names) .=> [Num(arguments(e)[1]) for e in found])
+        )
+    end
+    powers = [
+        (g -> g^2, both_sides),
+        (g -> x * g^2, both_sides),
+        (g -> g^2 / x^2, both_sides),
+        (g -> g^3 / x^2, both_sides),
+        (g -> g^2 / (1 + x)^2, both_sides),
+        (g -> g^2 / (1 + x), (-0.4, 0.3, 1.25)),
+    ]
+    @testset "power $i" for (i, (outer, points)) in enumerate(powers)
+        method = SymbolicIntegration.RuleBasedMethod()
+        integrand = outer(first_primitive(quadratic, method))
+        partial = integral(integrand, method)
+        @test !isequal(partial, SymbolicIntegration.∫(integrand, x))
+        @test keeps_branches(partial)
+        f = compiled(integrand)
+        df = compiled(derivative_through_integrals(partial))
+        for t in (points..., complex_points...)
+            @test df(t) ≈ f(t) rtol = 1.0e-8
         end
     end
 end
