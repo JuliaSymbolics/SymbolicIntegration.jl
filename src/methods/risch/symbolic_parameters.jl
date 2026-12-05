@@ -58,8 +58,30 @@ function parameter_log(p, vars, input_domain, height)
     return log(abs(mpoly_to_symbolic(primitive_part, vars)))
 end
 
+function exponential_first_order(ops, vars, args)
+    pending = collect(2:length(vars))
+    unresolved = Set(vars[pending])
+    dependencies = Symbolics.get_variables.(args)
+    order = [1]
+    while !isempty(pending)
+        next_exp = findfirst(i -> ops[i - 1] == exp && isdisjoint(dependencies[i], unresolved), pending)
+        j = isnothing(next_exp) ? firstindex(pending) : next_exp
+        i = pending[j]
+        push!(order, i)
+        delete!(unresolved, vars[i])
+        deleteat!(pending, j)
+    end
+    return order
+end
+
 function integrate_symbolic_parameters(p, funs, vars, args, params)
     ops = operation.(funs[2:end])
+    if exp in ops && tan in ops
+        # Use tangent reduction for independent exponential and tangent generators.
+        order = exponential_first_order(ops, vars, args)
+        funs, vars, args = funs[order], vars[order], args[order]
+        ops = ops[order[2:end] .- 1]
+    end
     param_names = [Symbol(:p, i) for i in eachindex(params)]
     C, cs = polynomial_ring(Nemo.QQ, param_names)
     F = fraction_field(C)

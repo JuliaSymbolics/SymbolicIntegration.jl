@@ -35,6 +35,7 @@
             (1 / (a * x + 1), "singular"),
             (1 / ((x + a) * (x + b)), "singular"),
             (1 / (x^2 + a), "algebraic"),
+            (1 / (a^2 * sin(x)^2 + b^2 * cos(x)^2), "algebraic"),
             (exp(a * x), "singular"),
             (exp(a * x) * sin(b * x), "singular"),
             (x^a, "unsupported exponent"),

@@ -159,8 +159,8 @@ function ConstantPart(ss::Vector{P}, Ss::Vector{PP}, D::Derivation) where {P <: 
                 end
             end
         else
-            RT = LogToReal(SumOfLogTerms(ss[i], Ss[i]))
             αs = constant_roots(ss[i], D1, useQQBar = true)
+            RT = LogToReal(SumOfLogTerms(ss[i], Ss[i]))
             if all([isrational(real(α)) && isrational(imag(α)) for α in αs])
                 for α in αs
                     u = rationalize(real(α))
