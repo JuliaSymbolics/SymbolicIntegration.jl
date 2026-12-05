@@ -13,4 +13,36 @@
     end
     exact = Rational{BigInt}(0.1) / 2
     @test isequal(simplify(integrate(0.1x, x, RischMethod()) - exact * x^2; expand = true), 0)
+
+    method = RischMethod(catch_errors = false)
+    @testset "Exact polynomial coefficients" begin
+        for a in (Float16(0.1), Float32(0.1), 0.1)
+            result = integrate(a * x, x, method)
+            @test isequal(result, (Rational{BigInt}(a) / 2) * x^2)
+        end
+    end
+
+    setprecision(BigFloat, 256) do
+        rate = Rational{BigInt}(0.1)
+        left, right = BigFloat("0.25"), BigFloat("1.25")
+        tolerance = 64eps(BigFloat(1))
+        @testset "Exponential powers" begin
+            result = integrate(exp(0.1x)^3, x, method)
+            evaluate = Symbolics.build_function(result, x; expression = Val(false))
+            expected = (exp(3rate * right) - exp(3rate * left)) / (3rate)
+            @test isapprox(evaluate(right) - evaluate(left), expected; rtol = tolerance)
+        end
+        @testset "Trigonometric harmonics" begin
+            result = integrate(sin(0.1x)^6, x, method)
+            derivative = expand_derivatives(D(result))
+            evaluate = Symbolics.build_function(derivative, x; expression = Val(false))
+            @test isapprox(evaluate(right), sin(rate * right)^6; atol = tolerance, rtol = 0)
+        end
+        @testset "Unsupported BigFloat coefficients" begin
+            integrand = setprecision(BigFloat, 512) do
+                BigFloat("0.1") * x
+            end
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
+        end
+    end
 end

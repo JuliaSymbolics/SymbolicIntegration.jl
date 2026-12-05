@@ -272,6 +272,15 @@ end
 
 struct UpdatedArgList <: Exception end
 
+function exact_float_coefficient(node)
+    coefficient = SymbolicUtils.unwrap_const(node)
+    coefficient isa AbstractFloat || return nothing
+    if coefficient isa Union{Float16, Float32, Float64} && isfinite(coefficient)
+        return Rational{BigInt}(coefficient)
+    end
+    throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -525,7 +534,6 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     end
 end
 
-transform_symtree_to_mpoly(f::AbstractFloat, vars::Vector, vars_mpoly::Vector) = Rational{BigInt}(f)
 transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = f
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))
@@ -667,7 +675,8 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
     )
     return try
-        p, funs, vars, args = analyze_expr(f, x)
+        exact_f = SymbolicUtils.Postwalk(exact_float_coefficient)(f)
+        p, funs, vars, args = analyze_expr(exact_f, x)
         if useQQBar
             F = Nemo.QQBar
         else

@@ -55,10 +55,11 @@ risch = RischMethod(catch_errors=false)
 integrate(f, x, risch)
 ```
 
-Finite floating-point coefficients are represented by their exact binary values as
-rationals during integration. Computed coefficients may therefore be large
-rational numbers; floating-point constants in retained function arguments may
-remain in their original form.
+Risch converts finite `Float16`, `Float32`, and `Float64` coefficients to
+their exact rational values before transforming the integrand. This keeps
+argument scaling exact when reconstructing exponentials and trigonometric
+functions. Computed coefficients can have large numerators and denominators.
+Other floating-point types, including `BigFloat`, are unsupported.
 
 ## Configuration Options
 
