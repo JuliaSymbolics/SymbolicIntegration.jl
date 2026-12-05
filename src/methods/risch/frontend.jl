@@ -525,6 +525,7 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     end
 end
 
+transform_symtree_to_mpoly(f::AbstractFloat, vars::Vector, vars_mpoly::Vector) = Rational{BigInt}(f)
 transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = f
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))

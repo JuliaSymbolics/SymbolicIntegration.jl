@@ -55,6 +55,11 @@ risch = RischMethod(catch_errors=false)
 integrate(f, x, risch)
 ```
 
+Finite floating-point coefficients are represented by their exact binary values as
+rationals during integration. Computed coefficients may therefore be large
+rational numbers; floating-point constants in retained function arguments may
+remain in their original form.
+
 ## Configuration Options
 
 ### Constructor
