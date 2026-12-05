@@ -272,6 +272,8 @@ end
 
 struct UpdatedArgList <: Exception end
 
+tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -300,9 +302,6 @@ function analyze_expr(
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
-        if hash(f) != hash(funs[1])
-            throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
-        end
         return f
     end
 
@@ -322,11 +321,9 @@ function analyze_expr(
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs)
+        p2 = as[2]
         if isa(p2, Integer)
             return p1^p2
-        elseif isa(p2, Number)
-            throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
         end
         throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
     elseif op == exp
@@ -418,7 +415,7 @@ function analyze_expr(
     end
 
     # General function handling (for exp, log, atan, tan that didn't get transformed above)
-    i = findfirst(x -> hash(x) == hash(f), funs)
+    i = findfirst(isequal(f), funs)
     if i !== nothing
         return vars[i]
     end
@@ -426,7 +423,7 @@ function analyze_expr(
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
     p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
-    tname = Symbol(:t, length(vars))
+    tname = gensym(:t)
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
     push!(vars, t)
@@ -491,10 +488,10 @@ function tan_nx(n::Int, x)
     return sign_n * a / b
 end
 
-function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector)
+function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector, literal = identity)
     # Handle pure symbols
     if SymbolicUtils.issym(f)
-        i = findfirst(x -> hash(x) == hash(f), vars)
+        i = findfirst(isequal(f), vars)
         @assert i !== nothing
         return vars_mpoly[i]
     end
@@ -503,29 +500,30 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     op = operation(f)
     if op == (+)
         # Handle Add operations
-        return sum([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly) for a in arguments(f)])
+        return sum([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly, literal) for a in arguments(f)])
     elseif op == (*)
         # Handle Mul operations
-        return prod([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly) for a in arguments(f)])
+        return prod([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly, literal) for a in arguments(f)])
     elseif op == (/)
         # Handle Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        return transform_symtree_to_mpoly(as[1], vars, vars_mpoly) // transform_symtree_to_mpoly(as[2], vars, vars_mpoly)
+        return transform_symtree_to_mpoly(as[1], vars, vars_mpoly, literal) // transform_symtree_to_mpoly(as[2], vars, vars_mpoly, literal)
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         @assert isa(as[2], Integer)
+        base = transform_symtree_to_mpoly(as[1], vars, vars_mpoly, literal)
         if as[2] >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^as[2]
+            return base^as[2]
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-as[2])
+            return 1 // base^(-as[2])
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
     end
 end
 
-transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = f
+transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector, literal = identity) = literal(f)
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))
 Base.promote(x::QQFieldElem, y::MPolyRingElem{Nemo.QQBarFieldElem}) = promote(algebraic_closure(Nemo.QQ)(x), y)
@@ -667,12 +665,15 @@ function integrate_risch(
     )
     return try
         p, funs, vars, args = analyze_expr(f, x)
-        if useQQBar
+        params = [v for v in Symbolics.get_variables(f) if SymbolicUtils.issym(v) && !isequal(v, x)]
+        if !isempty(params)
+            return integrate_symbolic_parameters(p, funs, vars, args, params)
+        elseif useQQBar
             F = Nemo.QQBar
         else
             F = Nemo.QQ
         end
-        R, vars_mpoly = polynomial_ring(F, Symbol.(vars))
+        R, vars_mpoly = polynomial_ring(F, tower_symbols(vars))
         Z = zero(R) // one(R)
         args_mpoly = typeof(Z)[transform_symtree_to_mpoly(a, vars, vars_mpoly) + Z for a in args]
         terms = vcat(IdTerm(args_mpoly[1]), Term[FunctionTerm(operation(funs[i]), 1, args_mpoly[i]) for i in 2:length(funs)])

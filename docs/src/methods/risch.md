@@ -137,6 +137,31 @@ integrate(1/(x^2 + 1), x)       # atan(x)
 integrate((x+1)/(x+2), x)       # x - log(2 + x)
 ```
 
+#### Symbolic parameters
+
+Symbols other than the integration variable are treated as real constants.
+Risch computes with exact rational functions of those parameters as
+coefficients.
+
+```julia
+@variables x a
+integrate(1 / (x + a), x, RischMethod())      # log(abs(x + a))
+integrate(a * exp(a * x), x, RischMethod())  # exp(a * x), valid also at a = 0
+```
+
+The logarithm of the absolute value works on both sides of the pole. The
+method checks that the antiderivative introduces no new singularities on
+the integrand's real domain. For example, it leaves `1 / (1 + a*x)` and
+`exp(a*x)` unevaluated because their generic formulas divide by `a`,
+while the integrands are defined at `a = 0`. It also leaves
+`1 / (x^2 + a)` unevaluated because its logarithmic or arctangent form
+depends on the sign of `a`. Substituting a known parameter value before
+integration allows Risch to work with that particular integrand.
+
+Symbolic powers such as `x^a` and algebraic residue roots outside the
+parameter field are unsupported. With `catch_errors=false`, these cases and results
+that would introduce new singularities raise `NotImplementedError`.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)

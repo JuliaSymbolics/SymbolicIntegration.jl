@@ -540,8 +540,7 @@ function constant_roots(f::PolyRingElem{T}, D::Derivation; useQQBar::Bool = fals
     @assert iscompatible(f, D)
     p = map_coefficients(c -> constantize(c, BaseDerivation(D)), constant_factors(f))
     if useQQBar
-        QQBar = algebraic_closure(Nemo.QQ)
-        return roots(QQBar, p)
+        return risch_algebraic_roots(p)
     else
         return roots(p)
     end
@@ -554,8 +553,7 @@ function constant_roots(f::PolyRingElem{T}, D::Derivation; useQQBar::Bool = fals
     pp = map_coefficients(c -> real(c), p * map_coefficients(c -> conj(c), p))
     g = gcd(pp, derivative(pp))
     if useQQBar
-        QQBar = algebraic_closure(Nemo.QQ)
-        return roots(QQBar, g)
+        return risch_algebraic_roots(g)
     else
         return roots(g)
     end
