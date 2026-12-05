@@ -128,8 +128,8 @@ function repeated_prewalk(expr; visited::Set = Set())
             if simplified_expr !== expr
                 VERBOSE && println("integration of ", expr, " failed, trying with the expanded version:\n", simplified_expr)
                 (new_expr, success) = apply_rule(simplified_expr)
-                if !success
-                    return new_expr
+                if success
+                    return repeated_prewalk(new_expr; visited = visited)
                 end
             end
             return new_expr
