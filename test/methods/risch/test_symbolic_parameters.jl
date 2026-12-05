@@ -44,3 +44,92 @@
         @test_throws reason integrate(f, x, method)
     end
 end
+
+parameter_test_function(x, a) = x^2 + a
+@register_symbolic parameter_test_function(x, a)
+parameter_test_array(x) = [x, x^2]
+@register_array_symbolic parameter_test_array(x) begin
+    size = (2,)
+    eltype = Real
+end
+
+module RegisteredParameterTest
+    using Symbolics
+
+    function sin end
+    sin(x::Real) = x^2
+    @register_symbolic sin(x)
+end
+
+@testset "Risch function heads" begin
+    @variables x a u(x) v(..) A[1:2]
+    strict = RischMethod(catch_errors = false)
+    for f in (
+            a * atan(x, a) / (1 + x^2),
+            atan(x, 2) / (1 + x^2),
+            a * atan(a, x),
+            a * max(x, a),
+            a * u,
+            a * v(x, a),
+            a * sin(v(x, a)),
+            a * parameter_test_function(x, a),
+            a * parameter_test_array(x)[1],
+            a * RegisteredParameterTest.sin(x),
+            A[1] * x,
+        )
+        @testset "$f" begin
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, strict)
+            @test SymbolicIntegration.contains_int(integrate(f, x, RischMethod()))
+            g = integrate(f, x)
+            if isequal(f, A[1] * x)
+                @test isequal(expand_derivatives(Differential(x)(g)), f)
+            else
+                @test SymbolicIntegration.contains_int(g)
+            end
+        end
+    end
+end
+
+@testset "Risch trigonometric products and powers with symbolic parameters" begin
+    @variables x a b A[1:2]
+    strict = RischMethod(catch_errors = false)
+    for f in (
+            a * sin(x)^4,
+            (a + b^2) * tan(x)^2,
+            a * (sin(x) + cos(x))^8,
+            a * cos(x)^(-16),
+            (a + b^2) * sin(x)^16 * cos(x)^32,
+            (a - b) * tan(x)^8 * sin(2x),
+            a * sinh(x)^8 * cosh(x)^16,
+            a * sin(x) * cosh(x),
+            ((a + 1) / (b^2 + 1)) * tanh(x) * coth(2x),
+            a * sech(x)^2 / csch(x)^4,
+            (a + b) * (sin(x)^2 + sinh(x)^2),
+            (a + b) * sin(x)^128,
+            (a + b) * tanh(x)^128,
+            A[1] * cosh(x)^128,
+            (fun(x)^n * a for fun in (sin, cos, tan, sinh, cosh, tanh, sech, csch, coth) for n in (2, 4, 32))...,
+        )
+        @testset "$f" begin
+            unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, strict)
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+            @test isequal(Symbolics.unwrap(integrate(f, x)), unevaluated)
+        end
+    end
+end
+
+@testset "Supported trigonometric integrands" begin
+    @variables x a
+    Dx = Differential(x)
+    for f in (a * atan(x) / (1 + x^2), a * sin(x), a * cosh(x), sin(x)^4)
+        for g in (integrate(f, x, RischMethod(catch_errors = false)), integrate(f, x))
+            df = expand_derivatives(Dx(g))
+            for (xv, av) in ((-0.8, -2), (0.3, 0), (1.1, 3), (3.4, 2))
+                vals = Dict(x => xv, a => av)
+                evaluate(y) = Symbolics.value(substitute(y, vals; fold = Val(true)))
+                @test evaluate(df) ≈ evaluate(f)
+            end
+        end
+    end
+end

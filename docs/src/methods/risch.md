@@ -162,6 +162,11 @@ Symbolic powers such as `x^a` and algebraic residue roots outside the
 parameter field are unsupported. With `catch_errors=false`, these cases and results
 that would introduce new singularities raise `NotImplementedError`.
 
+With symbolic parameters, both Risch and automatic selection leave products,
+nested calls, and non-unit powers of trigonometric or hyperbolic functions
+unevaluated, including in denominators. A single factor such as `a*sin(x)`
+or `a/cosh(x)` can still be passed to the integration algorithms.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -184,6 +189,11 @@ integrate(tan(x), x)            # Uses differential field extension
 ```
 
 ## Limitations
+
+Risch accepts supported elementary functions of one scalar argument. It
+leaves calls such as `atan(y, x)`, unevaluated symbolic function calls,
+and array and indexing operations unevaluated. Strict mode reports these
+cases with `NotImplementedError`.
 
 The Risch method, following Bronstein's book, does not handle:
 

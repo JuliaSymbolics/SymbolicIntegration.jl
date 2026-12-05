@@ -274,6 +274,9 @@ struct UpdatedArgList <: Exception end
 
 tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
 
+const RISCH_TRIG_FUNCTIONS = (sin, cos, tan, csc, sec, cot, sinh, cosh, tanh, csch, sech, coth)
+const RISCH_UNARY_FUNCTIONS = (exp, log, atan, RISCH_TRIG_FUNCTIONS...)
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -300,35 +303,35 @@ function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
         args::Vector, tanArgs::Vector, expArgs::Vector
     )
-    # Handle pure symbols
+    SymbolicUtils.symtype(f) <: Real ||
+        throw(NotImplementedError("Risch integration requires scalar real expressions"))
+    SymbolicUtils.isconst(f) && return unwrap_const(f)
     if SymbolicUtils.issym(f)
         return f
     end
 
-    # For non-symbols, dispatch based on operation. No catch-all here on
-    # purpose: domain limits are raised explicitly as `NotImplementedError`
-    # at the right point; everything else (MethodError/TypeError/...) is a
-    # bug and should surface as itself rather than be re-wrapped as
-    # "unsupported expression", which makes upstream API breakage look like
-    # a coverage gap.
+    iscall(f) || throw(NotImplementedError("integrand contains unsupported expression $f"))
     op = operation(f)
-    if op in (+, *, /)
-        # Handle Add, Mul, Div operations
-        as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs) for a in as]
-        return op(ps...)
-    elseif op == (^)
-        # Handle Pow operations
-        as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs)
-        p2 = as[2]
-        if isa(p2, Integer)
-            return p1^p2
-        end
-        throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
-    elseif op == exp
+    as = arguments(f)
+    if op === (+) || op === (*) || op === (/)
+        (op !== (/) || length(as) == 2) ||
+            throw(NotImplementedError("Risch integration requires binary division"))
+        return op((analyze_expr(unwrap_const(a), funs, vars, args, tanArgs, expArgs) for a in as)...)
+    elseif op === (^)
+        length(as) == 2 || throw(NotImplementedError("Risch integration requires binary powers"))
+        exponent = unwrap_const(as[2])
+        exponent isa Integer ||
+            throw(NotImplementedError("integrand contains power with unsupported exponent $exponent"))
+        return analyze_expr(unwrap_const(as[1]), funs, vars, args, tanArgs, expArgs)^exponent
+    end
+
+    any(fn -> op === fn, RISCH_UNARY_FUNCTIONS) ||
+        throw(NotImplementedError("integrand contains unsupported function $op"))
+    length(as) == 1 ||
+        throw(NotImplementedError("Risch integration requires one argument for $op"))
+    a = only(as)
+    if op === exp
         # Handle exp function
-        a = arguments(f)[1]
         i = findfirst(x -> is_rational_multiple(a, x), expArgs)
         n = 1
         if i === nothing
@@ -346,9 +349,8 @@ function analyze_expr(
             return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
         end
         # Continue to general function handling below
-    elseif op == tan
+    elseif op === tan
         # Handle tan function
-        a = arguments(f)[1]
         i = findfirst(x -> is_rational_multiple(a, x), tanArgs)
         n = 1
         if i === nothing
@@ -366,50 +368,39 @@ function analyze_expr(
             return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
         end
         # Continue to general function handling below
-    elseif op == sinh
+    elseif op === sinh
         # Transform sinh to exponentials
-        a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == cosh
+    elseif op === cosh
         # Transform cosh to exponentials
-        a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == csch # 1/sinh
-        a = arguments(f)[1]
+    elseif op === csch # 1/sinh
         f_new = 2 / (exp(a) - 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == sech
-        a = arguments(f)[1]
+    elseif op === sech
         f_new = 2 / (exp(a) + 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == tanh
-        a = arguments(f)[1]
+    elseif op === tanh
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == coth
-        a = arguments(f)[1]
+    elseif op === coth
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == sin # transform to half angle format
-        a = arguments(f)[1]
+    elseif op === sin # transform to half angle format
         f_new = 2 * tan(1 // 2 * a) / (1 + tan(1 // 2 * a)^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == cos
-        a = arguments(f)[1]
+    elseif op === cos
         f_new = (1 - tan(1 // 2 * a)^2) / (1 + tan(1 // 2 * a)^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == csc # 1/sin
-        a = arguments(f)[1]
+    elseif op === csc # 1/sin
         f_new = 1 // 2 * (1 + tan(1 // 2 * a)^2) / tan(1 // 2 * a)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == sec # 1/cos
-        a = arguments(f)[1]
+    elseif op === sec # 1/cos
         f_new = (1 + tan(1 // 2 * a)^2) / (1 - tan(1 // 2 * a)^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
-    elseif op == cot
-        a = arguments(f)[1]
+    elseif op === cot
         f_new = 1 / tan(a)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     end
@@ -419,9 +410,6 @@ function analyze_expr(
     if i !== nothing
         return vars[i]
     end
-    op in [exp, log, atan, tan] ||
-        throw(NotImplementedError("integrand contains unsupported function $op"))
-    a = arguments(f)[1]
     p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
     tname = gensym(:t)
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
@@ -664,8 +652,13 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
     )
     return try
+        SymbolicUtils.issym(x) && SymbolicUtils.symtype(x) <: Real ||
+            throw(NotImplementedError("Risch integration requires a scalar real symbol as the integration variable"))
+        if requires_parameterized_trig_reduction(f, x)
+            throw(NotImplementedError("Risch algebraic reduction of trigonometric and hyperbolic products or powers with symbolic parameters is unsupported"))
+        end
         p, funs, vars, args = analyze_expr(f, x)
-        params = [v for v in Symbolics.get_variables(f) if SymbolicUtils.issym(v) && !isequal(v, x)]
+        params = risch_parameters(f, x)
         if !isempty(params)
             return integrate_symbolic_parameters(p, funs, vars, args, params)
         elseif useQQBar

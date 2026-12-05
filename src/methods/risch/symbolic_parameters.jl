@@ -1,3 +1,23 @@
+risch_parameters(f, x) = [v for v in Symbolics.get_variables(f) if SymbolicUtils.issym(v) && !isequal(v, x)]
+
+function requires_parameterized_trig_reduction(f, x)
+    return trig_order(f) > 1 && any(v -> !isequal(v, x), Symbolics.get_variables(f))
+end
+
+function trig_order(f)
+    iscall(f) || return 0
+    op = operation(f)
+    as = arguments(f)
+    if op === (*) || op === (/)
+        return sum(trig_order, as; init = 0)
+    elseif op === (^) && length(as) == 2
+        order = trig_order(as[1])
+        exponent = unwrap_const(as[2])
+        return iszero(order) || (exponent isa Integer && (exponent == 1 || exponent == -1)) ? order : 2
+    end
+    return maximum(trig_order, as; init = 0) + any(fn -> op === fn, RISCH_TRIG_FUNCTIONS)
+end
+
 parameter_literal(x::Union{Integer, Rational}) = x
 
 function parameter_literal(x::Number)

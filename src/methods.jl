@@ -149,6 +149,9 @@ integrate(exp(x), x)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
+    if requires_parameterized_trig_reduction(f.val, x.val)
+        return integrate_risch(f, x; kwargs...)
+    end
     result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
     !contains_int(result) && return Symbolics.wrap(result)
 
