@@ -98,8 +98,8 @@ This method is based on the algorithms from the book:
 > Manuel Bronstein, [Symbolic Integration I: Transcendental Functions](https://link.springer.com/book/10.1007/b138171), 2nd ed, Springer 2005.
 
 The method integrates transcendental functions and uses a rationalizing substitution
-for [radicals of one linear radicand](methods/risch.md#radicals-of-one-linear-radicand)
-and [square roots of one quadratic radicand](methods/risch.md#square-roots-of-one-quadratic-radicand).
+for [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
+and [square roots of one quadratic radicand](@ref "Square Roots of One Quadratic Radicand").
 
 ```julia
 integrate(x^2 + 1, x, RischMethod(use_algebraic_closure=false, catch_errors=true))

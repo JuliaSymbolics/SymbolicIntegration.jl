@@ -691,7 +691,7 @@ function collect_radicals!(radicals, f, x)
     return true
 end
 
-function integrate_linear_radicals(f, x, radicals)
+function integrate_linear_radicals(f, x, radicals; max_residue_degree::Integer)
     radicand, _ = first(values(radicals))
     affine = Symbolics.linear_expansion(radicand, x)
     slope, intercept, linear = affine
@@ -726,7 +726,8 @@ function integrate_linear_radicals(f, x, radicals)
     else
         radicand^(1 // q)
     end
-    return subst_tower(IntegrateRationalFunction(rational), [root]; real_logs = true)
+    integral = IntegrateRationalFunction(rational; max_residue_degree)
+    return subst_tower(integral, [root]; real_logs = true)
 end
 
 algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
@@ -895,7 +896,7 @@ function integrate_quadratic_radicals(f, x, radicals)
     return euler_primitive(rational * jacobian, back)
 end
 
-function integrate_radicals(f, x)
+function integrate_radicals(f, x; max_residue_degree::Integer)
     SymbolicUtils.issym(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
         iscall(term) && operation(term) === (^) || return nothing
@@ -907,21 +908,22 @@ function integrate_radicals(f, x)
     f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
-    result = integrate_linear_radicals(f, x, radicals)
+    result = integrate_linear_radicals(f, x, radicals; max_residue_degree)
     result === nothing || return result
     return integrate_quadratic_radicals(f, x, radicals)
 end
 
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
-        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true
+        catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
+        max_radical_residue_degree::Integer = 4
     )
     return try
         p, funs, vars, args = try
             analyze_expr(f, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_radicals(f, x)
+            result = integrate_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             result === nothing && rethrow()
             return result
         end
@@ -963,7 +965,8 @@ function integrate_risch(
                 return integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
-                    catchAlgorithmFailedError = catchAlgorithmFailedError
+                    catchAlgorithmFailedError = catchAlgorithmFailedError,
+                    max_radical_residue_degree = max_radical_residue_degree
                 )
             end
             rethrow(e)

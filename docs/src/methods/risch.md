@@ -13,8 +13,8 @@
   - [Function Classes Supported](#function-classes-supported)
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
-    - [Radicals of One Linear Radicand](#radicals-of-one-linear-radicand)
-    - [Square Roots of One Quadratic Radicand](#square-roots-of-one-quadratic-radicand)
+    - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
+    - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -162,6 +162,20 @@ real odd root, including where `a*x + b < 0`. These formulas are valid on
 open intervals away from the radicand's zero and poles, where the integrand
 and antiderivative are defined. Each interval can have its own integration
 constant.
+
+Real forms of logarithmic terms need exact arithmetic on the real and
+imaginary parts of the residues, which are algebraic numbers. Their cost
+grows quickly with the degree of the irreducible polynomials that define the
+residues, so this path declines residues of degree above
+`max_radical_residue_degree` (default `4`). A declined integrand raises
+`NotImplementedError` with `catch_errors=false` and is returned unevaluated
+otherwise. The keyword raises or lowers the limit:
+
+```julia
+f = ((2x - 1)^(1//5) + (2x - 1)^(-1//3)) / (1 + x^2)  # residues of degree 30
+integrate(f, x, RischMethod())                          # returns ∫(f, x)
+integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
+```
 
 ### Square Roots of One Quadratic Radicand
 

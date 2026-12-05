@@ -334,9 +334,25 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool 
     return result
 end
 
+# Real forms of algebraic residues need exact arithmetic on their real and
+# imaginary parts, whose degrees can grow quadratically in the residue degree.
+function check_residue_degree(SL::Vector{<:SumOfLogTerms}, max_degree::Integer)
+    for t in SL, (p, _) in factor(t.R)
+        if degree(p) > max_degree
+            throw(
+                NotImplementedError(
+                    "logarithmic part has algebraic residues of degree $(degree(p)), " *
+                        "above the limit $max_degree"
+                )
+            )
+        end
+    end
+    return nothing
+end
 
 function IntegrateRationalFunction(
-        f::FracElem{P}; pair_conjugates::Bool = false
+        f::FracElem{P}; pair_conjugates::Bool = false,
+        max_residue_degree::Union{Nothing, Integer} = nothing
     ) where {T <: FieldElement, P <: PolyRingElem{T}}
     # See Bronstein's book, Section 2.5, p. 52
     g, h = HermiteReduce(numerator(f), denominator(f))
@@ -351,6 +367,7 @@ function IntegrateRationalFunction(
     end
     if !iszero(R)
         SL = IntRationalLogPart(R, denominator(h), make_monic = true, symbol = :α)
+        max_residue_degree === nothing || check_residue_degree(SL, max_residue_degree)
         result = vcat(result, [Eval(h; pair_conjugates) for h in SL]...)
     end
     return result
