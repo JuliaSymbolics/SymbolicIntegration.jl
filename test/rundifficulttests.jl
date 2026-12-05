@@ -89,6 +89,14 @@ testset_paths = [
     # "4 Trig functions/4.1 Sine/4.1.1.1 (a+b sin)^n.jl"
 ]
 
+# The references are written with `atanh`; on their real intervals the argument
+# of `real_atanh` has |z| < 1, where the two functions are equal.
+const real_atanh_to_atanh = Symbolics.SymbolicUtils.Postwalk(
+    ex -> Symbolics.SymbolicUtils.iscall(ex) &&
+        Symbolics.SymbolicUtils.operation(ex) === SymbolicIntegration.real_atanh ?
+        atanh(only(Symbolics.SymbolicUtils.arguments(ex))) : ex
+)
+
 """
 Tests a single integration expression.
 Output:
@@ -104,7 +112,7 @@ function tests_single_integral(integral, int_var, result, method)
         if SymbolicIntegration.contains_int(computed_result)
             dual_printstyled("[ fail ]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :red)
             return elapsed_time, 2
-        elseif !isequal(simplify(computed_result - result; expand = true), 0)
+        elseif !isequal(simplify(Num(real_atanh_to_atanh(Symbolics.unwrap(computed_result))) - result; expand = true), 0)
             dual_printstyled("[ fail?]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :light_red)
             return elapsed_time, 1
         else

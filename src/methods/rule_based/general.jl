@@ -69,6 +69,21 @@ sinhintegral(x::Any) = println("hyperbolic sine integral Shi(z) function (https:
 coshintegral(x::Any) = println("hyperbolic cosine integral Chi(z) function (https://en.wikipedia.org/wiki/Trigonometric_integral#Hyperbolic_cosine_integral) is not implemented yet")
 @register_symbolic coshintegral(x)
 
+"""
+    real_atanh(z)
+
+An antiderivative of `1 / (1 - z^2)` that is real-valued on the whole real line
+except at the poles `z = ±1`.
+
+It equals `atanh(z)` for complex `z` and for real `-1 <= z <= 1`. For real `z`
+outside that interval it returns `atanh(1 / z)`, which differs from `atanh(z)` by
+the constant `±im * π / 2`.
+"""
+real_atanh(z::Real) = -1 <= z <= 1 ? atanh(z) : atanh(inv(z))
+real_atanh(z::Number) = atanh(z)
+@register_symbolic real_atanh(z)
+@register_derivative real_atanh(z) 1 1 / (1 - z^2)
+
 
 # ===== Global variables
 # symbolic functions
