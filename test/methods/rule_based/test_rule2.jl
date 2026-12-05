@@ -237,20 +237,3 @@ end
         end
     end
 end
-
-@testset "Quadratic reciprocal reintegration across real poles" begin
-    @variables x
-    h = 1.0e-6
-    for args in ((), (SymbolicIntegration.RuleBasedMethod(),))
-        first = SymbolicIntegration.integrate(1 / (1 - x^2), x, args...)
-        second = SymbolicIntegration.integrate(first, x, args...)
-        resolved = !SymbolicIntegration.contains_int(second)
-        @test resolved
-        if resolved
-            f = Symbolics.build_function(second, x; expression = Val(false))
-            for (point, expected) in ((0.5, atanh(0.5)), (1.25, atanh(inv(1.25))), (1.25 + 0.2im, atanh(1.25 + 0.2im)))
-                @test (f(point + h) - f(point - h)) / (2h) ≈ expected rtol = 1.0e-8
-            end
-        end
-    end
-end

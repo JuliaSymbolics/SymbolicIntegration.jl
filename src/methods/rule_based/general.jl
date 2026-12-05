@@ -84,11 +84,6 @@ real_atanh(z::Number) = atanh(z)
 @register_symbolic real_atanh(z)
 @register_derivative real_atanh(z) 1 1 / (1 - z^2)
 
-atanh_log_term(z::Real) = log(abs(1 - z^2))
-atanh_log_term(z::Number) = log(1 - z^2)
-@register_symbolic atanh_log_term(z)
-@register_derivative atanh_log_term(z) 1 -2z / (1 - z^2)
-
 
 # ===== Global variables
 # symbolic functions
