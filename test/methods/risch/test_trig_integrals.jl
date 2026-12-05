@@ -42,3 +42,24 @@ using Symbolics
         end
     end
 end
+
+@testset "[Risch] Float64 half-angle primitives" begin
+    @variables x
+    cases = (
+        (csc(x), t -> log(tan(t / 2))),
+        (cos(x), sin),
+        (inv(1 + cos(x)), t -> tan(t / 2)),
+    )
+    for (integrand, reference) in cases
+        @testset "$integrand" begin
+            primitive = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(primitive, x; expression = Val(false))
+            points = [0.2, 0.3, 1.0, 2.0]
+            values = map(at, points)
+            @test eltype(values) === Float64
+            for i in (1, 3)
+                @test values[i + 1] - values[i] ≈ reference(points[i + 1]) - reference(points[i])
+            end
+        end
+    end
+end

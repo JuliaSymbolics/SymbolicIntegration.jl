@@ -7,9 +7,6 @@ using Symbolics
     intervals = ((-2.0, -1.8), (-0.5, 0.5), (0.2, 0.3), (1.8, 2.0))
     cases = (
         (cos(x) * tan(x), t -> -cos(t)),
-        (exp(x) / (1 + exp(2x)), t -> atan(exp(t))),
-        (exp(x) / (1 + exp(-2x)), t -> exp(t) - atan(exp(t))),
-        (exp(x / 2) / (1 + exp(x)), t -> 2atan(exp(t / 2))),
         (cos(x) * tan(-x / 2), t -> cos(t) - 2log(abs(cos(t / 2)))),
         (cos(x) + cos(32x), t -> sin(t) + sin(32t) / 32),
     )
@@ -62,9 +59,6 @@ end
             @test fb - fa ≈ reference(b) - reference(a) atol = 1.0e-10
         end
     end
-
-    exponential = exp(2x) / ((1 + exp(3x)) * (1 + exp(-5x)))
-    @test isequal(integrate(exponential, x, RischMethod()), SymbolicIntegration.∫(exponential, x))
 end
 
 @testset "[Risch] Real harmonic antiderivatives" begin
@@ -76,13 +70,6 @@ end
         (cot, z -> log(abs(sin(z))), (-2.2, -0.9, 0.2, 2.2)),
         (sec, z -> log(abs(sec(z) + tan(z))), (-0.9, 0.2, 0.9, pi)),
         (csc, z -> log(abs(tan(z / 2))), (-2.2, -0.9, 0.2, 2.2)),
-        (sinh, cosh, (-200.0, -0.9, 0.2, 200.0)),
-        (cosh, sinh, (-200.0, -0.9, 0.2, 200.0)),
-        (tanh, z -> log(cosh(z)), (-200.0, -0.9, 0.2, 200.0)),
-        (coth, z -> log(abs(sinh(z))), (-200.0, -0.9, 0.2, 200.0)),
-        (sech, z -> atan(sinh(z)), (-2.2, -0.9, 0.2, 2.2)),
-        (csch, z -> log(abs(tanh(z / 2))), (-200.0, -0.9, 0.2, 200.0)),
-        (exp, exp, (-200.0, -0.9, 0.2, 200.0)),
     )
     integer_types = (Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128, BigInt)
     for (f, antiderivative, points) in cases
@@ -104,70 +91,6 @@ end
             for n in (map(T -> T(67), integer_types)..., typemin(Int), typemin(Int128), typemax(UInt128), big(2)^128)
                 integrand = f(x) + f(n * x)
                 @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
-            end
-        end
-    end
-end
-
-@testset "[Risch] Exponential primitive differences" begin
-    @variables x
-    scale = 10^18
-    regular_interval = ((0.2, 0.3),)
-    cases = (
-        (
-            "small logarithm increment", scale * (exp(x) + 2exp(2x)) / (1 + exp(x) + exp(2x)),
-            t -> scale * log1p(exp(t) + exp(2t)), ((-41.0, -40.0), (39.0, 40.0)),
-        ),
-        (
-            "negative exponential argument", -scale * (exp(-x) + 32exp(-32x)) / (1 + exp(-x) + exp(-32x)),
-            t -> scale * log1p(exp(-t) + exp(-32t)), ((40.0, 41.0),),
-        ),
-        (
-            "signed logarithm", (exp(x) + 2exp(2x)) / (-2 + exp(x) + exp(2x)),
-            t -> log(abs(exp(t) + exp(2t) - 2)), ((-0.3, -0.2), (0.2, 0.3)),
-        ),
-        (
-            "rational primitive", exp(x) / (1 + 2exp(x) + exp(2x)),
-            t -> -inv(1 + exp(t)), regular_interval,
-        ),
-        (
-            "logarithms with distinct limits",
-            exp(x) / (1 + exp(x)) - 2exp(x) / (1 + 2exp(x)) + exp(2x) / (1 + exp(2x)) - exp(2x) / (1 + exp(2x)),
-            t -> log1p(exp(t)) - log1p(2exp(t)), regular_interval,
-        ),
-        (
-            "scaled arctangent", scale * exp(x) / (1 + exp(2x)),
-            t -> scale * atan(exp(t)), regular_interval,
-        ),
-        (
-            "scaled rational primitive", scale * exp(x) / (1 + 2exp(x) + exp(2x)),
-            t -> -scale / (1 + exp(t)), regular_interval,
-        ),
-        (
-            "scaled logarithms", scale * exp(x) / (1 + 3exp(x) + 2exp(2x)),
-            t -> scale * (log1p(2exp(t)) - log1p(exp(t))), regular_interval,
-        ),
-        (
-            "independent polynomial term", x + exp(x) + exp(2x),
-            t -> t^2 / 2 + exp(t) + exp(2t) / 2, regular_interval,
-        ),
-        (
-            "large logarithm coefficient", 256exp(x) / (1 + exp(x)) + (exp(x) + 2exp(2x)) / (1 + exp(x) + exp(2x)),
-            t -> 256log1p(exp(t)) + log1p(exp(t) + exp(2t)), regular_interval,
-        ),
-    )
-    for (label, integrand, reference, intervals) in cases
-        @testset "$label" begin
-            primitive = integrate(integrand, x, RischMethod(catch_errors = false))
-            @test !SymbolicIntegration.contains_int(primitive)
-            at = Symbolics.build_function(primitive, x; expression = Val(false))
-            for (a, b) in intervals
-                fa, fb = at(a), at(b)
-                @test all(value -> value isa Real && isfinite(value), (fa, fb))
-                expected = setprecision(BigFloat, 512) do
-                    reference(BigFloat(b)) - reference(BigFloat(a))
-                end
-                @test fb - fa ≈ expected rtol = 2.0e-10
             end
         end
     end

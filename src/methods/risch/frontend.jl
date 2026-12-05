@@ -284,52 +284,9 @@ function subst_harmonic_term(term, subs)
     return subst_tower(term, subs)
 end
 
-function scaled_exponential_terms(p, a, subs)
-    hi = degree(p)
-    lo = findfirst(k -> !iszero(coeff(p, k)), 0:hi) - 1
-    positive = max(a, zero(a))
-    negative = a - positive
-    # Factor out the dominant power at either end of the positive exponential axis.
-    terms = [
-        subst_tower(coeff(p, k), subs, 1) * exp((k - hi) * positive + (k - lo) * negative)
-            for k in lo:hi
-    ]
-    return terms, hi * positive + lo * negative
-end
-
-function scaled_exponential_logarithm(terms, a)
-    logabs = log(abs(sum(terms)))
-    length(terms) == 1 && return logabs
-    nonnegative = a >= zero(a)
-    dominant = ifelse(nonnegative, last(terms), first(terms))
-    remainder = sum(@view(terms[2:(end - 1)]); init = 0) +
-        ifelse(nonnegative, first(terms), last(terms))
-    relative = remainder / dominant
-    nearby = abs(relative) <= 1 // 2
-    return ifelse(nearby, log(abs(dominant)) + log1p(ifelse(nearby, relative, 0)), logabs)
-end
-
-function subst_exponential_primitive(term, a, subs)
-    iszero(term.arg) && return zero(a)
-    height(parent(term.arg)) < 2 && return subst_harmonic_term(term, subs)
-    if term isa IdTerm
-        p, pshift = scaled_exponential_terms(numerator(term.arg), a, subs)
-        q, qshift = scaled_exponential_terms(denominator(term.arg), a, subs)
-        return exp(pshift - qshift) * sum(p) / sum(q)
-    elseif term.op == log
-        p, shift = scaled_exponential_terms(term.arg, a, subs)
-        return subst_tower(term.coeff, subs) * (shift + scaled_exponential_logarithm(p, a))
-    end
-    return subst_harmonic_term(term, subs)
-end
-
-function subst_harmonic_primitive(terms, subs, D)
+function subst_tangent_primitive(terms, subs, D)
     result = zero(first(subs))
     angle = arguments(subs[2])[1]
-    if operation(subs[2]) == exp
-        return sum(term -> subst_exponential_primitive(term, angle, subs), terms; init = result)
-    end
-
     sine, cosine = sin(angle), cos(angle)
     chart_residue = zero(constant_field(D))
     for term in terms
@@ -340,9 +297,15 @@ function subst_harmonic_primitive(terms, subs, D)
             p, q = numerator(term.arg), denominator(term.arg)
             all(c -> isconstant(c, BaseDerivation(D)), Iterators.flatten((coefficients(p), coefficients(q)))) ||
                 throw(NotImplementedError("commensurate tangent antiderivative has variable coefficients"))
-            d = max(degree(p), degree(q))
-            result += homogenize_tangent(p, d, sine, cosine, subs) /
-                homogenize_tangent(q, d, sine, cosine, subs)
+            d = degree(q)
+            if d > 0 && iseven(d) && q == leading_coefficient(q) * (1 + gen(parent(q))^2)^(d ÷ 2)
+                # Cancel powers of 1 + tan(angle)^2 exactly in the Fourier basis.
+                result += tan2sincos(term.arg, angle, subs, 2)
+            else
+                d = max(degree(p), d)
+                result += homogenize_tangent(p, d, sine, cosine, subs) /
+                    homogenize_tangent(q, d, sine, cosine, subs)
+            end
         elseif term.op == log
             p = term.arg
             all(c -> isconstant(c, BaseDerivation(D)), coefficients(p)) ||
@@ -363,9 +326,18 @@ end
 
 struct UpdatedArgList <: Exception end
 
+function contains_exponential(f)
+    return iscall(f) && (
+        operation(f) in (exp, sinh, cosh, csch, sech, tanh, coth) ||
+            any(contains_exponential, arguments(f))
+    )
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
-    tanArgs = Tuple{typeof(x), Bool}[]
-    expArgs = similar(tanArgs)
+    combine_tangents = !contains_exponential(f)
+    generators = combine_tangents ? Tuple{typeof(x), Bool}[] : Any[]
+    tanArgs = (; combine = combine_tangents, generators)
+    expArgs = []
     restart = true
     while restart
         funs = Any[x]
@@ -373,7 +345,7 @@ function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
         args = Any[x]
         try
             p = analyze_expr(f, funs, vars, args, tanArgs, expArgs)
-            commensurate = any(last, tanArgs) || any(last, expArgs)
+            commensurate = combine_tangents && any(last, generators)
             return p, funs, vars, args, commensurate
         catch e
             if e isa UpdatedArgList
@@ -388,7 +360,7 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs::Vector, expArgs::Vector
+        args::Vector, tanArgs, expArgs::Vector
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -421,14 +393,54 @@ function analyze_expr(
             throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
         end
         throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
-    elseif op == exp || op == tan
+    elseif op == exp
+        # Handle exp function
         a = arguments(f)[1]
-        generator, n = harmonic_argument(a, op == exp ? expArgs : tanArgs)
+        i = findfirst(x -> is_rational_multiple(a, x), expArgs)
+        n = 1
+        if i === nothing
+            push!(expArgs, a)
+        else
+            n = rational_multiple(a, expArgs[i])
+            if !isone(denominator(n)) # n not an integer
+                expArgs[i] = 1 // denominator(n) * expArgs[i]
+                throw(UpdatedArgList())
+            end
+            n = numerator(n)
+        end
         if n != 1
-            f_new = op == exp ? exp(generator)^n : tan_nx(n, generator)
+            f_new = exp(expArgs[i])^n
             return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
         end
-        f = op(generator)
+        # Continue to general function handling below
+    elseif op == tan && !tanArgs.combine
+        # Handle tan function
+        a = arguments(f)[1]
+        generators = tanArgs.generators
+        i = findfirst(x -> is_rational_multiple(a, x), generators)
+        n = 1
+        if i === nothing
+            push!(generators, a)
+        else
+            n = rational_multiple(a, generators[i])
+            if !isone(denominator(n)) # n not an integer
+                generators[i] = 1 // denominator(n) * generators[i]
+                throw(UpdatedArgList())
+            end
+            n = numerator(n)
+        end
+        if n != 1
+            f_new = tan_nx(n, generators[i])
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        end
+        # Continue to general function handling below
+    elseif op == tan
+        generator, n = tangent_generator(arguments(f)[1], tanArgs.generators)
+        if n != 1
+            f_new = tan_nx(n, generator, Int64(n))
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        end
+        f = tan(generator)
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
@@ -456,19 +468,19 @@ function analyze_expr(
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     elseif op == sin # transform to half angle format
-        t = tan(divide_harmonic_argument(arguments(f)[1], 2))
+        t = tan(tangent_half_angle(arguments(f)[1], tanArgs.combine))
         f_new = 2 * t / (1 + t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     elseif op == cos
-        t = tan(divide_harmonic_argument(arguments(f)[1], 2))
+        t = tan(tangent_half_angle(arguments(f)[1], tanArgs.combine))
         f_new = (1 - t^2) / (1 + t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     elseif op == csc # 1/sin
-        t = tan(divide_harmonic_argument(arguments(f)[1], 2))
+        t = tan(tangent_half_angle(arguments(f)[1], tanArgs.combine))
         f_new = 1 // 2 * (1 + t^2) / t
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     elseif op == sec # 1/cos
-        t = tan(divide_harmonic_argument(arguments(f)[1], 2))
+        t = tan(tangent_half_angle(arguments(f)[1], tanArgs.combine))
         f_new = (1 + t^2) / (1 - t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     elseif op == cot
@@ -494,7 +506,7 @@ function analyze_expr(
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector)
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector)
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -520,41 +532,65 @@ end
 #     exp(p2*log(p1))
 # end
 
+function rational_multiple(a, b)
+    q = SymbolicUtils.simplify(a / b)
+    q isa Integer || q isa Rational || error("not a rational multiple")
+    return q
+end
+
+is_rational_multiple(a, b) = try
+    rational_multiple(a, b)
+    true
+catch
+    false
+end
+
 function rational_argument_scale(a)
     if SymbolicUtils.ismul(a)
         factors = arguments(a)
         scale = SymbolicUtils.unwrap_const(first(factors))
         if scale isa Union{Integer, Rational}
-            return big(scale), prod(Iterators.drop(factors, 1))
+            return scale, prod(Iterators.drop(factors, 1))
         end
     end
-    return big(1), a
+    return 1, a
 end
 
-function rational_multiple(a, b)
+function tangent_ratio(a, b)
     scale_a, a = rational_argument_scale(a)
     scale_b, b = rational_argument_scale(b)
-    isequal(a, b) && return scale_a // scale_b
+    scale = big(scale_a) // big(scale_b)
+    isequal(a, b) && return scale
     q = SymbolicUtils.unwrap_const(SymbolicUtils.simplify(a / b))
-    return q isa Union{Integer, Rational} ? (scale_a // scale_b) * q : nothing
+    return q isa Union{Integer, Rational} ? scale * q : nothing
 end
 
-function divide_harmonic_argument(a, d)
+function divide_harmonic_argument(a, d::Int)
     scale, arg = rational_argument_scale(a)
-    return (scale // d) * arg
+    quotient = try
+        Rational{Int}(scale) // d
+    catch e
+        e isa Union{OverflowError, InexactError} || rethrow()
+        wide = big(scale) // d
+        n, den = numerator(wide), denominator(wide)
+        typemin(Int) <= n <= typemax(Int) && den <= typemax(Int) ? Int(n) // Int(den) : wide
+    end
+    return quotient * arg
 end
 
-function harmonic_argument(a, generators)
+tangent_half_angle(a, combine::Bool) = combine ? divide_harmonic_argument(a, 2) : 1 // 2 * a
+
+function tangent_generator(a, generators)
     for (i, (b, _)) in pairs(generators)
         isequal(a, b) && return b, 1
-        q = rational_multiple(a, b)
+        q = tangent_ratio(a, b)
         isnothing(q) && continue
         n, d = numerator(q), denominator(q)
         # Harmonic orders bound the size of the polynomials passed to Risch.
         (-64 <= n <= 64 && d <= 64) ||
             throw(NotImplementedError("commensurate harmonic order exceeds 64"))
         if !isone(d)
-            generators[i] = (divide_harmonic_argument(b, d), true)
+            generators[i] = (divide_harmonic_argument(b, Int(d)), true)
             throw(UpdatedArgList())
         end
         generators[i] = (b, true)
@@ -564,19 +600,20 @@ function harmonic_argument(a, generators)
     return a, 1
 end
 
-function tan_nx(n::Int, x)
+function tan_nx(n::Int, x, coefficient_order = n)
     sign_n = sign(n)
     n = abs(n)
+    coefficient_order = abs(coefficient_order)
     a = zero(x)
     s = +1
     for k in 1:2:n
-        a += s * binomial(big(n), k) * tan(x)^k
+        a += s * binomial(coefficient_order, k) * tan(x)^k
         s = -s
     end
     b = zero(x)
     s = +1
     for k in 0:2:n
-        b += s * binomial(big(n), k) * tan(x)^k
+        b += s * binomial(coefficient_order, k) * tan(x)^k
         s = -s
     end
     return sign_n * a / b
@@ -777,7 +814,7 @@ function integrate_risch(
             g, r, ρ = Integrate(p, D)
             if commensurate
                 ρ > 0 || throw(NotImplementedError("commensurate integration did not find a complete antiderivative"))
-                return subst_harmonic_primitive(g, funs, D)
+                return subst_tangent_primitive(g, funs, D)
             end
             g = subst_tower(g, funs)
             if SymbolicUtils.isadd(g)
