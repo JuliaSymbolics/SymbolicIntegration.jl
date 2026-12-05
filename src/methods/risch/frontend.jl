@@ -743,31 +743,69 @@ function substitute_euler(p::PolyRingElem, u)
     return sum((euler_coefficient(c) * u^(i - 1) for (i, c) in enumerate(coefficients(p))); init = 0)
 end
 
-function substitute_euler(f::FracElem, u)
-    return substitute_euler(numerator(f), u) / substitute_euler(denominator(f), u)
-end
-
-substitute_euler(t::IdTerm, u) = substitute_euler(t.arg, u)
-
-function substitute_euler(t::FunctionTerm, u)
-    p = t.arg
-    if t.op === log && degree(p) == 2
-        a, b, c = coeff(p, 2), coeff(p, 1), coeff(p, 0)
+function euler_factors(p::PolyRingElem, u, candidate_roots)
+    d = degree(p)
+    d <= 0 && return Tuple{typeof(u), Int}[]
+    a = leading_coefficient(p)
+    if d == 1
+        return [(u + euler_coefficient(divexact(coeff(p, 0), a)), 1)]
+    elseif d == 2
+        b, c = coeff(p, 1), coeff(p, 0)
         center = divexact(-b, 2a)
-        vertex = c + divexact(b * center, 2)
-        if a * vertex > 0
-            return euler_coefficient(t.coeff) * log(
-                abs(euler_coefficient(a) * (u - euler_coefficient(center))^2 + euler_coefficient(vertex))
-            )
+        vertex = divexact(c + divexact(b * center, 2), a)
+        if vertex > 0
+            return [((u - euler_coefficient(center))^2 + euler_coefficient(vertex), 1)]
         end
     end
-    arg = substitute_euler(p, u)
-    return euler_coefficient(t.coeff) * t.op(t.op === log ? abs(arg) : arg)
+
+    squarefree_parts = Squarefree(p)
+    remaining_degree = d
+    factors = Tuple{typeof(u), Int}[]
+    for root in candidate_roots()
+        center, height = real(root), imag(root)
+        height < 0 && continue
+        multiplicity = findfirst(part -> iszero(part(root)), squarefree_parts)
+        multiplicity === nothing && continue
+        shifted = u - euler_coefficient(center)
+        arg = iszero(height) ? shifted : shifted^2 + euler_coefficient(height^2)
+        push!(factors, (arg, multiplicity))
+        remaining_degree -= iszero(height) ? multiplicity : 2multiplicity
+        iszero(remaining_degree) && return factors
+    end
+    throw(AlgorithmFailedError("Euler polynomial factors are incomplete"))
+end
+
+substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
+
+function substitute_euler(f::FracElem, u, denominator_roots)
+    p, q = numerator(f), denominator(f)
+    scale = euler_coefficient(divexact(leading_coefficient(p), leading_coefficient(q)))
+    product(factors) = prod((factor^power for (factor, power) in factors); init = 1)
+    num = product(euler_factors(p, u, () -> distinct_euler_roots(p)))
+    den = product(euler_factors(q, u, denominator_roots))
+    return scale * num / den
+end
+
+substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
+
+function substitute_euler(t::FunctionTerm, u, denominator_roots)
+    p = t.arg
+    if t.op === log
+        # Monic factors contribute the same increment, including at a branch anchor.
+        factors = euler_factors(p, u, denominator_roots)
+        return euler_coefficient(t.coeff) * sum((power * log(abs(factor)) for (factor, power) in factors); init = 0)
+    end
+    return euler_coefficient(t.coeff) * t.op(substitute_euler(p, u))
 end
 
 function euler_primitive(rational, u)
     terms = IntegrateRationalFunction(rational; pair_conjugates = true)
-    return sum(t -> substitute_euler(t, u), terms; init = 0)
+    roots = nothing
+    function denominator_roots()
+        roots === nothing && (roots = distinct_euler_roots(denominator(rational)))
+        return roots
+    end
+    return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
 function integrate_square_radicand(integrand, u, center, shifted, scale)

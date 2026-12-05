@@ -173,3 +173,86 @@ end
         end
     end
 end
+
+@testset "Euler primitive derivatives and increments" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    derivative(f) = Symbolics.expand_derivatives(Differential(x)(f))
+
+    function check_primitive(f, points, integrand, increment; rtol)
+        primitive = integrate(f, x, RischMethod())
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+        dprimitive = derivative(primitive)
+        a, b = points
+        setprecision(512) do
+            for t in points
+                expected = integrand(BigFloat(t))
+                # Symmetric factors can leave roundoff when their derivatives cancel.
+                atol = iszero(expected) ? eps(Float64) : 0
+                @test isapprox(value_at(dprimitive, t), expected; rtol, atol)
+            end
+            fa, fb = value_at(primitive, a), value_at(primitive, b)
+            @test all(t -> t isa Real && isfinite(t), (fa, fb))
+            @test isapprox(fb - fa, increment(BigFloat(a), BigFloat(b)); rtol)
+        end
+    end
+
+    @testset "Grouped logarithms" begin
+        s = sqrt(1 + x^2)
+        parameter(t) = t + sqrt(1 + t^2)
+        for (a, center, width, step, power) in (
+                (0.75, 2, 1 // 10^16, 1.0e-4, 4),
+                (-0.75, 1 // 2, 1 // 10^20, 5.0e-5, 4),
+                (-0.75, 1 // 2, 1 // 10^24, 3.0e-4, 6),
+            )
+            @testset "center=$center, power=$power" begin
+                k = x + s - center
+                f = (1 + x / s) * power * k^(power - 1) / (k^power + width)
+                integrand(t) = (1 + t / sqrt(1 + t^2)) * power * (parameter(t) - center)^(power - 1) /
+                    ((parameter(t) - center)^power + width)
+                log_ratio(t) = log1p((parameter(t) - center)^power / width)
+                check_primitive(f, (a, a + step), integrand, (l, r) -> log_ratio(r) - log_ratio(l); rtol = 1.0e-6)
+            end
+        end
+    end
+
+    @testset "Rational terms at repeated roots" begin
+        for (scale, center, width, step, power) in (
+                    (1, 3, 1 // 10^16, 1.0e-8, 2),
+                    (2, 5, 1 // 10^12, 5.0e-7, 2),
+                    (1, 3, 1 // 10^16, 1.0e-4, 4),
+                ), side in (-1, 1)
+            @testset "scale=$scale, power=$power, side=$side" begin
+                q = sqrt(scale^2 * x^2) - center
+                f = power * q^(power - 1) / (q^power + width)^2
+                q_at(t) = scale * abs(t) - center
+                p_at(t) = q_at(t)^power + width
+                integrand(t) = power * q_at(t)^(power - 1) / p_at(t)^2
+                increment(l, r) = (inv(p_at(l)) - inv(p_at(r))) / (side * scale)
+                a = side * center / scale
+                check_primitive(f, minmax(a, a + side * step), integrand, increment; rtol = 1.0e-6)
+            end
+        end
+    end
+
+    @testset "Algebraic residues counted once" begin
+        function simpson(f, a, b)
+            n = 512
+            h = (b - a) / n
+            return h / 3 * (f(a) + f(b) + sum(i -> (isodd(i) ? 4 : 2) * f(a + i * h), 1:(n - 1)))
+        end
+        for (radicand, multiplier, denominator, intervals) in (
+                (t -> 1 + 2t^2, t -> 1, t -> 1 + t, ((-2.5, -2.1), (0.31, 0.57))),
+                (t -> 1 + 3t^2, t -> 1, t -> 2 + t, ((-3.5, -3.1), (0.31, 0.57))),
+                (t -> 3 + 2t + 5t^2, t -> 2 + 5t + t^2, t -> 1 + 4t - 7t^2, ((-1.5, -1.25), (1.25, 1.5))),
+            )
+            integrand(t) = multiplier(t) * sqrt(radicand(t)) / denominator(t)
+            f = integrand(x)
+            for points in intervals
+                @testset "interval=$points" begin
+                    check_primitive(f, points, integrand, (a, b) -> simpson(integrand, a, b); rtol = 1.0e-10)
+                end
+            end
+        end
+    end
+end

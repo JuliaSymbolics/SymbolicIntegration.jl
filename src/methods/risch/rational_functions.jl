@@ -237,9 +237,33 @@ function eval_paired_logs(t::SumOfLogTerms, as, QQBar, var)
     return result
 end
 
+function distinct_euler_roots(p::PolyRingElem{QQFieldElem})
+    return unique!(roots(algebraic_closure(Nemo.QQ), p))
+end
+
+function distinct_euler_roots(p::PolyRingElem{QQBarFieldElem})
+    # The Euler coefficients belong to a single field of degree at most two.
+    conjugate = map_coefficients(p) do c
+        degree(c) == 1 && return c
+        degree(c) == 2 || throw(AlgorithmFailedError("Euler polynomial has a nonquadratic coefficient"))
+        return sum(conjugates(c)) - c
+    end
+    norm = p == conjugate ? p : p * conjugate
+    all(c -> degree(c) == 1, coefficients(norm)) ||
+        throw(AlgorithmFailedError("Euler polynomial has no rational norm"))
+    rational = map_coefficients(c -> Nemo.QQ(Rational{BigInt}(c)), norm)
+    return filter!(r -> iszero(p(r)), distinct_euler_roots(rational))
+end
+
 function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool = false)
     var = string(symbols(parent(t.S))[1])
     F = base_ring(t.R)
+    if real_output && pair_conjugates
+        as = distinct_euler_roots(t.R)
+        length(as) == degree(t.R) || throw(AlgorithmFailedError("Euler residue roots are incomplete"))
+        return eval_paired_logs(t, as, algebraic_closure(Nemo.QQ), var)
+    end
+
     as = roots(t.R)
     all_roots = length(as) == degree(t.R)
     if all_roots && (!pair_conjugates || F === Nemo.QQ || all(isreal, as))
@@ -255,7 +279,6 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true, pair_conjugates::Bool 
     # Find all roots including complex ones using the proper Nemo.jl API
     QQBar = algebraic_closure(Nemo.QQ)
     as = all_roots ? as : roots(QQBar, t.R)
-    real_output && pair_conjugates && return eval_paired_logs(t, as, QQBar, var)
 
     us = real.(as)
     vs = imag.(as)
