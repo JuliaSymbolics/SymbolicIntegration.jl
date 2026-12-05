@@ -155,6 +155,26 @@ setting of `use_algebraic_closure`.
 integrate(x * sqrt(1 + 3x), x, RischMethod())
 ```
 
+For a cosine of a single square root with rational affine coefficients,
+`RischMethod` sends the transformed integrand to the full Risch solver.
+For products using the powers `1//2` and `3//2` of the same affine
+radicand, the slope and intercept may be rational numbers or individual
+symbols. The transformed integrand must be a polynomial in the new
+variable of degree at most six. A zero slope gives a constant radicand
+and an ordinary polynomial integral in `x`.
+
+```julia
+@variables x a b A B
+integrate(cos(sqrt(x)), x, RischMethod())
+integrate((a + b*x)^(3//2) * (A + B*x), x, RischMethod())
+```
+
+These results retain their exact formulas for evaluation with extra
+precision at numeric arguments. This keeps the trigonometric phase
+accurate at large arguments and avoids intermediate overflow in the
+polynomial case. Symbolics can differentiate the result with respect to
+the integration variable.
+
 When any denominator is even, use the antiderivative on real intervals with
 `a*x + b > 0`. With only odd denominators, powers are interpreted using the
 real odd root, including where `a*x + b < 0`. These formulas are valid on
