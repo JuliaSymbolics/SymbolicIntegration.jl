@@ -102,3 +102,112 @@ end
         end
     end
 end
+@testset "[Risch] Stable harmonic primitive differences" begin
+    @variables x
+    scale = 10^18
+    tiny = (1.0e-9, 2.0e-9)
+    tiny_linear = (1.0e-18, 2.0e-18)
+    wide_scale = big(10)^350
+    cases = (
+        (
+            "exponential logarithm", scale * (exp(x) + 2exp(2x)) / (1 + exp(x) + exp(2x)),
+            t -> scale * log1p(exp(t) + exp(2t)), ((-41.0, -40.0), tiny_linear, (39.0, 40.0)),
+        ),
+        (
+            "exponential logarithm beyond the Float64 exponential range",
+            wide_scale * (exp(x) + 2exp(2x)) / (1 + exp(x) + exp(2x)),
+            t -> wide_scale * log1p(exp(t) + exp(2t)), ((-806.0, -805.0), (0.0, 0.2), (39.0, 40.0)),
+        ),
+        (
+            "cancelling exponential logarithms",
+            big(scale)^2 * exp(2x) * (2 + exp(x)) / ((1 + exp(x)) * (1 + exp(x) + exp(2x))),
+            t -> big(scale)^2 * log1p(exp(2t) / (1 + exp(t))), ((-41.0, -40.0), (0.0, 0.2), (39.0, 40.0)),
+        ),
+        (
+            "signed exponential logarithm", (exp(x) + 2exp(2x)) / (-2 + exp(x) + exp(2x)),
+            t -> log(abs(expm1(t) + expm1(2t))), ((-41.0, -40.0), tiny, (39.0, 40.0)),
+        ),
+        (
+            "negative exponential harmonic", -scale * (exp(-x) + 32exp(-32x)) / (1 + exp(-x) + exp(-32x)),
+            t -> scale * log1p(exp(-t) + exp(-32t)), ((-40.0, -39.0), (0.0, 0.2), (40.0, 41.0)),
+        ),
+        (
+            "exponential powers", scale * (32exp(32x) - exp(x)),
+            t -> scale * (exp(32t) - exp(t)), ((-41.0, -40.0), tiny_linear, (19.0, 20.0)),
+        ),
+        (
+            "hyperbolic logarithms in the tails",
+            scale * (coth(x) - tanh(x) + 2coth(2x) - 2tanh(2x)),
+            t -> scale * (log(abs(tanh(t))) + log(abs(tanh(2t)))),
+            ((-22.0, -21.0), (0.2, 0.3), (21.0, 22.0)),
+        ),
+        (
+            "hyperbolic logarithms at the origin", scale * (tanh(x) + tanh(2x)),
+            t -> scale * (log(cosh(t)) + log(cosh(2t)) / 2),
+            ((-41.0, -40.0), tiny, (40.0, 41.0)),
+        ),
+        (
+            "trigonometric logarithms", scale * (tan(x) + tan(2x)),
+            t -> -scale * (log(abs(cos(t))) + log(abs(cos(2t))) / 2),
+            ((-40.0, -39.99), tiny, (39.99, 40.0)),
+        ),
+        (
+            "cancelling trigonometric logarithms", big(scale)^2 * (tan(x) - tan(2x) / 2),
+            t -> big(scale)^2 * (-log(abs(cos(t))) + log(abs(cos(2t))) / 4),
+            ((-40.0, -39.99), tiny, (39.99, 40.0)),
+        ),
+        (
+            "hyperbolic powers", scale * (cosh(x) - cosh(2x)),
+            t -> scale * (sinh(t) - sinh(2t) / 2),
+            ((-41.0, -40.0), (1.0e-6, 2.0e-6), (40.0, 41.0)),
+        ),
+        (
+            "trigonometric powers", scale * (sin(x) + sin(-2x)),
+            t -> scale * (cos(2t) / 2 - cos(t)),
+            ((-40.0, -39.99), tiny, (39.99, 40.0)),
+        ),
+        (
+            "large trigonometric harmonic", cos(x) + cos(32x),
+            t -> sin(t) + sin(32t) / 32, ((-40.0, -39.99), (1.55, 1.57), (39.99, 40.0)),
+        ),
+        (
+            "exponential arctangent", exp(x) / (1 + exp(2x)),
+            t -> atan(exp(t)), ((-41.0, -40.0), tiny_linear, (40.0, 41.0)),
+        ),
+        (
+            "hyperbolic arctangents", sech(x) + sech(-2x),
+            t -> 2atan(exp(t)) + atan(exp(2t)), ((-41.0, -40.0), tiny_linear, (40.0, 41.0)),
+        ),
+    )
+    for (label, integrand, reference, windows) in cases
+        @testset "$label" begin
+            result = integrate(integrand, x, RischMethod())
+            @test !SymbolicIntegration.contains_int(result)
+            if !SymbolicIntegration.contains_int(result)
+                at = Symbolics.build_function(result, x; expression = Val(false))
+                for T in (Float64, BigFloat), (lo, hi) in windows
+                    a, b = T(lo), T(hi)
+                    expected = setprecision(BigFloat, 512) do
+                        reference(BigFloat(b)) - reference(BigFloat(a))
+                    end
+                    actual = at(b) - at(a)
+                    @test isfinite(actual)
+                    @test isapprox(actual, expected; rtol = T === Float64 ? 2.0e-10 : big"1e-55")
+                end
+            end
+        end
+    end
+end
+
+@testset "[Risch] Harmonic primitive fallback on plateaus" begin
+    @variables x
+    scale = 10^18
+    for integrand in (
+            scale * exp(x) / (1 + exp(2x)),
+            scale * exp(x) / (1 + 2exp(x) + exp(2x)),
+            scale * exp(x) / (1 + 3exp(x) + 2exp(2x)),
+        )
+        @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+    end
+end
