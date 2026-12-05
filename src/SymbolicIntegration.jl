@@ -44,7 +44,7 @@ module SymbolicIntegration
     using SpecialFunctions: SpecialFunctions
     using SymbolicUtils: SymbolicUtils, @rule, @syms, arguments, expand, iscall,
         operation, simplify, substitute, unwrap_const
-    using Symbolics: Symbolics, @register_symbolic, @variables, Num
+    using Symbolics: Symbolics, @register_derivative, @register_symbolic, @variables, Num
     using PrecompileTools: @compile_workload, @setup_workload
     using TermInterface: maketerm, metadata
 

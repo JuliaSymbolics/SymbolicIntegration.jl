@@ -452,7 +452,7 @@ sumsimpler(u, v) = simpler(u + v, u) && !eq(u + v, u) && !eq(v, 0)
 # If u is free of inverse, calculus and hypergeometric functions involving x, returns true; else it returns False
 const inverse_functions = [
     asin, acos, atan, acot, asec, acsc,
-    asinh, acosh, atanh, acoth, asech, acsch,
+    asinh, acosh, atanh, real_atanh, acoth, asech, acsch,
     HypergeometricFunctions._₂F₁, appell_f1,
 ]
 function contains_inverse_function(expr, x)
