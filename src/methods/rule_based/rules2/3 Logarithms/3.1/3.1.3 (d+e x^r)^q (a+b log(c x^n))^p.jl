@@ -169,13 +169,19 @@ file_rules = [
         :(((~d) + (~!e) * (~x)^(~!r))^(~!q) * ((~!a) + (~!b) * log((~!c) * (~x)^(~!n)))) => :(
             !contains_var((~a), (~b), (~c), (~d), (~e), (~n), (~q), (~r), (~x)) &&
                 ext_isinteger(2 * (~q)) &&
-                ext_isinteger((~r)) &&
-                eq((~r), 1) &&
-                ext_isinteger((~q) - 1 / 2) ||
-                eq((~r), 2) &&
-                eq((~q), -1) ||
-                !contains_inverse_function((~u), (~x)) ?
-                dist(((~a) + (~b) * log((~c) * (~x)^(~n))), ∫(((~d) + (~e) * (~x)^(~r))^(~q), (~x)), (~x)) - (~b) * (~n) * ∫(simp(∫(((~d) + (~e) * (~x)^(~r))^(~q), (~x)) ⨸ (~x), (~x)), (~x)) : nothing
+                ext_isinteger((~r)) ?
+                let
+                    u = repeated_prewalk(∫(((~d) + (~e) * (~x)^(~r))^(~q), (~x)))
+                    if !contains_int(u) && (
+                            (eq((~r), 1) && ext_isinteger((~q) - 1 // 2)) ||
+                            (eq((~r), 2) && eq((~q), -1)) ||
+                            !contains_inverse_function(u, (~x))
+                        )
+                        dist((~a) + (~b) * log((~c) * (~x)^(~n)), u, (~x)) - (~b) * (~n) * ∫(simp(u ⨸ (~x), (~x)), (~x))
+                else
+                        nothing
+                end
+            end : nothing
         ),
     )
 
