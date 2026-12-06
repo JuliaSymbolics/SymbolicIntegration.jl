@@ -293,6 +293,7 @@ function exact_tangent_integrand(f, x, angle, xR, t)
     f = SymbolicUtils.unwrap_const(f)
     f isa Union{Integer, Rational} && return Nemo.QQ(f) * one(t)
     isequal(f, x) && return xR
+    iscall(f) || throw(NotImplementedError("commensurate integrand has an inexact coefficient"))
     op = operation(f)
     as = map(SymbolicUtils.unwrap_const, arguments(f))
     recurse(a) = exact_tangent_integrand(a, x, angle, xR, t)
@@ -333,9 +334,11 @@ function check_tangent_poles(den, t)
     return
 end
 
-# Refuses increments of one order that cancel between terms by more than a factor of 16.
-function check_tangent_increments(increments)
-    sum(abs, increments; init = Nemo.QQ(0)) <= 16 * abs(sum(increments; init = Nemo.QQ(0))) ||
+# Refuses increments of one order that cancel between terms by more than a factor of 16,
+# unless the primitive's `value` at that point is itself that large.
+function check_tangent_increments(increments, value = Nemo.QQ(0))
+    total = abs(sum(increments; init = Nemo.QQ(0)))
+    sum(abs, increments; init = Nemo.QQ(0)) <= 16 * max(total, abs(value)) ||
         throw(NotImplementedError("commensurate tangent antiderivative has cancelling terms"))
     return
 end
@@ -353,13 +356,13 @@ function subst_tangent_primitive(terms, subs, D)
         u = tan(k * angle)
         return ifelse(abs(u) < 1, -log1p(u^2) / 2, log(abs(cos(k * angle))))
     end
-    # Taylor coefficients at θ = 0: (j, c) for c * θ from sin(2j * θ), and c for
-    # c * θ^2 from the terms even in θ.
-    first_order = Tuple{Int, Nemo.QQFieldElem}[]
+    # Taylor coefficients at θ = 0 of θ and of θ^2.
+    first_order = Nemo.QQFieldElem[]
     second_order = Nemo.QQFieldElem[]
-    # gcd of the harmonics j, and whether a term is nonzero at θ = π / 2period.
-    period = 0
-    offset = false
+    # The values of the harmonic terms and their derivatives at θ = π / 2period,
+    # where `period` is the gcd of the harmonics.
+    chart_values = Nemo.QQFieldElem[]
+    chart_slopes = Nemo.QQFieldElem[]
     rationals = []
     chart_residue = zero(constant_field(D))
     for term in terms
@@ -380,7 +383,6 @@ function subst_tangent_primitive(terms, subs, D)
                 c = subst_tower(term.coeff, subs)
                 result += c * log_abs_cos(k)
                 push!(second_order, -k^2 * rational(term.coeff) // 2)
-                period = 1
             end
             chart_residue += degree(p) * term.coeff
         else
@@ -398,13 +400,17 @@ function subst_tangent_primitive(terms, subs, D)
             # The denominator of a trigonometric polynomial is the constant rs[1].
             ps, qs, rs, _ = tan_fourier_coefficients(f)
             harmonics = [(j, -2 * ps[j + 1] // rs[1], qs[j + 1] // rs[1]) for j in 1:(length(ps) - 1)]
-            period = reduce(gcd, [j for (j, a, b) in harmonics if !iszero(a) || !iszero(b)]; init = period)
+            filter!(((_, a, b),) -> !iszero(a) || !iszero(b), harmonics)
+            period = reduce(gcd, first.(harmonics); init = 0)
             for (j, a, b) in harmonics
                 result += subst_tower(a, subs, 1) * sin(j * angle)^2 +
                     subst_tower(b, subs, 1) * sin(2j * angle)
-                push!(first_order, (j, 2j * rational(b)))
+                slope = 2j * rational(b)
+                push!(first_order, slope)
                 push!(second_order, j^2 * rational(a))
-                offset |= !iszero(a) && isodd(j ÷ period)
+                odd = isodd(j ÷ period)
+                odd && push!(chart_values, rational(a))
+                push!(chart_slopes, odd ? -slope : slope)
             end
         end
     end
@@ -413,13 +419,11 @@ function subst_tangent_primitive(terms, subs, D)
         result -= subst_tower(chart_residue, subs) * log_abs_cos(1)
         push!(second_order, rational(chart_residue) // 2)
     end
-    # Increments that cancel where every term vanishes lose the primitive's digits:
-    # at θ = 0, and at θ = π / 2period unless a term is nonzero there.
-    check_tangent_increments(last.(first_order))
+    # Terms that cancel at θ = 0 or θ = π / 2period lose the primitive's digits there.
+    check_tangent_increments(first_order)
     check_tangent_increments(second_order)
-    if iszero(chart_residue) && !offset && period > 0
-        check_tangent_increments([isodd(j ÷ period) ? -c : c for (j, c) in first_order])
-    end
+    check_tangent_increments(chart_values)
+    check_tangent_increments(chart_slopes, sum(chart_values; init = Nemo.QQ(0)))
     return result
 end
 

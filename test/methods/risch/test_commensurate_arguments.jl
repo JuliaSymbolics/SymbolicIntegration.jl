@@ -50,6 +50,18 @@ end
         10^16 * (sin(x) - sin(2x) / 2) + cos(x),
         cos(x) + cos(2x),
         cos(x) + cos(32x),
+        # The terms of these primitives cancel at θ = π / 2period: their values, their
+        # derivatives next to a small value, with a logarithm, and where only the
+        # harmonic terms have period π / 2.
+        10^16 * sin(x) - 3 * 10^16 * sin(3x) + sin(2x),
+        sin(x) - 3sin(3x) + sin(2x),
+        10^16 * cos(x) + 10^16 * cos(2x) + sin(x),
+        10^16 * sin(x) - 3 * 10^16 * sin(3x) + tan(x),
+        10^16 * sin(2x) - 3 * 10^16 * sin(6x) + tan(x),
+        # Floating-point coefficients are not exact.
+        0.5 * sin(x) + sin(2x),
+        0.5 * tan(x) + tan(2x),
+        0.5 * cos(x) * tan(x),
         # These integrands cancel to zero or divide by zero.
         sin(x) + sin(-x),
         cos(x) * (tan(x) + tan(-x)),
@@ -202,9 +214,29 @@ end
     end
 end
 
-# Points near zeros, near the poles of the logarithms and near |tan(kθ)| = 1;
-# the points near zero keep every term above floatmin(Float16).
-@testset "[Risch] Commensurate primitives in every float type" begin
+# Terms take values at x = π that do not cancel, or outweigh the derivatives that do.
+@testset "[Risch] Commensurate primitives with terms at the second chart" begin
+    @variables x
+    c = 10^16
+    cases = (
+        (c * sin(x) - c * sin(3x), t -> c * ((1 - cos(t)) - (1 - cos(3t)) / 3)),
+        (c * sin(x) + cos(x) + cos(2x), t -> c * (1 - cos(t)) + sin(t) + sin(2t) / 2),
+        (c * sin(x) + c * sin(3x) + sin(2x), t -> c * ((1 - cos(t)) + (1 - cos(3t)) / 3) + (1 - cos(2t)) / 2),
+    )
+    for (integrand, reference) in cases
+        @testset "$integrand" begin
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(result, x; expression = Val(false))
+            for point in (Float64(pi) - 1.0e-4, Float64(pi), Float64(pi) + 7.0e-9)
+                @test at(point) ≈ setprecision(() -> reference(big(point)), BigFloat, 512) rtol = 2.0e-10
+            end
+        end
+    end
+end
+
+# Points near zeros, near the poles of the logarithms and near |tan(kθ)| = 1.
+# Every squared sine and tangent at them is above floatmin(Float16).
+@testset "[Risch] Commensurate primitives in several float types" begin
     @variables x
     lc(t) = log(abs(cos(t)))
     cases = (

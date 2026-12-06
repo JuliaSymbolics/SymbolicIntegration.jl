@@ -206,9 +206,7 @@ returned only when it consists of a trigonometric polynomial and logarithms of
 `cos(θ)` or `cos(2θ)`, as for `cos(x) * tan(x)`, `sin(x) + sin(2x)` or
 `tan(x) + tan(2x)`. It is written with squared sines, and with `log1p` where
 `|tan(kθ)| < 1`, so that it vanishes term by term at `θ = 0`; elsewhere each
-logarithm is `log(abs(cos(kθ)))`, which stays finite near its poles in every
-floating-point type. The difference of two nearby values still loses digits
-where the primitive itself is not small.
+logarithm is `log(abs(cos(kθ)))`, which stays finite near its poles.
 
 All other such integrands are left unevaluated (or raise `NotImplementedError`
 with `catch_errors=false`), including those whose primitive needs:
@@ -217,11 +215,26 @@ with `catch_errors=false`), including those whose primitive needs:
   `(sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x))`;
 - other logarithms, such as for `tan(x) + tan(3x)` or `sec(x) + sec(2x)`;
 - terms in `x` itself, such as for `sin(x)^2 + cos(2x)`;
-- terms that largely cancel each other where they all vanish, such as for
-  `sin(x) * sin(2x)`, `tan(x) - tan(2x) / 2` or `cos(x) + cos(2x)`.
+- terms that largely cancel each other at `θ = 0`, such as for
+  `sin(x) * sin(2x)`, `tan(x) - tan(2x) / 2` or `cos(x) + cos(2x)`;
+- harmonic terms that largely cancel each other at `θ = π / 2p`, where `p` is the
+  greatest common divisor of the harmonics, such as for
+  `sin(x) - 3sin(3x) + sin(2x)`.
 
-The same applies when rewriting the coefficients overflows machine integers, or
-when a coefficient of the shared angle exceeds `typemax(Int32)`.
+The same applies to floating-point coefficients, when rewriting the coefficients
+overflows machine integers, or when a coefficient of the shared angle exceeds
+`typemax(Int32)`.
+
+The evaluated primitive has these floating-point limits:
+
+- the difference of two nearby values loses digits where the primitive itself is
+  not small;
+- cancellation between terms at angles other than the two above is not detected,
+  and with large coefficients it can lose every digit of an increment, as for
+  `10^16 * (cos(x) + 3cos(3x))` near `x = π / 2`;
+- a squared sine or tangent below the range of the float type evaluates to zero
+  before the coefficient scales it. In `Float16`, the primitive of
+  `10000 * (sin(x) + sin(2x))` is zero at `x = Float16(1e-4)`.
 
 Arguments are not combined when the integrand also contains exponential or
 hyperbolic functions, and exponentials with related arguments, such as
