@@ -286,6 +286,10 @@ For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`
 - Throw appropriate exceptions if `catch_errors=false`
 
+Closed forms with logarithms and arctangents can lose precision to cancellation
+when poles are very close together compared with the evaluation point, and
+evaluating with higher precision recovers it.
+
 ## Performance Considerations
 
 ### When to Use Different Options
