@@ -63,6 +63,8 @@ end
         @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
     end
 
+    include("methods/test_return_types.jl")
+
     if TEST_GROUP == "all" || TEST_GROUP == "easy"
         @testset "Easy Tests" begin
             @testset "Package Loading" begin

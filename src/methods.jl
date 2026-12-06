@@ -156,12 +156,12 @@ function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs..
     verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
 
     result = integrate_risch(f.val, x.val; kwargs...)
-    !contains_int(result) && return result
+    !contains_int(result) && return Symbolics.wrap(result)
 
     verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n"; color = :red)
 
-    return ∫(f, x)
+    return Symbolics.Num(∫(f, x))
 end
 
 """
@@ -287,5 +287,6 @@ integrate(1 / sqrt(1 + x), x, method)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
-    return Symbolics.wrap(integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...))
+    result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
+    return contains_int(result) ? Symbolics.Num(result) : Symbolics.wrap(result)
 end
