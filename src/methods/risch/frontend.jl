@@ -317,6 +317,13 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
+    SymbolicUtils.issym(x) && return true
+    SymbolicUtils.iscall(x) || return false
+    vars = Symbolics.get_variables(x)
+    return length(vars) == 1 && isequal(first(vars), x)
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -343,12 +350,11 @@ function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
         args::Vector, tanArgs::Vector, expArgs::Vector
     )
-    # Handle pure symbols
+    if isequal(f, funs[1])
+        return vars[1]
+    end
     if SymbolicUtils.issym(f)
-        if hash(f) != hash(funs[1])
-            throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
-        end
-        return f
+        throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
     end
 
     # For non-symbols, dispatch based on operation. No catch-all here on
@@ -463,7 +469,7 @@ function analyze_expr(
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(x -> hash(x) == hash(f), funs)
+    i = findfirst(v -> isequal(v, f), funs)
     if i !== nothing
         return vars[i]
     end
@@ -537,11 +543,12 @@ function tan_nx(n::Int, x)
 end
 
 function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector)
-    # Handle pure symbols
-    if SymbolicUtils.issym(f)
-        i = findfirst(x -> hash(x) == hash(f), vars)
-        @assert i !== nothing
+    i = findfirst(v -> isequal(v, f), vars)
+    if i !== nothing
         return vars_mpoly[i]
+    end
+    if SymbolicUtils.issym(f)
+        error("Unexpected symbol $f not in vars in transform_symtree_to_mpoly")
     end
 
     # For non-symbols, dispatch based on operation
@@ -738,7 +745,7 @@ function collect_radicals!(radicals, f, x)
 end
 
 function integrate_linear_radicals(f, x; max_residue_degree::Integer)
-    SymbolicUtils.issym(x) || return nothing
+    is_risch_variable(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
@@ -793,6 +800,8 @@ function integrate_risch(
         max_radical_residue_degree::Integer = 4
     )
     return try
+        is_risch_variable(x) ||
+            throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
             analyze_expr(exact_f, x)
