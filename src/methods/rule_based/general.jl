@@ -59,6 +59,7 @@ appell_f1(a, b, c, d, e, z) = println("AppellF1 function is not implemented yet"
 using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
+@register_derivative PolyLog.reli(n, z) 2 PolyLog.reli(n - 1, z) / z
 
 using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
