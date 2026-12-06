@@ -486,24 +486,11 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         indices = [source_index(q, sources, nnonconstant) for (q, _, _) in factors]
         shared_owners = unique(filter(!isnothing, indices))
         # Equal residues arrive as one coefficient on several poles; each pole takes the divisor it
-        # was written with, and poles that agree on the coefficient share one factor.
-        coefficients = Any[]
-        groups = Vector{Vector{Any}}[]
-        for ((q, m, in_numerator), k) in zip(factors, indices)
+        # was written with and scales its own logarithm.
+        return sum(zip(factors, indices); init = 0) do ((q, m, in_numerator), k)
             coefficient = to_symbolic(term.coeff, height(parent(term.coeff)), k === nothing ? shared_owners : [k])
-            i = findfirst(isequal(coefficient), coefficients)
-            if i === nothing
-                push!(coefficients, coefficient)
-                push!(groups, [Any[], Any[]])
-                i = length(groups)
-            end
-            push!(groups[i][in_numerator ? 1 : 2], (q, m))
-        end
-        return sum(zip(coefficients, groups); init = 0) do (coefficient, (top, bottom))
-            coefficient * (
-                parameter_log(top, output_vars, input_domain, nnonconstant, sources) -
-                    parameter_log(bottom, output_vars, input_domain, nnonconstant, sources)
-            )
+            log_term = parameter_log([(q, m)], output_vars, input_domain, nnonconstant, sources)
+            return coefficient * (in_numerator ? log_term : -log_term)
         end
     end
 end

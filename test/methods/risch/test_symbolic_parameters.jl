@@ -359,6 +359,17 @@ end
         @test evaluate_in(Float16, f, values) == Float16(64)
         @test evaluate_in(Float16, df, values) == Float16(64)
     end
+
+    @testset "shared coefficient stays inside each scaled term" begin
+        f = 1 / (a * (4x + b)) + 2 / (a * (8x + c))
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        df = expand_derivatives(Differential(x)(primitive))
+        point = Float16.((0, 16, 1 / 8192, 1 / 4096))
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> point)
+        @test evaluate_in(Float16, df, values) == Float16(1024)
+        evaluate = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+        @test evaluate(point...) == Float16(1024)
+    end
 end
 
 @testset "Risch declines parameter sums" begin
