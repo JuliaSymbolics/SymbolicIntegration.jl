@@ -156,3 +156,62 @@ end
         end
     end
 end
+
+@testset "Irrational quadratic logarithm" begin
+    @variables x z
+    SI = SymbolicIntegration
+    bound(k, p, step) = setprecision(BigFloat, p) do
+        Rational{BigInt}(step(BigFloat(k)))
+    end
+    for k in (π, ℯ)
+        for (a, c) in ((-3, -2), (-bound(k, 180, nextfloat)^2 / 4, -1), (-1, -3))
+            q = a + k * x + c * x^2
+            F = integrate((k + 2c * x) / q, x, RuleBasedMethod())
+            @test SI.contains_op(SI.log_negative_quadratic, F)
+            dF = Symbolics.expand_derivatives(Differential(x)(F))
+            f = Symbolics.build_function(F, x; expression = Val(false))
+            df = Symbolics.build_function(dF, x; expression = Val(false))
+            setprecision(BigFloat, 256) do
+                for T in (Float64, BigFloat)
+                    vertex = -T(k) / (2T(c))
+                    large = T === BigFloat ? parse(BigFloat, "1e200") : 1.0e200
+                    for point in (zero(T), one(T), -one(T), vertex, prevfloat(vertex), nextfloat(vertex), large, -large)
+                        ref, dref = setprecision(BigFloat, 1024) do
+                            A, B, C, X = BigFloat.((a, k, c, point))
+                            s = (C * X + B) * X
+                            Q = A + s
+                            val = -3 // 2 < Q < -1 // 2 ? log1p(-(A + 1 + s)) : log(-Q)
+                            (val, (B + 2C * X) / Q)
+                        end
+                        for (actual, expected) in ((f(point), T(ref)), (df(point), T(dref)))
+                            @test isfinite(actual)
+                            @test abs(actual - expected) <= 2eps(expected)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for (a, b, c) in (
+            (1, 1, 1), (-3, 1, -2), (-1, 1, 1),
+            (z, 1, 1), (-1, 2, -1),
+            (-bound(π, 53, prevfloat)^2 / 4, π, -1),
+            (-bound(π, 512, nextfloat)^2 / 4, π, -1),
+            (-3, Base.MathConstants.eulergamma, -2),
+        )
+        q = a + b * x + c * x^2
+        F = integrate((b + 2c * x) / q, x, RuleBasedMethod())
+        @test !SI.contains_op(SI.log_negative_quadratic, F)
+        expected = if isequal((a, b, c), (-1, 2, -1))
+            2.0 * log(1 - x)
+        else
+            SI.negative_definite_quadratic(Symbolics.value(a), Symbolics.value(b), Symbolics.value(c)) ? log(-q) : log(q)
+        end
+        @test isequal(simplify(F - expected), 0)
+    end
+    setprecision(BigFloat, 8) do
+        a = nextfloat(-Float32(Float64(π)^2 / 4))
+        F = SI.trinomial_log_primitive(a, π, -1, π, -2, Symbolics.value(x))
+        @test !SI.contains_op(SI.log_negative_quadratic, F)
+    end
+end

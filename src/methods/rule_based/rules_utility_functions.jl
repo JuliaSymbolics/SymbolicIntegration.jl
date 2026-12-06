@@ -1057,3 +1057,69 @@ function nonfree_addends(u, x)
 end
 
 # TODO are all this unwrap needed?
+
+const QuadraticExactReal = Union{Integer, Rational, Float16, Float32, Float64, BigFloat}
+
+function unwrap_quadratic_irrational(v)
+    v = unwrap_const(v)
+    if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+        inner = unwrap_const(only(arguments(v)))
+        (inner === π || inner === ℯ) && return inner
+    end
+    return v
+end
+
+quadratic_exact_ball(R, v) = R(v)
+quadratic_exact_ball(R, v::Union{Float16, Float32}) = R(Float64(v))
+quadratic_irrational_ball(R, b) = b === π ? Nemo.const_pi(R) : Nemo.const_e(R)
+
+function trinomial_log_primitive(a, b, c, d, e, x)
+    A, B, C, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(e)
+    if (B === π || B === ℯ) &&
+            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C, E)) && C < 0
+        R = Nemo.ArbField(256; cached = false)
+        if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
+            return log_negative_quadratic(A, B, C, E, x)
+        end
+    end
+    q = a + b * x + c * x^2
+    return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
+end
+
+function negative_quadratic_log_value(a, b, c, x)
+    s = (c * x + b) * x
+    q = a + s
+    return -3 // 2 < q < -1 // 2 ? log1p(-(a + 1 + s)) : log(-q)
+end
+
+negative_quadratic_log_slope(a, b, c, x) = (b + 2 * c * x) / ((c * x + b) * x + a)
+
+scaled_quadratic_log(f, a, b, c, e, x) = (e / (2 * c)) * f(a, b, c, x)
+
+function evaluate_quadratic_log(f, a, b, c, e, x::QuadraticExactReal)
+    isfinite(x) || return scaled_quadratic_log(f, a, b, c, e, x)
+    T = typeof(float(x))
+    target = precision(T)
+    p = target + 32
+    while true
+        R = Nemo.ArbField(p; cached = false)
+        value = scaled_quadratic_log(
+            f, quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, e), quadratic_exact_ball(R, x)
+        )
+        if isfinite(value) && Nemo.accuracy_bits(value) >= target + 16
+            return T === BigFloat ? BigFloat(value) : T(Float64(value))
+        end
+        p *= 2
+    end
+    return
+end
+
+evaluate_quadratic_log(f, a, b, c, e, x) = scaled_quadratic_log(f, a, b, c, e, x)
+
+log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(negative_quadratic_log_value, a, b, c, e, x)
+log_negative_quadratic_slope(a, b, c, e, x) = evaluate_quadratic_log(negative_quadratic_log_slope, a, b, c, e, x)
+
+@register_symbolic log_negative_quadratic(a, b, c, e, x)
+@register_symbolic log_negative_quadratic_slope(a, b, c, e, x)
+Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 log_negative_quadratic_slope(a, b, c, e, x)
