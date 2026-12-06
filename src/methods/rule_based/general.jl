@@ -81,15 +81,37 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
 
+# `x * exp(-w) / (1 - exp(-w))` for `w > 0`, with `exp(-w)` split in two once it is subnormal.
+function removable_euler_tail(x, w)
+    decay = exp(-w)
+    numerator = decay < floatmin(decay) ? x * exp(-w / 2) * exp(-w / 2) : x * decay
+    return numerator / -expm1(-w)
+end
+
 function removable_euler_slope(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
-    u = rate * x
+    u = (weighted ? rate : -rate) * x
     iszero(u) && return inv(rate) * scale
-    return (weighted ? -x / expm1(-u) : x / expm1(u)) * scale
+    u < 0 && return (weighted ? -1 : 1) * removable_euler_tail(x, -u) * scale
+    return (weighted ? -x : x) / expm1(-u) * scale
 end
 @register_symbolic removable_euler_slope(x, rate, weighted::Bool, d, b)
+
+# `(x * slope - 2 * primitive) / rate`, with the rate-independent quadratic of the growing
+# branch removed from both terms so that they do not cancel.
+function removable_euler_rate_slope(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = (weighted ? rate : -rate) * x
+    if u <= 0
+        slope = removable_euler_slope(x, rate, weighted, scale, one(scale))
+        return (x * slope - 2 * removable_euler_primitive(x, rate, weighted, scale, one(scale))) / rate
+    end
+    complement = x / rate * (PolyLog.reli(2, -expm1(-u)) / u)
+    return ((weighted ? 1 : -1) * x * removable_euler_tail(x, u) - 2 * complement) / rate * scale
+end
+@register_symbolic removable_euler_rate_slope(x, rate, weighted::Bool, d, b)
 Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 removable_euler_slope(x, rate, weighted, d, b)
-Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 2 (x * removable_euler_slope(x, rate, weighted, d, b) - 2 * removable_euler_primitive(x, rate, weighted, d, b)) / rate
+Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 2 removable_euler_rate_slope(x, rate, weighted, d, b)
 Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 4 removable_euler_primitive(x, rate, weighted, 1, b)
 Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 5 -removable_euler_primitive(x, rate, weighted, d, b) / b
 
