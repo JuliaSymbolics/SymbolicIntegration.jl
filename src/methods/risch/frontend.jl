@@ -788,7 +788,7 @@ function integrate_full_linear_radicals(f, x; useQQBar)
     (; original, transformed, root, slope, intercept, radicals) = change
     variables = [x; [v for v in Symbolics.get_variables(original) if !isequal(v, x)]]
     trigonometric = operation(original) === cos
-    zero_slope = nothing
+    zero_slope = zero_radicand = nothing
     slope_index = findfirst(isequal(slope), variables)
 
     result = if trigonometric
@@ -796,7 +796,7 @@ function integrate_full_linear_radicals(f, x; useQQBar)
         only(values(radicals))[2] == 1 // 2 || return nothing
         integral = integrate_risch(transformed, x; useQQBar)
         contains_int(integral) && return nothing
-        AffineRadicalResult(variables, integral, nothing, nothing, root, operation(original)(x))
+        AffineRadicalResult(variables, integral, nothing, nothing, nothing, root, operation(original)(x))
     else
         length(variables) > 1 || return nothing
         all(((_, p),) -> p in (1 // 2, 3 // 2), values(radicals)) || return nothing
@@ -813,11 +813,13 @@ function integrate_full_linear_radicals(f, x; useQQBar)
             constant_base = isequal(intercept, slope) ? 0 : intercept
             constant_root_value = SymbolicUtils.term(sqrt, constant_base; type = Real, shape = SymbolicUtils.shape(x))
             zero_slope = substitute(zero_slope, Dict(constant_root => constant_root_value); fold = Val(false))
+            # A vanishing cofactor erases the root, so the radicand is kept for the domain check.
+            zero_radicand = only(arguments(constant_root_value))
         end
         integral = integrate_radical_polynomial(transformed, x)
         integral === nothing && return nothing
         formula = substitute(integral, Dict(x => root); fold = Val(false))
-        AffineRadicalResult(variables, formula, zero_slope, slope_index, nothing, original)
+        AffineRadicalResult(variables, formula, zero_slope, zero_radicand, slope_index, nothing, original)
     end
     return SymbolicUtils.term(result, variables...; type = Real, shape = SymbolicUtils.shape(x))
 end
@@ -826,6 +828,7 @@ struct AffineRadicalResult{S} <: Function
     variables::Vector{S}
     formula::S
     zero_slope::Union{Nothing, S}
+    zero_radicand::Union{Nothing, S}
     slope_index::Union{Nothing, Int}
     root::Union{Nothing, S}
     integrand::Union{Nothing, S}
@@ -859,8 +862,13 @@ end
 
 function (p::AffineRadicalResult)(args::Real...)
     T = any(x -> x isa BigFloat, args) ? BigFloat : Float64
-    formula = p.slope_index !== nothing && iszero(args[p.slope_index]) ? p.zero_slope : p.formula
+    at_zero_slope = p.slope_index !== nothing && iszero(args[p.slope_index])
+    formula = at_zero_slope ? p.zero_slope : p.formula
     all(isfinite, args) || return T(NaN)
+    if at_zero_slope
+        radicand = evaluate_radical_result(p.zero_radicand, Dict(zip(p.variables, args)), identity)
+        radicand < 0 && throw(DomainError(radicand))
+    end
     bits = precision(T)
     work_bits = bits + 32
     exact_field = algebraic_closure(Nemo.QQ)
@@ -892,7 +900,7 @@ end
 
 Symbolics.@register_derivative (p::AffineRadicalResult)(args...) i begin
     i == 1 && p.integrand !== nothing || return nothing
-    derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, p.root, nothing)
+    derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, nothing, p.root, nothing)
     return SymbolicUtils.term(derivative, args...; type = Real, shape = SymbolicUtils.shape(first(p.variables)))
 end
 

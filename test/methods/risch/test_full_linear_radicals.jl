@@ -152,6 +152,42 @@
         end
     end
 
+    @testset "Radicand domain at zero slope" begin
+        # Each cofactor is paired with its value and its antiderivative at `b = 0`.
+        cofactors = (
+            (b, 0, t -> 0),
+            (b * x, 0, t -> 0),
+            (b^2 * (A + B * x), 0, t -> 0),
+            (A + b * x, 2, t -> 2t),
+            (b + B * x, t -> 3t, t -> 3t^2 / 2),
+            (A + B * x, t -> 2 + 3t, t -> 2t + 3t^2 / 2),
+        )
+        for (cofactor, value, primitive) in cofactors, intercept in (3, -1, 0, a), power in (1 // 2, 3 // 2)
+            radicand = intercept + b * x
+            radical = isequal(intercept, 0) ? sqrt(radicand)^Int(2power) : radicand^power
+            result = integrate(radical * cofactor, x, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            if SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                continue
+            end
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            intercepts = isequal(intercept, a) ? (3, -1, 0) : (intercept,)
+            for T in (Float64, BigFloat), a0 in intercepts, t in (T(-2), T(1))
+                substitutions = Dict{Num, Any}(x => t, b => T(0), A => T(2), B => T(3))
+                isequal(intercept, a) && (substitutions[a] = T(a0))
+                if a0 < 0
+                    @test_throws DomainError value_at(result, substitutions)
+                    @test_throws DomainError value_at(derivative, substitutions)
+                else
+                    root = sqrt(T(a0))^Int(2power)
+                    expected_derivative = root * (value isa Function ? value(t) : value)
+                    @test value_at(result, substitutions) ≈ root * primitive(t) rtol = 8eps(T)
+                    @test value_at(derivative, substitutions) ≈ expected_derivative rtol = 8eps(T)
+                end
+            end
+        end
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
