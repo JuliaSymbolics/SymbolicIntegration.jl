@@ -188,6 +188,63 @@
         end
     end
 
+    @testset "Staged substitution" begin
+        @variables y
+        F = integrate((A + B * x) * (a + b * x)^(3 // 2), x, RischMethod())
+        D = Symbolics.expand_derivatives(Differential(x)(F))
+        remaining = Dict(x => 1, A => 3, B => 4)
+        for fold in (Val(false), Val(true))
+            for (expr, expected) in ((F, 333sqrt(3) / 35), (D, 21sqrt(3)))
+                specialized = substitute(expr, Dict(a => 1, b => 2); fold)
+                @test value_at(specialized, remaining) ≈ expected rtol = 8eps()
+            end
+            specialized = substitute(F, Dict(a => 1, b => 2); fold)
+            derivative = Symbolics.expand_derivatives(Differential(x)(specialized))
+            @test value_at(derivative, remaining) ≈ 21sqrt(3) rtol = 8eps()
+
+            renamed = substitute(integrate(cos(sqrt(x)), x, RischMethod()), Dict(x => y); fold)
+            @test value_at(renamed, Dict(y => 4)) ≈ 2 * (cos(2) + 2sin(2)) rtol = 8eps()
+            derivative = Symbolics.expand_derivatives(Differential(y)(renamed))
+            @test value_at(derivative, Dict(y => 4)) ≈ cos(2) rtol = 8eps()
+        end
+    end
+
+    @testset "Radicand domain of products of radicals" begin
+        radicand = a + b * x
+        for (integrand, primitive) in (
+                (sqrt(radicand) * radicand^(1 // 2), 1 // 4),
+                (sqrt(radicand) * radicand^(3 // 2), 1 // 6),
+            )
+            F = integrate(integrand, x, RischMethod(catch_errors = false))
+            D = Symbolics.expand_derivatives(Differential(x)(F))
+            for T in (Float64, BigFloat)
+                inside = Dict(x => T(2), a => T(-3), b => T(2))
+                @test value_at(F, inside) ≈ T(primitive) rtol = 8eps(T)
+                @test value_at(D, inside) ≈ 1 rtol = 8eps(T)
+                for outside in (Dict(x => T(1), a => T(-3), b => T(2)), Dict(x => T(1), a => T(-3), b => T(0)))
+                    @test_throws DomainError value_at(F, outside)
+                    @test_throws DomainError value_at(D, outside)
+                end
+            end
+            # The enclosure of the radicand straddles zero, so its sign comes from exact arithmetic.
+            boundary = Dict{Num, Any}(x => 1 // 3, a => -1 // 3, b => 1)
+            @test iszero(value_at(F, boundary))
+            @test iszero(value_at(D, boundary))
+            below = merge(boundary, Dict{Num, Any}(x => 1 / 3))
+            @test_throws DomainError value_at(F, below)
+            @test_throws DomainError value_at(D, below)
+        end
+    end
+
+    @testset "Input exponent limit" begin
+        F = integrate(a^6 * sqrt(a + b * x), x, RischMethod(catch_errors = false))
+        D = Symbolics.expand_derivatives(Differential(x)(F))
+        @test value_at(D, Dict(x => 1.0, a => 2.0, b => 2.0)) ≈ 128 rtol = 8eps()
+        @test_throws SymbolicIntegration.NotImplementedError integrate(
+            a^7 * sqrt(a + b * x), x, RischMethod(catch_errors = false)
+        )
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
