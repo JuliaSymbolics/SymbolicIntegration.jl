@@ -198,6 +198,14 @@ result type, `BigFloat` if any argument is one and `Float64` otherwise.
 Symbolics can differentiate the result with respect to the integration
 variable.
 
+Evaluation happens in the working precision of the supplied values, and the
+domain check refuses a negative radicand only when it can decide the sign
+there. It does not certify cancellation among Float64-rounded copies of an
+irrational constant, such as `A = -Float64(π)` with `B = π`, which evaluates as
+`-Float64(π) + π == 0.0`. It also does not detect a radicand that is negative
+only below the working precision, such as an exact rational that approximates
+`π` from below to 128 bits, with `x = π`.
+
 When any denominator is even, use the antiderivative on real intervals with
 `a*x + b > 0`. With only odd denominators, powers are interpreted using the
 real odd root, including where `a*x + b < 0`. These formulas are valid on
