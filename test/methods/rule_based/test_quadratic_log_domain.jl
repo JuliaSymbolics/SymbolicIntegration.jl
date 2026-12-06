@@ -273,6 +273,59 @@ end
     end
 end
 
+@testset "Numerators beyond the exact polynomial degree limit" begin
+    @variables x
+    q = -3 + x * (π - 2x)
+    X = Symbolics.value(x)
+    for p in (
+            (1 + x + x^2)^4,
+            (1 + x^3)^4,
+            (1 + x + x^2) * (2 + x + x^2) * (3 + x + x^2) * (1 + x),
+        )
+        @test isnothing(SymbolicIntegration.exact_polynomial(Symbolics.value(p), X))
+        @test isnothing(SymbolicIntegration.named_quadratic_log_integral(Symbolics.value(p), Symbolics.value(q), X))
+        for args in ((), (RuleBasedMethod(),))
+            @test integrate(p / q, x, args...) isa Any
+        end
+    end
+end
+
+@testset "Logarithm multiplier from exact coefficients" begin
+    @variables x
+    a = Float16(4096)
+    noise = 2a * x * (1 + x) - a * (x + x * (1 + x)) - a * x^2
+    for (p, q) in (
+            (π - 4x + noise, -3 + x * (π - 2x)),
+            (ℯ - 4x + noise, -3 + ℯ * x - 2x^2),
+            (π - (2 // 3) * x + noise, -9 + π * x - (1 // 3) * x^2),
+        )
+        for args in ((), (RuleBasedMethod(),))
+            result = integrate(p / q, x, args...)
+            @test contains_abs(result)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+                reference = Symbolics.build_function(p / q, x; expression = Val(false))
+                logarithm = Symbolics.build_function(q, x; expression = Val(false))
+                setprecision(BigFloat, 256) do
+                    for t in (big"0.75", big"1.25", big"-0.5")
+                        qt = logarithm(t)
+                        @test qt < 0
+                        @test isapprox(f(t), log(-qt); rtol = big"1e-55")
+                        @test isapprox(df(t), reference(t); rtol = big"1e-55")
+                    end
+                end
+            end
+        end
+    end
+
+    multiplier = SymbolicIntegration.exact_quotient_multiplier
+    @test isequal(Symbolics.value(multiplier(-8 // 1, -2 // 1)), 2)
+    @test isequal(Symbolics.value(multiplier(3 // 1, -12 // 1)), -1 // 8)
+    @test isequal(simplify(multiplier(π, -2 // 1) + π / 4), 0)
+end
+
 @testset "Higher-degree composed quadratic with named constants" begin
     @variables x
     for k in (π, ℯ)

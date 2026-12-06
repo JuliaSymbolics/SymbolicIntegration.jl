@@ -159,7 +159,7 @@ function exact_polynomial(u, x; max_degree = 4)
     any(isnothing, args) && return nothing
     op = operation(u)
     op === (+) && return reduce(add_exact, args; init = ExactPolynomial())
-    op === (*) && return reduce((l, r) -> mul_exact(l, r; max_degree), args; init = constant((0, 0)))
+    op === (*) && return product_exact(args, max_degree)
     if op === (/) && length(args) == 2
         divisor = get(args[2], 0, ExactConstant())
         (length(args[2]) == 1 && length(divisor) == 1 && haskey(divisor, (0, 0))) || return nothing
@@ -168,7 +168,7 @@ function exact_polynomial(u, x; max_degree = 4)
     if op === (^) && length(args) == 2
         n = SymbolicUtils.unwrap_const(arguments(u)[2])
         n isa Integer && !(n isa Bool) && 0 <= n <= max_degree || return nothing
-        return reduce((l, r) -> mul_exact(l, r; max_degree), fill(args[1], n); init = constant((0, 0)))
+        return product_exact(fill(args[1], n), max_degree)
     end
     return nothing
 end
@@ -202,6 +202,15 @@ function mul_exact(l::ExactPolynomial, r::ExactPolynomial; max_degree)
     end
     filter!(kv -> !isempty(last(kv)), s)
     return s
+end
+
+function product_exact(factors, max_degree)
+    product = ExactPolynomial(0 => ExactConstant((0, 0) => 1))
+    for factor in factors
+        product = mul_exact(product, factor; max_degree)
+        isnothing(product) && return nothing
+    end
+    return product
 end
 
 # `r`, `π` or `ℯ` for a coefficient that is exactly one of them; `nothing` otherwise.
@@ -251,9 +260,19 @@ function named_quadratic_log_integral(p, q, x)
     a, b, c, d, e = coeffs
     iszero(e) && return nothing
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
-    qc, _ = Symbolics.polynomial_coeffs(q, [x])
-    pc, _ = Symbolics.polynomial_coeffs(p, [x])
-    return get(pc, x, 0) * log(negated_negative_quadratic(q)) ⨸ (2 * get(qc, x^2, 0))
+    return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(q))
+end
+
+# `e / (2c)` for `e` a rational times named constants and `c` rational: the rational
+# part is exact and the named constants stay symbolic.
+function exact_quotient_multiplier(e, c)
+    (re, ke), (rc, _) = rational_monomial(e), rational_monomial(c)
+    ratio = re / (2 * rc)
+    n, d = numerator(ratio), denominator(ratio)
+    if typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)
+        n, d = Int(n), Int(d)
+    end
+    return Symbolics.Num(isone(d) ? n : n // d) * prod(Symbolics.Num, ke; init = 1)
 end
 
 # Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
