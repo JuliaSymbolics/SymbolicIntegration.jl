@@ -37,6 +37,60 @@ using Symbolics
     end
 end
 
+@testset "Irrational quadratic logarithm evaluation" begin
+    @variables x
+    @testset "Repeated differentiation" begin
+        q = -3 + π * x - 2x^2
+        F = integrate((π - 4x) / q, x, RuleBasedMethod())
+        D = Differential(x)
+        dF = Symbolics.expand_derivatives(D(F))
+        ddF = Symbolics.expand_derivatives(D(dF))
+        dddF = Symbolics.expand_derivatives(D(ddF))
+        ddf = Symbolics.build_function(ddF, x; expression = Val(false))
+        dddf = Symbolics.build_function(dddF, x; expression = Val(false))
+        for point in (0.5, -1.0)
+            Q = -3 + π * point - 2point^2
+            slope = (π - 4point) / Q
+            @test ddf(point) ≈ -4 / Q - slope^2
+            @test dddf(point) ≈ 12 * slope / Q + 2slope^3
+        end
+    end
+    @testset "Mixed precision" begin
+        setprecision(BigFloat, 256) do
+            for (a, point, T) in ((-3.0, 0.5f0, Float64), (BigFloat(-3), 0.5, BigFloat))
+                q = a + π * x - 2x^2
+                F = integrate((π - 4x) / q, x, RuleBasedMethod())
+                dF = Symbolics.expand_derivatives(Differential(x)(F))
+                f = Symbolics.build_function(F, x; expression = Val(false))
+                df = Symbolics.build_function(dF, x; expression = Val(false))
+                ref, dref = setprecision(BigFloat, 512) do
+                    A, B, X = BigFloat.((a, π, point))
+                    Q = A + B * X - 2X^2
+                    (log(-Q), (B - 4X) / Q)
+                end
+                for (actual, expected) in ((f(point), T(ref)), (df(point), T(dref)))
+                    @test actual isa T
+                    @test abs(actual - expected) <= 2eps(expected)
+                end
+            end
+        end
+    end
+    @testset "Complex evaluation" begin
+        q = -3 + π * x - 2x^2
+        F = integrate((π - 4x) / q, x, RuleBasedMethod())
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        point = 0.5 + 0.25im
+        Q = -3 + π * point - 2point^2
+        for nanmath in (true, false)
+            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+            @test isfinite(f(point))
+            @test exp(f(point)) ≈ -Q
+            @test df(point) ≈ (π - 4point) / Q
+        end
+    end
+end
+
 @testset "Negative-definite quadratic with divisions" begin
     @variables x
     q = -3 // 2 + x / 3 - 2x^2
