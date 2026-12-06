@@ -84,6 +84,7 @@ end
             include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_linear_radicals.jl")
+            include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
@@ -105,6 +106,7 @@ end
             include("methods/rule_based/test_cos_recurrence_sign.jl")
             include("methods/rule_based/test_repeated_prewalk_cycle.jl")
             include("methods/rule_based/test_rule_cache_invalidation.jl")
+            include("methods/rule_based/test_rule_bindings.jl")
 
         end
     end
