@@ -89,6 +89,9 @@ function removable_euler_slope(x::Real, rate::Real, weighted::Bool, d::Real, b::
 end
 @register_symbolic removable_euler_slope(x, rate, weighted::Bool, d, b)
 Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 removable_euler_slope(x, rate, weighted, d, b)
+Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 2 (x * removable_euler_slope(x, rate, weighted, d, b) - 2 * removable_euler_primitive(x, rate, weighted, d, b)) / rate
+Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 4 removable_euler_primitive(x, rate, weighted, 1, b)
+Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 5 -removable_euler_primitive(x, rate, weighted, d, b) / b
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing

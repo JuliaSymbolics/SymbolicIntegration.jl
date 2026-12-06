@@ -232,6 +232,40 @@ end
     end
 end
 
+@testset "Parameter derivatives of removable exponential quotient antiderivatives" begin
+    @variables x a k d
+    simpson(g, lo, hi, n = 2048) = sum(
+        i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(lo + i * (hi - lo) / n), 0:n
+    ) * (hi - lo) / n / 3
+    lo, hi = 0.3, 0.9
+    cases = (
+        ("coefficient", false, a, (x, a, k) -> -x / (a^2 * expm1(k * x))),
+        ("coefficient, weighted", true, a, (x, a, k) -> -x * exp(k * x) / (a^2 * expm1(k * x))),
+        ("rate", false, k, (x, a, k) -> -x^2 * exp(k * x) / (a * expm1(k * x)^2)),
+        ("rate, weighted", true, k, (x, a, k) -> -x^2 * exp(k * x) / (a * expm1(k * x)^2)),
+    )
+    @testset "$name, $method" for (name, weighted, parameter, partial) in cases,
+            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+
+        integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+        F = integrate(integrand, x, args...)
+        dF = Symbolics.build_function(Symbolics.derivative(F, parameter), x, a, k; expression = Val(false))
+        for (a₀, k₀) in ((3.0, 1.0), (3.0, 2.0), (-1.5, -2.0))
+            expected = simpson(t -> partial(t, a₀, k₀), lo, hi)
+            got = dF(hi, a₀, k₀) - dF(lo, a₀, k₀)
+            @test got isa AbstractFloat && isapprox(got, expected; rtol = 1.0e-10)
+        end
+    end
+
+    @testset "numerator coefficient, $method" for (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+        F = integrate(d * x / (a * exp(x) - a), x, args...)
+        dF = Symbolics.build_function(Symbolics.derivative(F, d), x, a, d; expression = Val(false))
+        expected = simpson(t -> t / (3.0 * expm1(t)), lo, hi)
+        got = dF(hi, 3.0, 1.5) - dF(lo, 3.0, 1.5)
+        @test got isa AbstractFloat && isapprox(got, expected; rtol = 1.0e-10)
+    end
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do
