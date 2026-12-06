@@ -103,10 +103,61 @@
         end
     end
 
+    @testset "Fixed negative intercept with a symbolic slope" begin
+        for (power, expected) in ((1 // 2, 5 // 3), (3 // 2, 37 // 35))
+            integrand = (-1 + b * x)^power * (A + B * x)
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            if SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                continue
+            end
+            for T in (Float64, BigFloat)
+                substitutions = Dict(x => T(1), b => T(2), A => T(1), B => T(5))
+                @test value_at(result, substitutions) ≈ T(expected) rtol = 8eps(T)
+                if T === BigFloat
+                    @test central_difference(result, substitutions) ≈ 6 rtol = big"1e-35"
+                end
+                @test_throws DomainError value_at(result, merge(substitutions, Dict(b => T(0))))
+            end
+        end
+    end
+
+    @testset "Slope and intercept combinations" begin
+        for slope in (2, -2 // 3, 1, -1, b), intercept in (3, -3 // 4, 0, a), power in (1 // 2, 3 // 2)
+            radicand = intercept + slope * x
+            # Symbolics distributes `(b*x)^power`, so a zero intercept needs the `sqrt` spelling.
+            radical = isequal(intercept, 0) ? sqrt(radicand)^Int(2power) : radicand^power
+            result = integrate(radical * (A + B * x), x, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            if SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                continue
+            end
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            slopes = isequal(slope, b) ? (2, -2, 0) : (slope,)
+            intercepts = isequal(intercept, a) ? (3, -1, 0) : (intercept,)
+            for b0 in slopes, a0 in intercepts, t in (-2, -1 // 4, 1, 2)
+                r = a0 + b0 * t
+                substitutions = Dict{Num, Any}(x => BigFloat(t), A => big"1.25", B => big"-0.75")
+                isequal(slope, b) && (substitutions[b] = BigFloat(b0))
+                isequal(intercept, a) && (substitutions[a] = BigFloat(a0))
+                if r < 0
+                    @test_throws DomainError value_at(result, substitutions)
+                    @test_throws DomainError value_at(derivative, substitutions)
+                elseif r > 0 || iszero(b0)
+                    expected = sqrt(BigFloat(r))^Int(2power) * (big"1.25" - big"0.75" * BigFloat(t))
+                    @test value_at(derivative, substitutions) ≈ expected rtol = big"1e-60"
+                    @test central_difference(result, substitutions) ≈ expected rtol = big"1e-35"
+                end
+            end
+        end
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
                 cos(sqrt(x)) + sin(sqrt(1 + x)), sqrt(a + x) / (1 + x^2),
+                (2x)^(1 // 2) * (A + B * x), (b * x)^(3 // 2) * (A + B * x),
+                (3 + 0 * x)^(1 // 2) * (A + B * x), (a + 0 * x)^(3 // 2) * (A + B * x),
             )
             @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
             @test_throws SymbolicIntegration.NotImplementedError integrate(

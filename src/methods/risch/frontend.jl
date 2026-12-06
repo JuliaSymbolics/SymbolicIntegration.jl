@@ -802,7 +802,6 @@ function integrate_full_linear_radicals(f, x; useQQBar)
         all(((_, p),) -> p in (1 // 2, 3 // 2), values(radicals)) || return nothing
         contains_op(cos, original) && return nothing
         if slope_index !== nothing
-            intercept isa Real && intercept < 0 && return nothing
             # Keep a constant root symbolic until numeric evaluation chooses the precision.
             constant_root = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:radical); type = Real)
             replacements = Dict(radical => constant_root^Int(2p) for (radical, (_, p)) in radicals)

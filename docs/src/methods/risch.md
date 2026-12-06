@@ -160,8 +160,16 @@ For a cosine of a single square root with rational affine coefficients,
 For products using the powers `1//2` and `3//2` of the same affine
 radicand, the slope and intercept may be rational numbers or individual
 symbols. The transformed integrand must be a polynomial in the new
-variable of degree at most six. A zero slope gives a constant radicand
-and an ordinary polynomial integral in `x`.
+variable of degree at most six. A symbolic slope that is zero at
+evaluation gives a constant radicand and an ordinary polynomial integral
+in `x`. For radicals times a polynomial cofactor, evaluating at a
+negative radicand throws a `DomainError`, including a negative intercept
+at zero slope.
+
+A literal zero slope is unsupported because Symbolics reduces the
+radicand to a constant. With a zero intercept, write the radicals as
+`sqrt(b*x)` or `sqrt(b*x)^3`: Symbolics can distribute a power such as
+`(b*x)^(3//2)` over the product, and that form is declined.
 
 ```julia
 @variables x a b A B
