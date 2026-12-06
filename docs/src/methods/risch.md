@@ -219,6 +219,26 @@ integrate(f, x, RischMethod())                          # returns ∫(f, x)
 integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
 ```
 
+### Substitution by a Derivative Factor
+
+For an integrand consisting of an exact multiple of `g'(x)` times a square-
+or cube-root power of `g(x)`, `RischMethod` can use `u = g(x)`. It matches
+the factors symbolically and uses the linear-radicand method in `u`.
+
+```julia
+integrate(x^5 / sqrt(1 - x^6), x, RischMethod())  # -(1//3)*sqrt(1 - x^6)
+```
+
+The square-root example holds on `-1 < x < 1`. Supported cube-root powers
+use the real cube root on both signs of the radicand. The substitution
+declines positive cube-root powers whose antiderivative representation
+would give an undefined derivative at a zero of the radicand.
+
+Integer coefficients large enough that Symbolics' own derivative needs an
+`Int64` product beyond the machine range (for example `2*A` for `A = 2^62`)
+are differentiated by Symbolics in machine integers and overflow, as in other
+results of the package. Passing `big(A)` avoids this.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
