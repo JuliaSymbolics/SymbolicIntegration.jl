@@ -90,6 +90,8 @@ end
             include("methods/risch/test_trig_integrals.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
+            include("methods/risch/test_grouped_residues.jl")
+            include("methods/risch/test_algebraic_residues.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_quadratic_log_domain.jl")
