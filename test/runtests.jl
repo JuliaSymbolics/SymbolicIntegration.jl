@@ -89,6 +89,7 @@ end
             include("methods/risch/test_algorithm_internals.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_atan2.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
