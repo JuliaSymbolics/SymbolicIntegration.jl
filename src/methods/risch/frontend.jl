@@ -750,33 +750,23 @@ function integrate_log_parts(u, factor, divisor, x; max_residue_degree)
     v = 2root
     remainder = integrate_linear_radicals(v / x, x; max_residue_degree)
     isequal(remainder, 2v) || return nothing
-    return 8 + v * (u - 2)
+    return v * (u - 2)
 end
 
 function integrate_angular_parts(u, factor, divisor, x)
     radicand = 1 - x^2
     root = sqrt(radicand)
+    # The factored radicand retains accuracy at the ends of the real interval.
+    stable_root = sqrt((1 - x) * (1 + x))
     v, remainder = if divisor === nothing && isequal(factor, x^2)
-        # Splitting x³ = x - x(1 - x²) lets one quadratic binomial rule integrate both terms exactly.
-        index = findfirst(==("1_1_2_2_2"), IDENTIFIERS)
-        index === nothing && return nothing
-        rule = RULES[index]
-        inverse_root_term = rule3(rule, x / root, x)
-        root_term = rule3(rule, x * root, x)
-        (inverse_root_term === nothing || root_term === nothing) && return nothing
-        (1 // 3) * x^3, (1 // 3) * (inverse_root_term - root_term)
+        # ∫x³/√(1 - x²) dx = -√(1 - x²) + √(1 - x²)³/3
+        (1 // 3) * x^3, (1 // 3) * (-stable_root + (1 // 3) * stable_root^3)
     elseif isequal(factor, x) && (isequal(divisor, root) || isequal(divisor, radicand^(1 // 2)))
-        -root, -x
+        -stable_root, -x
     else
         return nothing
     end
-    contains_int(remainder) && return nothing
-    result = v * u + (operation(u) === asin ? -remainder : remainder)
-    # The factored radicand retains accuracy at the ends of the real interval.
-    stable_root = sqrt((1 - x) * (1 + x))
-    return 2 + substitute(
-        result, Dict(root => stable_root, radicand^(1 // 2) => stable_root, radicand^(3 // 2) => stable_root^3)
-    )
+    return v * u + (operation(u) === asin ? -remainder : remainder)
 end
 
 function integrate_by_parts(f, x; max_residue_degree)
