@@ -145,12 +145,13 @@ end
 
 function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     n = degree(f)
+    n == 0 && return QQBarFieldElem[]
     X = gen(parent(f))
     _, xys = polynomial_ring(Nemo.QQBar, vcat(:x, [Symbol("y$i") for i in 1:n]))
     x = xys[1]
     ys = xys[2:end]
 
-    as = reverse(collect(coefficients(f))[1:(end - 1)])
+    as = reverse(collect(coefficients(f))[1:(end - 1)]) ./ leading_coefficient(f)
 
     G = x^n + sum([ys[i] * x^(n - i) for i in 1:n])
     for i in 1:n
@@ -168,7 +169,15 @@ function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     # lift to `QQBar` to find them. Plain `roots(g)` (over the base ring)
     # silently drops the irrational ones.
     rs = roots(Nemo.QQBar, g)
-    return [r for r in rs if iszero(f(r))]
+    result = QQBarFieldElem[]
+    for r in unique(rs)
+        p = f
+        while degree(p) > 0 && iszero(p(r))
+            push!(result, r)
+            p = derivative(p)
+        end
+    end
+    return result
 end
 
 
