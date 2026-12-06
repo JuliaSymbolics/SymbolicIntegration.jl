@@ -285,7 +285,9 @@ end
         @test isnothing(SymbolicIntegration.exact_polynomial(Symbolics.value(p), X))
         @test isnothing(SymbolicIntegration.named_quadratic_log_integral(Symbolics.value(p), Symbolics.value(q), X))
         for args in ((), (RuleBasedMethod(),))
-            @test integrate(p / q, x, args...) isa Any
+            result = integrate(p / q, x, args...)
+            @test occursin("∫", string(result))
+            @test !contains_abs(result)
         end
     end
 end
@@ -324,6 +326,28 @@ end
     @test isequal(Symbolics.value(multiplier(-8 // 1, -2 // 1)), 2)
     @test isequal(Symbolics.value(multiplier(3 // 1, -12 // 1)), -1 // 8)
     @test isequal(simplify(multiplier(π, -2 // 1) + π / 4), 0)
+end
+
+@testset "Logarithm argument from exact coefficients" begin
+    @variables x
+    for scale in (10^6, 10^12)
+        noise = scale * (π * x * (1 + x) - π * x^2 - π * x)
+        for (p, q, slope) in (
+                (π - 4x, -3 + x * (π - 2x) + noise, -BigFloat(π) / 3),
+                (1 - 4x, -3 + x - 2x^2 + noise, -BigFloat(1) / 3),
+            )
+            for args in ((), (RuleBasedMethod(),))
+                result = integrate(p / q, x, args...)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath = true)
+                setprecision(BigFloat, 256) do
+                    h = big"1e-36"
+                    centered = (f(h) - f(-h)) / (2h)
+                    @test isfinite(centered)
+                    @test isapprox(centered, slope; rtol = big"1e-20")
+                end
+            end
+        end
+    end
 end
 
 @testset "Higher-degree composed quadratic with named constants" begin

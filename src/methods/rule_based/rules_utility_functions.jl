@@ -260,19 +260,26 @@ function named_quadratic_log_integral(p, q, x)
     a, b, c, d, e = coeffs
     iszero(e) && return nothing
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
-    return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(q))
+    argument = exact_coefficient_expression(a) + exact_coefficient_expression(b) * x + exact_coefficient_expression(c) * x^2
+    return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(argument))
 end
+
+# A coefficient from `exact_constant_value` as a symbolic expression: a rational stays
+# exact and `π` or `ℯ` stays symbolic.
+function exact_coefficient_expression(v::Rational)
+    n, d = numerator(v), denominator(v)
+    if typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)
+        n, d = Int(n), Int(d)
+    end
+    return Symbolics.Num(isone(d) ? n : n // d)
+end
+exact_coefficient_expression(v) = Symbolics.Num(v)
 
 # `e / (2c)` for `e` a rational times named constants and `c` rational: the rational
 # part is exact and the named constants stay symbolic.
 function exact_quotient_multiplier(e, c)
     (re, ke), (rc, _) = rational_monomial(e), rational_monomial(c)
-    ratio = re / (2 * rc)
-    n, d = numerator(ratio), denominator(ratio)
-    if typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)
-        n, d = Int(n), Int(d)
-    end
-    return Symbolics.Num(isone(d) ? n : n // d) * prod(Symbolics.Num, ke; init = 1)
+    return exact_coefficient_expression(re / (2 * rc)) * prod(Symbolics.Num, ke; init = 1)
 end
 
 # Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
