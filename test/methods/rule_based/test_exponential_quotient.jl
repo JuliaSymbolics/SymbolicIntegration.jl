@@ -173,6 +173,65 @@ end
     end
 end
 
+@testset "Literal coefficients keep their promoted ratio" begin
+    @variables x
+    entry_points = (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+
+    # The ratio 1e-50 is below the Float32 range but ordinary for the Float64 evaluation point.
+    @testset "Float32 ratio below the Float32 range, $name" for (name, args) in entry_points
+        d, b = 1.0f-20, 1.0f30
+        F = integrate(d * x / (b * exp(x) - b), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        t, h = 0.5, 1.0e-5
+        @test (f(t + h) - f(t - h)) / (2h) ≈ Float64(d) / Float64(b) * t / expm1(t) rtol = 1.0e-8
+    end
+
+    # The exact value of each literal is used, not a reciprocal rounded to the literal's type.
+    @testset "$T literal at zero, $name" for T in (Float16, Float32, Float64), (name, args) in entry_points
+        d, b = T(1) / 5, T(1) / 3
+        F = integrate(d * x / (b * exp(x) - b), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        δ = eps() / 8
+        @test (f(δ) - f(-δ)) / (2δ) ≈ Float64(d) / Float64(b) rtol = 8eps()
+    end
+
+    @testset "Integer literal $(typeof(b)), weighted=$weighted, $name" for b in (3, UInt(3)),
+            weighted in (false, true), (name, args) in entry_points
+
+        integrand = (weighted ? x * exp(x) : x) / (b * exp(x) - b)
+        F = integrate(integrand, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        for t in (log(2.0), -0.6)
+            h = 1.0e-6
+            expected = t / (3 * expm1(t)) * (weighted ? exp(t) : 1)
+            @test (f(t + h) - f(t - h)) / (2h) ≈ expected rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "Antiderivatives of removable exponential quotients differentiate symbolically" begin
+    @variables x a k
+    cases = (
+        ("positive", x / (exp(x) - 1), 1, 1, false),
+        ("negative", x / (1 - exp(x)), -1, 1, false),
+        ("weighted", x * exp(x) / (exp(x) - 1), 1, 1, true),
+        ("symbolic coefficient and rate", x / (a * exp(k * x) - a), -3, -2, false),
+        ("weighted symbolic coefficient and rate", x * exp(k * x) / (a * exp(k * x) - a), 3, -2, true),
+        ("large symbolic rate", x / (a * exp(k * x) - a), 3, 10^10, false),
+    )
+    @testset "$name, $method" for (name, integrand, coefficient, rate, weighted) in cases,
+            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+
+        F = integrate(integrand, x, args...)
+        slope = Symbolics.build_function(Symbolics.derivative(F, x), x, a, k; expression = Val(false))
+        t = log(2.0) / rate
+        expected = t / (coefficient * expm1(rate * t)) * (weighted ? exp(rate * t) : 1)
+        @test slope(t, coefficient, rate) ≈ expected rtol = 8eps()
+        @test slope(0.0, coefficient, rate) ≈ inv(coefficient * rate) rtol = 8eps()
+        @test slope(1.0e-300 / rate, coefficient, rate) ≈ inv(coefficient * rate) rtol = 8eps()
+    end
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do

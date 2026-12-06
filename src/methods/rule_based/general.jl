@@ -60,22 +60,35 @@ using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
-# Antiderivative of `x / expm1(rate * x)`, times `exp(rate * x)` in the integrand when
-# `weighted`, vanishing at the origin. Machine integers wrap under negation and products,
-# so all arithmetic on `rate` follows the conversion to floating point. Coefficients apply
-# outside this function, so the result keeps at least `Float64` precision and range.
-function removable_euler_primitive(x::Real, rate::Real, weighted::Bool)
-    W = float(promote_type(typeof(x), typeof(rate), Float64))
-    x, rate = convert(W, x), convert(W, rate)
+# `d / b` times an antiderivative of `x / expm1(rate * x)` (times `exp(rate * x)` when
+# `weighted`) vanishing at the origin. The arguments are converted to a common floating-point
+# type of at least `Float64` before any arithmetic, since integers wrap and narrow literals
+# overflow or underflow in their own type.
+function removable_euler_arguments(x, rate, d, b)
+    W = float(promote_type(typeof(x), typeof(rate), typeof(d), typeof(b), Float64))
+    return convert(W, x), convert(W, rate), convert(W, d) / convert(W, b)
+end
+
+function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
     u = (weighted ? rate : -rate) * x
-    iszero(u) && return x / rate
-    u < 0 && return -x / rate * (PolyLog.reli(2, -expm1(u)) / u)
+    iszero(u) && return x / rate * scale
+    u < 0 && return -x / rate * (PolyLog.reli(2, -expm1(u)) / u) * scale
     # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
     # The quadratic term is free of `rate` so that an overflowing `u` leaves it finite.
     quadratic = (weighted ? x^2 : -x^2) / 2
-    return x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic
+    return (x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic) * scale
 end
-@register_symbolic removable_euler_primitive(x, rate, weighted::Bool)
+@register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
+
+function removable_euler_slope(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = rate * x
+    iszero(u) && return inv(rate) * scale
+    return (weighted ? -x / expm1(-u) : x / expm1(u)) * scale
+end
+@register_symbolic removable_euler_slope(x, rate, weighted::Bool, d, b)
+Symbolics.@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 removable_euler_slope(x, rate, weighted, d, b)
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
@@ -87,13 +100,13 @@ function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
         eq(a, -b) || return nothing
     end
     rate = f * g
-    all((b, rate)) do parameter
+    all((d, b, rate)) do parameter
         value = SymbolicUtils.unwrap_const(parameter)
         return value isa Real ? isfinite(value) && !iszero(value) :
             SymbolicUtils.symtype(parameter) <: Real
     end || return nothing
 
-    return (d ⨸ b) * removable_euler_primitive(x, rate, weighted)
+    return removable_euler_primitive(x, rate, weighted, d, b)
 end
 
 using FresnelIntegrals: FresnelIntegrals
