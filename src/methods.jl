@@ -257,6 +257,14 @@ function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischMethod; kwar
     )
 end
 
+# Unevaluated integrals have symtype Number, which Symbolics.wrap leaves unwrapped.
+function wrap_scalar_result(result)
+    wrapped = Symbolics.wrap(result)
+    wrapped isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(wrapped) <: Number &&
+        return Symbolics.Num(wrapped)
+    return wrapped
+end
+
 """
     integrate(f, x, method::RuleBasedMethod; kwargs...)
 
@@ -288,5 +296,5 @@ integrate(1 / sqrt(1 + x), x, method)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
     result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
-    return contains_int(result) ? Symbolics.Num(result) : Symbolics.wrap(result)
+    return wrap_scalar_result(result)
 end

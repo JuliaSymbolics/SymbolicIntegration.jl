@@ -1,3 +1,8 @@
+using SymbolicUtils
+
+struct ReturnTypeKernel end
+(::ReturnTypeKernel)(x) = x
+
 @testset "Integration return types" begin
     @variables x
     fallback = x * atan(x)^2
@@ -35,6 +40,15 @@
         @test result isa Num
         @test occursin('∫', string(result))
     end
+    @variables y
+    callable(arg) = Num(SymbolicUtils.term(ReturnTypeKernel(), Symbolics.unwrap(arg); type = Real))
+    kernel = callable(y)
+    result = integrate(kernel, x, RuleBasedMethod())
+    @test result isa Num
+    @test isequal(result, x * kernel)
+    unevaluated = integrate(callable(x), x, RuleBasedMethod())
+    @test unevaluated isa Num
+    @test occursin('∫', string(unevaluated))
     @test_throws SymbolicIntegration.NotImplementedError integrate(
         exp(sqrt(x)), x, RischMethod(catch_errors = false)
     )
