@@ -86,6 +86,7 @@ module SymbolicIntegration
     end
 
     # Export method interface and integrate function
-    export AbstractIntegrationMethod, RischMethod, RuleBasedMethod, integrate, reload_rules
+    export AbstractIntegrationMethod, RischIntegrateMethod, RischMethod, RuleBasedMethod, integrate,
+        reload_rules
 
 end # module
