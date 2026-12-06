@@ -787,11 +787,99 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
     return subst_tower(integral, [root]; real_logs = true)
 end
 
+const _RISCH_SCALAR_CONSTANT_OPS = (
+    abs, abs2, sign, sqrt, cbrt, hypot, complex,
+    exp, exp2, exp10, expm1, log, log2, log10, log1p,
+    sin, cos, tan, csc, sec, cot, sinc,
+    sind, cosd, tand, cscd, secd, cotd, sinpi, cospi,
+    asin, acos, atan, acsc, asec, acot,
+    asind, acosd, atand, acscd, asecd, acotd,
+    sinh, cosh, tanh, csch, sech, coth,
+    asinh, acosh, atanh, acsch, asech, acoth,
+)
+
+_risch_is_unsigned(::Union{Unsigned, Rational{<:Unsigned}}) = true
+_risch_is_unsigned(c::Complex) = _risch_is_unsigned(real(c)) || _risch_is_unsigned(imag(c))
+_risch_is_unsigned(_) = false
+
+function _risch_is_unsigned_type(T)
+    return T <: Union{Unsigned, Rational{<:Unsigned}} ||
+        T <: Complex{<:Union{Unsigned, Rational{<:Unsigned}}}
+end
+
+_risch_is_numeric_const(node) = node isa Number || SymbolicUtils.isconst(node)
+
+function _risch_is_scalar_symbol(node)
+    SymbolicUtils.issym(node) || return false
+    T = SymbolicUtils.symtype(node)
+    T <: Number && !_risch_is_unsigned_type(T) || return false
+    s = SymbolicUtils.shape(node)
+    return s isa AbstractVector && isempty(s)
+end
+
+function _risch_x_independent_check(node, x, seen::IdDict{Any, Bool})
+    cached = get(seen, node, nothing)
+    cached !== nothing && return cached
+
+    if _risch_is_numeric_const(node)
+        c = unwrap_const(node)
+        c isa Number && isfinite(c) && !_risch_is_unsigned(c) || return nothing
+        seen[node] = false
+        return false
+    end
+
+    if SymbolicUtils.issym(node)
+        isequal(node, x) && return nothing
+        _risch_is_scalar_symbol(node) || return nothing
+        seen[node] = true
+        return true
+    end
+
+    iscall(node) || return nothing
+    op = operation(node)
+    args = arguments(node)
+
+    if op === identity && SymbolicUtils.isterm(node)
+        # Symbolics represents irrational constants such as `Num(π)` as `identity(π)`.
+        length(args) == 1 || return nothing
+        arg = only(args)
+        _risch_is_numeric_const(arg) && unwrap_const(arg) isa AbstractIrrational || return nothing
+        seen[node] = false
+        return false
+    end
+
+    allowed_call = if SymbolicUtils.isadd(node) || SymbolicUtils.ismul(node) || SymbolicUtils.isdiv(node)
+        true
+    elseif SymbolicUtils.ispow(node)
+        !all(_risch_is_numeric_const, args)
+    elseif SymbolicUtils.isterm(node)
+        any(allowed -> op === allowed, _RISCH_SCALAR_CONSTANT_OPS) && !all(_risch_is_numeric_const, args)
+    else
+        false
+    end
+    allowed_call || return nothing
+
+    has_symbol = false
+    for arg in args
+        child = _risch_x_independent_check(arg, x, seen)
+        child === nothing && return nothing
+        has_symbol |= child
+    end
+    seen[node] = has_symbol
+    return has_symbol
+end
+
+function _is_risch_symbolic_constant(f, x)
+    _risch_is_scalar_symbol(x) || return false
+    return _risch_x_independent_check(f, x, IdDict{Any, Bool}()) === true
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
+    _is_risch_symbolic_constant(f, x) && return f * x
     return try
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
