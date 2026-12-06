@@ -160,6 +160,19 @@ end
     end
 end
 
+@testset "Removable exponential quotients at tiny scales" begin
+    @variables x a k
+    # With x = s*z and a = s the integral over [-s, s] is ∫₋₁¹ s*z / expm1(2s*z) dz = 1 + O(s).
+    for weighted in (false, true), (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+        numerator = weighted ? x * exp(k * x) : x
+        F = integrate(numerator / (a * exp(k * x) - a), x, args...)
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        @testset "$method, weighted=$weighted, s=$s" for s in (1.0e-150, 1.0e-160, 1.0e-165)
+            @test f(s, s, 2) - f(-s, s, 2) ≈ 1 rtol = 4eps()
+        end
+    end
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do

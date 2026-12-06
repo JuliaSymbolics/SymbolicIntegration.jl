@@ -69,11 +69,11 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool)
     x, rate = convert(W, x), convert(W, rate)
     u = (weighted ? rate : -rate) * x
     iszero(u) && return x / rate
-    u < 0 && return -x / rate * PolyLog.reli(2, -expm1(u)) / u
+    u < 0 && return -x / rate * (PolyLog.reli(2, -expm1(u)) / u)
     # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
     # The quadratic term is free of `rate` so that an overflowing `u` leaves it finite.
     quadratic = (weighted ? x^2 : -x^2) / 2
-    return x / rate * PolyLog.reli(2, -expm1(-u)) / u + quadratic
+    return x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool)
 
