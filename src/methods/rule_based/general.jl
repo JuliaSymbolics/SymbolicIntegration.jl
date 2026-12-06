@@ -62,19 +62,18 @@ PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
 # Antiderivative of `x / expm1(rate * x)`, times `exp(rate * x)` in the integrand when
 # `weighted`, vanishing at the origin. Machine integers wrap under negation and products,
-# so all arithmetic on `rate` follows the conversion to floating point. A large integer
-# rate is infinite in a narrow float type, hence the `Float64` working precision.
+# so all arithmetic on `rate` follows the conversion to floating point. Coefficients apply
+# outside this function, so the result keeps at least `Float64` precision and range.
 function removable_euler_primitive(x::Real, rate::Real, weighted::Bool)
-    T = float(promote_type(typeof(x), typeof(rate)))
-    W = promote_type(T, Float64)
+    W = float(promote_type(typeof(x), typeof(rate), Float64))
     x, rate = convert(W, x), convert(W, rate)
     u = (weighted ? rate : -rate) * x
-    iszero(u) && return convert(T, x / rate)
-    u < 0 && return convert(T, -x / rate * PolyLog.reli(2, -expm1(u)) / u)
+    iszero(u) && return x / rate
+    u < 0 && return -x / rate * PolyLog.reli(2, -expm1(u)) / u
     # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
     # The quadratic term is free of `rate` so that an overflowing `u` leaves it finite.
     quadratic = (weighted ? x^2 : -x^2) / 2
-    return convert(T, x / rate * PolyLog.reli(2, -expm1(-u)) / u + quadratic)
+    return x / rate * PolyLog.reli(2, -expm1(-u)) / u + quadratic
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool)
 

@@ -133,6 +133,31 @@ end
     unsigned_coefficient = primitives[1][2][1][1]
     @test unsigned_coefficient(1, UInt(3), UInt(2)) ≈
         unsigned_coefficient(1.0, 3.0, 2.0) rtol = 4eps()
+
+    narrow = (
+        (Float16.((8.0e-5, 1.2e-4)), 1.0e-5, 10_000),
+        (Float16.((-5, -2)), Float16(1.0e-5), 1),
+        (Float32.((2, 5)), 1.0e-40, 1),
+    )
+    for weighted in (false, true), args in ((), (RuleBasedMethod(),))
+        numerator = weighted ? x * exp(k * x) : x
+        integrands = (
+            numerator / (a * exp(k * x) - a),
+            numerator / a / (exp(k * x) - 1),
+        )
+        for integrand in integrands
+            F = integrate(integrand, x, args...)
+            f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+            @testset "weighted=$weighted, $integrand, $(eltype(points)), a=$coefficient" for
+                (points, coefficient, rate) in narrow
+
+                lo, hi = (reference(big(rate) * big(t), weighted) for t in points)
+                expected = (hi - lo) / (big(coefficient) * big(rate)^2)
+                difference = f(points[2], coefficient, rate) - f(points[1], coefficient, rate)
+                @test difference ≈ expected rtol = 1.0e-8
+            end
+        end
+    end
 end
 
 @testset "Rounded exponential bases" begin
