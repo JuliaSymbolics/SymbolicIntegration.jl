@@ -182,7 +182,15 @@ function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     # lift to `QQBar` to find them. Plain `roots(g)` (over the base ring)
     # silently drops the irrational ones.
     rs = roots(Nemo.QQBar, g)
-    return [r for r in rs if iszero(f(r))]
+    result = QQBarFieldElem[]
+    for r in unique(rs)
+        p = f
+        while degree(p) > 0 && iszero(p(r))
+            push!(result, r)
+            p = derivative(p)
+        end
+    end
+    return result
 end
 
 
