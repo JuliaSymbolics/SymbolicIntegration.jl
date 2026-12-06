@@ -37,3 +37,38 @@ using SymbolicUtils
         end
     end
 end
+
+@testset "[Risch] QQBar polynomial roots" begin
+    R, z = polynomial_ring(Nemo.QQBar, :z)
+    a = sqrt(Nemo.QQBar(2))
+    cases = [
+        (R(2), Nemo.QQBarFieldElem[]),
+        (z - a, [a]),
+        (2 * (z - a), [a]),
+        (a * (z - a)^2 * (z + 1), [a, a, Nemo.QQBar(-1)]),
+    ]
+    for (p, expected) in cases
+        @testset "$p" begin
+            rs = Nemo.roots(p)
+            @test length(rs) == length(expected)
+            for r in unique(expected)
+                @test count(==(r), rs) == count(==(r), expected)
+            end
+        end
+    end
+end
+
+@testset "[Risch] Integration methods retain results" begin
+    @variables x
+    cases = [x^2, 1 / (x^2 + 1)]
+    methods = [(), (RuleBasedMethod(),), (RischMethod(catch_errors = true),), (RischMethod(catch_errors = false),)]
+    for integrand in cases, method in methods
+        F = integrate(integrand, x, method...)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        for point in (0.5, 1.0, 2.0)
+            actual = Symbolics.value(Symbolics.substitute(dF, Dict(x => point); fold = Val(true)))
+            expected = Symbolics.value(Symbolics.substitute(integrand, Dict(x => point); fold = Val(true)))
+            @test isapprox(Float64(actual), Float64(expected); rtol = 1.0e-12)
+        end
+    end
+end
