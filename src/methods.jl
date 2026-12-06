@@ -75,8 +75,10 @@ A whole shape may be multiplied or divided by monomials. A term of a sum may not
 itself be a multiplied or divided sum, and only the first shape is a sum.
 
 Every denominator in the result is one of the integrand's denominators, or a power
-of one, up to a numeric factor. An integrand needing any other denominator, such as
-`1 / (a * (x + b)^2)`, is unsupported.
+of one, up to a numeric factor. Factors without `x` in the denominator of the whole
+integrand are divided out as written, so `1 / (a * (x + b)^2)` integrates to
+`-1 / (a * (x + b))`. An integrand needing any other denominator, such as the term
+of a sum `x^3 + 1 / (a * (x + b)^2)`, is unsupported.
 
 At most three real scalar parameters, none named like `t1`, and a small
 expression are accepted. See the Risch manual page for the exact limits. Every

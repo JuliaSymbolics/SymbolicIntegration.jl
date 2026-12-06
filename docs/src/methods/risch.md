@@ -190,12 +190,15 @@ own factors. A divisor of a whole sum divides the whole primitive when one of
 its terms cancels part of it: `(1 + a*x)/(a*b)` integrates to
 `(x + a*x^2/2)/(a*b)`. A divisor that is a quotient of parameters, such as
 `(a/b)^2`, is kept as written, so `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`.
-A listed shape whose antiderivative needs another denominator is unsupported:
-
-- a double pole with a parameter divisor that does not cancel, such as
-  `1/(a*(x + b)^2)`, whose antiderivative is over `a*(x + b)`;
-- a term needing a product of two separate divisors, such as the `x^5` term of
-  `(x^4/b + c/(x + b))/a`.
+When the denominator of the whole integrand has factors without `x`, a primitive
+that needs a denominator the integrand does not write is computed for the
+quotient by those factors, and divided by them as written: `1/(a*(x + b)^2)`
+integrates to `-1/(a*(x + b))`, `(x^4/b + c/(x + b))/a` to
+`(x^5/(5b) + c*log(abs(x + b)))/a`, and `(a + 1/(x + b))/(a*c)` to
+`(a*x + log(abs(x + b)))/(a*c)`. A listed shape whose antiderivative needs
+another denominator is unsupported, such as a term of a sum with its own
+divisor, as in `x^3 + 1/(a*(x + b)^2)`, whose antiderivative is over
+`a*(x + b)`.
 
 Logarithms from rational poles and exponential quotients retain the integrand's
 denominator expressions. Tangent primitives can contain logarithms of

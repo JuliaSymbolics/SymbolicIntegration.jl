@@ -200,8 +200,12 @@ function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars)
     )
 end
 
+struct SourceDenominatorError <: Exception
+    msg::String
+end
+
 function decline_denominator()
-    throw(NotImplementedError("Risch antiderivative with symbolic parameters has no source denominator"))
+    throw(SourceDenominatorError("Risch antiderivative with symbolic parameters has no source denominator"))
 end
 
 # Power `k` with `exponents^k` the inverse of the net parameter exponents `net` of a term, or 0,
@@ -335,11 +339,50 @@ function parameter_log(factors, vars, input_domain, height, sources)
         elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
             mpoly_to_symbolic(q, vars)
         else
-            throw(NotImplementedError("Risch logarithm with symbolic parameters has no source denominator"))
+            throw(SourceDenominatorError("Risch logarithm with symbolic parameters has no source denominator"))
         end
         push!(logs, multiplicity * log(abs(arg)))
     end
     return sum(logs; init = 0)
+end
+
+# The written factors without `x` of the denominator of `f` and the quotient without them, or
+# `nothing` if there are none.
+function split_outer_divisor(f, x)
+    f = unwrap_const(f)
+    iscall(f) && operation(f) === (/) || return nothing
+    num, den = unwrap_const.(arguments(f))
+    factors = iscall(den) && operation(den) === (*) ? arguments(den) : [den]
+    outer = filter(g -> !depends_on(g, x), factors)
+    inner = filter(g -> depends_on(g, x), factors)
+    isempty(outer) && return nothing
+    return prod(outer), isempty(inner) ? num : num / prod(inner)
+end
+
+"""
+    integrate_parameterized(f, x, params)
+
+Integrate `f` over the parameter field. When the primitive needs a denominator that `f` does not
+write, the written divisor without `x` of `f` is set aside, the quotient by it is integrated the
+same way, and the primitive is divided by the divisor as written.
+"""
+function integrate_parameterized(f, x, params)
+    try
+        return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params, f)
+    catch e
+        e isa SourceDenominatorError || rethrow()
+        outer = split_outer_divisor(f, x)
+        outer === nothing && throw(NotImplementedError(e.msg))
+        divisor, inner = outer
+        inner_params = supported_parameters(inner, x)
+        isempty(inner_params) && throw(NotImplementedError(e.msg))
+        try
+            return integrate_symbolic_parameters(analyze_expr(inner, x, inner_params)..., inner_params, inner) / divisor
+        catch e2
+            e2 isa SourceDenominatorError && throw(NotImplementedError(e2.msg))
+            rethrow()
+        end
+    end
 end
 
 function integrate_symbolic_parameters(p, funs, vars, args, params, f)
