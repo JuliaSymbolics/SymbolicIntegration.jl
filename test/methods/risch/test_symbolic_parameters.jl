@@ -141,6 +141,7 @@ end
         1 / ratio / a => log(abs(ratio)) / a,
         x / (a * b) => x^2 / (2a * b),
         x^2 / (3b) => x^3 / (9b),
+        (1 + a * x) / (a * b) => (x + (1 // 2) * a * x^2) / (a * b),
     )
     for (f, primitive) in kept
         @testset "$f" begin
@@ -195,6 +196,38 @@ end
     # Rounding of `a / b` dominates the Float64 integrand here, so only finiteness is compared.
     primitive = integrate(1 / (x + a / b), x, RischMethod(catch_errors = false))
     @test isfinite(evaluate_in(Float64, primitive, Dict(Symbolics.unwrap.((x, a, b)) .=> (-1.9, 2.09, 1.1))))
+end
+
+@testset "Risch parameter divisors keep their written scale" begin
+    @variables x a b c s t
+    strict = RischMethod(catch_errors = false)
+    cases = (
+        (x / (s * a) + 1 / (t * a^2), (x, a, s, t), (0.5f0, 1.0f12, 1.0f10, 1.0f-10)),
+        (x / (s * a) + 1 / (t * a^2), (x, a, s, t), (0.5, 1.0e60, 1.0e100, 1.0e-100)),
+        ((1 + a * x) / (a * b), (x, a, b), (0.5, 2.0, 3.0)),
+        (c / (s * (x + a)), (x, a, s, c), (0.5f0, 1.0f3, 1.0f10, 1.0f-10)),
+        (c * exp(x) / (a + exp(x)), (x, a, c), (0.7f0, 1.0f12, 1.0f-12)),
+        (c * exp(x) / (a + exp(x)), (x, a, c), (0.7, 1.0e12, 1.0e-12)),
+    )
+    @testset "$f at $point" for (f, vars, point) in cases
+        T = typeof(first(point))
+        primitive = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(primitive))
+        F, dF, direct = (build_function(g, vars...; expression = Val(false)) for g in (primitive, df, f))
+        @test isfinite(F(point...))
+        @test isfinite(dF(point...))
+        @test isapprox(dF(point...), direct(point...); rtol = 16eps(T), atol = 0)
+    end
+
+    # Divisors of one parameter monomial with different numeric factors.
+    @testset "$f in $T" for (T, scale) in ((Float32, 1.0e20), (Float64, 1.0e200)),
+            f in (x / (scale * a) + 1 / (a / scale), x / (a / scale) + 1 / (scale * a))
+        primitive = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(primitive))
+        values = Dict(Symbolics.unwrap.((x, a)) .=> T.((0.5, 3.0)))
+        @test isfinite(evaluate_in(T, primitive, values))
+        @test isapprox(evaluate_in(T, df, values), evaluate_in(T, f, values); rtol = 16eps(T), atol = 0)
+    end
 end
 
 @testset "Risch declines parameter sums" begin
