@@ -1086,54 +1086,62 @@ function trinomial_log_primitive(a, b, c, d, e, x)
     return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
 end
 
-function negative_quadratic_log_value(a, b, c, e, x)
+function quadratic_log_value(order, a, b, c, e, x)
     s = (c * x + b) * x
     q = a + s
-    value = !(q isa Complex) && -3 // 2 < q < -1 // 2 ? log1p(-(a + 1 + s)) : log(-q)
-    return (e / (2 * c)) * value
+    scale = e / (2 * c)
+    if order == 0
+        value = !(q isa Union{Complex, Nemo.AcbFieldElem}) && -3 // 2 < q < -1 // 2 ?
+            log1p(-(a + 1 + s)) : log(-q)
+        return scale * value
+    end
+    ratio = (b + 2 * c * x) / q
+    slope = scale * ratio
+    order == 1 && return slope
+    previous, current = slope, e / q - ratio * slope
+    c_over_q = c / q
+    # Differentiate q * F′ = scale * q′ and use q″ = 2c.
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return current
 end
 
-quadratic_log_ratio_value(a, b, c, e, x) = e / ((c * x + b) * x + a)
-
-function negative_quadratic_log_slope(a, b, c, e, x)
-    return (e / (2 * c)) * quadratic_log_ratio_value(a, b, c, b + 2 * c * x, x)
-end
-
-function evaluate_quadratic_log(f, a, b, c, e, x::QuadraticExactReal)
-    isfinite(x) || return f(a, b, c, e, x)
-    T = promote_type(typeof(float(x)), map(typeof, filter(v -> v isa AbstractFloat, (a, c, e)))...)
+function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
+    isfinite(x) || return quadratic_log_value(order, a, b, c, e, x)
+    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
     target = precision(T)
     p = target + 32
     while true
         R = Nemo.ArbField(p; cached = false)
-        value = f(
+        point = if x isa Complex
+            C = Nemo.AcbField(p; cached = false)
+            C(quadratic_exact_ball(R, real(x)), quadratic_exact_ball(R, imag(x)))
+        else
+            quadratic_exact_ball(R, x)
+        end
+        value = quadratic_log_value(
+            order,
             quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
-            quadratic_exact_ball(R, c), quadratic_exact_ball(R, e), quadratic_exact_ball(R, x)
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, e), point
         )
-        if isfinite(value) && Nemo.accuracy_bits(value) >= target + 16
-            return T === BigFloat ? BigFloat(value) : T(Float64(value))
+        parts = value isa Nemo.AcbFieldElem ? (real(value), imag(value)) : (value,)
+        if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, parts)
+            rounded = map(v -> T === BigFloat ? BigFloat(v) : T(Float64(v)), parts)
+            return x isa Complex ? complex(rounded...) : only(rounded)
         end
         p *= 2
     end
     return
 end
 
-evaluate_quadratic_log(f, a, b, c, e, x) = f(a, b, c, e, x)
+evaluate_quadratic_log(order, a, b, c, e, x) = quadratic_log_value(order, a, b, c, e, x)
 
-log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(negative_quadratic_log_value, a, b, c, e, x)
-log_negative_quadratic_slope(a, b, c, e, x) = evaluate_quadratic_log(negative_quadratic_log_slope, a, b, c, e, x)
-quadratic_log_ratio(a, b, c, e, x) = evaluate_quadratic_log(quadratic_log_ratio_value, a, b, c, e, x)
-
-unscaled_quadratic_log_slope(a, b, c, x) = 2 * log_negative_quadratic_slope(a, b, c, c, x)
-
+log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(0, a, b, c, e, x)
+quadratic_log_derivative(a, b, c, e, x, order) = evaluate_quadratic_log(order, a, b, c, e, x)
 @register_symbolic log_negative_quadratic(a, b, c, e, x)
-@register_symbolic log_negative_quadratic_slope(a, b, c, e, x)
-@register_symbolic quadratic_log_ratio(a, b, c, e, x)
-Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 log_negative_quadratic_slope(a, b, c, e, x)
-Symbolics.@register_derivative log_negative_quadratic_slope(a, b, c, e, x) 5 begin
-    quadratic_log_ratio(a, b, c, e, x) -
-        unscaled_quadratic_log_slope(a, b, c, x) * log_negative_quadratic_slope(a, b, c, e, x)
-end
-Symbolics.@register_derivative quadratic_log_ratio(a, b, c, e, x) 5 begin
-    -unscaled_quadratic_log_slope(a, b, c, x) * quadratic_log_ratio(a, b, c, e, x)
+@register_symbolic quadratic_log_derivative(a, b, c, e, x, order)
+Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 quadratic_log_derivative(a, b, c, e, x, 1)
+Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order) 5 begin
+    quadratic_log_derivative(a, b, c, e, x, order + 1)
 end

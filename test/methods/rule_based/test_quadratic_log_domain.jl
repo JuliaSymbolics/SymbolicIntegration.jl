@@ -89,6 +89,48 @@ end
             @test df(point) ≈ (π - 4point) / Q
         end
     end
+    @testset "Compiled values and derivatives across numeric types" begin
+        exact = -big(17) // 5
+        cases = (
+            (-3, -2, -4, 0.5, Float64),
+            (-3, -2, -4, 0.5f0, Float32),
+            (-3, -2, -4.0, 0.5f0, Float64),
+            (BigFloat(-3), -2, -4, 0.5, BigFloat),
+            (big(-3), -2, -4, 0.5, BigFloat),
+            (exact, -2, -4, 0.5, BigFloat),
+            (exact + 1 // big(2)^100, -2, -4, 0.5, BigFloat),
+            (-1, -3, -6, 0.0 + 0.0im, ComplexF64),
+            (-3, -3, -6, 0.5235987755982988 + 0.8519649770923463im, ComplexF64),
+        )
+        D = Differential(x)
+        for (a, c, e, point, T) in cases
+            @testset "a=$a, c=$c, e=$e, x=$point" begin
+                q = a + π * x + c * x^2
+                F = integrate((π + e * x) / q, x, RuleBasedMethod())
+                dF = Symbolics.expand_derivatives(D(F))
+                ddF = Symbolics.expand_derivatives(D(dF))
+                dddF = Symbolics.expand_derivatives(D(ddF))
+                refs = setprecision(BigFloat, 512) do
+                    X = big(point)
+                    A, B, C, E = BigFloat.((a, π, c, e))
+                    Q = A + B * X + C * X^2
+                    slope = (B + 2C * X) / Q
+                    scale = E / (2C)
+                    (
+                        scale * log(-Q), scale * slope,
+                        scale * (2C / Q - slope^2), scale * (2slope^3 - 6C * slope / Q),
+                    )
+                end
+                for nanmath in (true, false), (expr, ref) in zip((F, dF, ddF, dddF), refs)
+                    f = Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+                    actual, expected = f(point), T(ref)
+                    @test actual isa T
+                    @test isfinite(actual)
+                    @test abs(actual - expected) <= 2eps(abs(expected))
+                end
+            end
+        end
+    end
 end
 
 @testset "Negative-definite quadratic with divisions" begin
