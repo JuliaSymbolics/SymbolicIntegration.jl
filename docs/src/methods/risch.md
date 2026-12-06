@@ -182,8 +182,10 @@ integrate((a + b*x)^(3//2) * (A + B*x), x, RischMethod())
 These results retain their exact formulas for evaluation with extra
 precision at numeric arguments. This keeps the trigonometric phase
 accurate at large arguments and avoids intermediate overflow in the
-polynomial case. Symbolics can differentiate the result with respect to
-the integration variable.
+polynomial case. Irrational arguments such as `π` are first rounded to
+the result type, `BigFloat` if any argument is one and `Float64`
+otherwise. Symbolics can differentiate the result with respect to the
+integration variable.
 
 When any denominator is even, use the antiderivative on real intervals with
 `a*x + b > 0`. With only odd denominators, powers are interpreted using the

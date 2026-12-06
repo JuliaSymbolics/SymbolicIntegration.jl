@@ -236,6 +236,43 @@
         end
     end
 
+    @testset "Irrational arguments" begin
+        radicand = a + b * x
+        product = sqrt(radicand) * radicand^(3 // 2)
+        F = integrate(A * B * product, x, RischMethod(catch_errors = false))
+        D = Symbolics.expand_derivatives(Differential(x)(F))
+        boundaries = (
+            (1 // 3, -1 // 3, 1), (π, π, -1), (π, -π, 1),
+        )
+        for expr in (F, D), (t, a0, b0) in boundaries, A0 in (0, 1)
+            @test iszero(value_at(expr, Dict{Num, Any}(x => t, a => a0, b => b0, A => A0, B => π)))
+        end
+        for expr in (F, D)
+            @test_throws DomainError value_at(expr, Dict{Num, Any}(x => 4, a => π, b => -1, A => 1, B => π))
+        end
+
+        # The cofactor cancels to zero away from the boundary.
+        cancelling = integrate((A - B) * product, x, RischMethod(catch_errors = false))
+        for expr in (cancelling, Symbolics.expand_derivatives(Differential(x)(cancelling)))
+            @test iszero(value_at(expr, Dict{Num, Any}(x => 1, a => 2, b => 1, A => π, B => π)))
+        end
+
+        cosine = integrate(cos(sqrt(x)), x, RischMethod(catch_errors = false))
+        forms = (
+            (F, Dict{Num, Any}(x => π, a => ℯ, b => 1, A => π, B => ℯ)),
+            (F, Dict{Num, Any}(x => π, a => ℯ, b => 0, A => π, B => ℯ)),
+            (cosine, Dict{Num, Any}(x => π)),
+        )
+        for (primitive, inputs) in forms, expr in (primitive, Symbolics.expand_derivatives(Differential(x)(primitive)))
+            @test value_at(expr, inputs) === value_at(expr, Dict(k => float(v) for (k, v) in inputs))
+        end
+        mixed = Dict{Num, Any}(x => big"2.5", a => π, b => 1, A => ℯ, B => 1)
+        rounded = merge(mixed, Dict{Num, Any}(a => BigFloat(π), A => BigFloat(ℯ)))
+        for expr in (F, D)
+            @test value_at(expr, mixed) == value_at(expr, rounded)
+        end
+    end
+
     @testset "Input exponent limit" begin
         F = integrate(a^6 * sqrt(a + b * x), x, RischMethod(catch_errors = false))
         D = Symbolics.expand_derivatives(Differential(x)(F))

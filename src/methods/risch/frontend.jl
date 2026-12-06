@@ -862,8 +862,10 @@ function radical_sqrt(value::Nemo.QQBarFieldElem)
     return sqrt(value)
 end
 
-function (p::AffineRadicalResult)(args::Real...)
-    T = any(x -> x isa BigFloat, args) ? BigFloat : Float64
+function (p::AffineRadicalResult)(inputs::Real...)
+    T = any(x -> x isa BigFloat, inputs) ? BigFloat : Float64
+    # Irrationals have no exact rational form, so round them as ordinary arithmetic does.
+    args = map(x -> x isa AbstractIrrational ? T(x) : x, inputs)
     formula = p.slope_index !== nothing && iszero(args[p.slope_index]) ? p.zero_slope : p.formula
     all(isfinite, args) || return T(NaN)
     bits = precision(T)
