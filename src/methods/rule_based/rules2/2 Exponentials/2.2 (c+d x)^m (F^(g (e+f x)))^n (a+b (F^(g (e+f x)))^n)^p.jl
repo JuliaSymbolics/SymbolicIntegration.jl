@@ -10,15 +10,23 @@ file_rules = [
                     base = SymbolicUtils.unwrap_const((~F))
                     a = SymbolicUtils.unwrap_const((~a))
                     b = SymbolicUtils.unwrap_const((~b))
+                    is_real_param = v -> begin
+                        u = SymbolicUtils.unwrap_const(v)
+                        u isa Real || SymbolicUtils.symtype(u) <: Real
+                    end
                     use_real_log = eq((~m), 1) && eq((~n), 1) && base isa Real && base > 0 &&
-                    all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g))) &&
+                    all(is_real_param, ((~e), (~f), (~g))) &&
                     if a isa Real && b isa Real
                         a < 0 < b || b < 0 < a
                 elseif eq((~a) + (~b), 0)
                         true
                 else
                         ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
-                        ratio isa Real && isfinite(ratio) && ratio < 0
+                        if ratio isa Real
+                            isfinite(ratio) && ratio < 0
+                    else
+                            is_real_param(a) && is_real_param(b)
+                    end
                 end
                     log_argument = 1 + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ (~a)
                     boundary_log = log(use_real_log ? abs(log_argument) : log_argument)
