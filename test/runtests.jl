@@ -103,6 +103,7 @@ end
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")
             include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
+            include("methods/rule_based/test_1_1_1_3_predicate_slots.jl")
             include("methods/rule_based/test_cos_recurrence_sign.jl")
             include("methods/rule_based/test_repeated_prewalk_cycle.jl")
             include("methods/rule_based/test_rule_cache_invalidation.jl")
