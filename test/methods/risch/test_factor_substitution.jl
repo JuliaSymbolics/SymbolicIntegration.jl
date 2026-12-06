@@ -132,17 +132,13 @@ end
         end
         @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
     end
-    singular = x / (sqrt(1 + x^2) - (1 + x^2)^(1 // 2))
+    radical = sqrt(1 + x^2)
+    singular = x / ((1 + radical)^2 - (2 + x^2 + 2radical))
     empty_domain = x / (1 + sqrt(-x^2))
-    unsupported_sqrt = "integrand contains unsupported function sqrt"
-    for (f, degree, message) in (
-            (quadratic, 0, unsupported_sqrt),
-            (singular, 4, "integrand contains power with unsupported exponent 1//2"),
-            (empty_domain, 4, unsupported_sqrt),
-        )
+    for (f, degree) in ((quadratic, 0), (singular, 4), (empty_domain, 4))
         result = integrate(f, x, RischMethod(); max_radical_residue_degree = degree)
         @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
-        @test_throws SymbolicIntegration.NotImplementedError(message) integrate(
+        @test_throws SymbolicIntegration.NotImplementedError("integrand contains unsupported function sqrt") integrate(
             f, x, RischMethod(catch_errors = false); max_radical_residue_degree = degree
         )
     end
