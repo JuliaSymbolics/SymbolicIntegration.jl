@@ -73,3 +73,77 @@
         @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
     end
 end
+
+@testset "Risch rational derivative-factor substitutions" begin
+    @variables x
+    cases = (
+        (
+            "logarithmic substitution", log(x) / (x * sqrt(1 + log(x))),
+            t -> log(t) / (t * sqrt(1 + log(t))),
+            T -> (exp(-one(T)) * (1 + T(2)^-20), T(3) / 4, prevfloat(one(T)), nextfloat(one(T)), T(5) / 4, T(2)^40),
+            t -> inv(t * sqrt(1 + log(t))),
+        ),
+        (
+            "quadratic substitution", x / (1 + sqrt(1 + x^2)),
+            t -> t / (1 + sqrt(1 + t^2)),
+            T -> (-T(2)^40, -T(2), -T(2)^-40, zero(T), T(2)^-40, T(2), T(2)^40),
+            zero,
+        ),
+        (
+            "scaled logarithmic substitution", log(x) / (x * sqrt(2 + 3log(x))),
+            t -> log(t) / (t * sqrt(2 + 3log(t))),
+            T -> (exp(-T(2) / 3) * (1 + T(2)^-20), T(3) / 4, prevfloat(one(T)), nextfloat(one(T)), T(5) / 4),
+            t -> inv(t * sqrt(2 + 3log(t))),
+        ),
+    )
+
+    methods = (
+        ("default", ()),
+        ("Risch with error catching", (RischMethod(),)),
+        ("Risch without error catching", (RischMethod(catch_errors = false),)),
+    )
+    for (backend, method) in methods, (name, integrand, expected, points, cancellation_scale) in cases
+        @testset "$name, $backend" begin
+            result = Symbolics.wrap(integrate(integrand, x, method...))
+            solved = !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            @test solved
+            if solved
+                derivative = Symbolics.expand_derivatives(Differential(x)(result))
+                for T in (Float64, BigFloat), t in points(T)
+                    substitutions = Dict(x => t)
+                    value = Symbolics.value(substitute(result, substitutions; fold = Val(true)))
+                    slope = Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+                    @test value isa T && isfinite(value)
+                    # The two terms in the logarithmic primitive's derivative cancel at x = 1.
+                    @test slope isa T && isapprox(slope, expected(t); rtol = 32eps(T), atol = 8eps(T) * cancellation_scale(t))
+                end
+            end
+        end
+    end
+
+    quadratic = cases[2][2]
+    root = (1 + x^2)^(1 // 2)
+    @test isequal(integrate(quadratic, x, RuleBasedMethod()), root - log(1 + root))
+
+    for f in ((1 + x) / (1 + sqrt(1 + x^2)), x / (sqrt(1 + x^2) + sqrt(2 + x^2)))
+        for method in ((), (RuleBasedMethod(),), (RischMethod(),))
+            result = integrate(f, x, method...)
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
+        end
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    end
+    singular = x / (sqrt(1 + x^2) - (1 + x^2)^(1 // 2))
+    empty_domain = x / (1 + sqrt(-x^2))
+    unsupported_sqrt = "integrand contains unsupported function sqrt"
+    for (f, degree, message) in (
+            (quadratic, 0, unsupported_sqrt),
+            (singular, 4, "integrand contains power with unsupported exponent 1//2"),
+            (empty_domain, 4, unsupported_sqrt),
+        )
+        result = integrate(f, x, RischMethod(); max_radical_residue_degree = degree)
+        @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
+        @test_throws SymbolicIntegration.NotImplementedError(message) integrate(
+            f, x, RischMethod(catch_errors = false); max_radical_residue_degree = degree
+        )
+    end
+end

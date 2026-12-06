@@ -703,7 +703,7 @@ function collect_radicals!(radicals, f, x)
     return true
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+function integrate_linear_radicals(f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false)
     SymbolicUtils.issym(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
         iscall(term) && operation(term) === (^) || return nothing
@@ -738,7 +738,12 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
     end
     transformed = substitute(f, replacements; fold = Val(true)) * (q / a) * x^(q - 1)
     _, u = polynomial_ring(Nemo.QQ, :u)
-    rational = transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
+    rational = try
+        transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
+    catch e
+        decline_zero_denominator && e isa DivideError || rethrow()
+        return nothing
+    end
 
     root = if q == 2
         sqrt(radicand)
