@@ -30,9 +30,9 @@ function check_primitive(f, x, a, b, c, points)
     return
 end
 
-function check_declined(f, x)
+function check_declined(f, x, message = "unsupported symbol")
     unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
-    @test_throws "unsupported symbol" integrate(f, x, RischMethod(catch_errors = false))
+    @test_throws message integrate(f, x, RischMethod(catch_errors = false))
     @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
     return
 end
@@ -58,7 +58,7 @@ const GENERIC_POINTS = ((0.3, 2.0, 3.0, 5.0), (3.7, -2.0, -1.5, 0.25), (0.45, 1.
             ),
         ),
         "double pole" => (
-            (m / u^2, 1 / (x + a)^2, b * x^3 + 1 / (x + a)^2, x / c + 1 / (2x + a)^2),
+            (a^2 / u^2, 1 / (x + a)^2, b * x^3 + 1 / (x + a)^2, x / c + 1 / (2x + a)^2),
             ((a - b) / (x + c)^2, 1 / (x + a - b)^2, c * x^3 + 1 / (x + a + b)^2),
         ),
         "exp" => (
@@ -102,16 +102,70 @@ end
         c * exp(2x + b), c * tan(x + b), c * atan(x + b) / (1 + (x + b)^2),
         c * exp(x) / (b + 2 * exp(x)),
     )
-    for g in (sums..., single_terms..., calls...), w in outer
-        @testset "$(w(g))" check_primitive(w(g), x, a, b, c, points)
-    end
-    for g in single_terms, f in (x^3 + a * g, x^3 + g / a, c * (x^3 + a * g))
+    # The primitive would need a product of two of the integrand's denominators.
+    double = c / (x + b)^2 + x^3
+    products = (
+        (w(g) for g in (1 / (x + b)^2, double) for w in outer[2:4])...,
+        (x^4 / b + c / (2x + b)) / a, x^3 + 1 / (x + b)^2 / a,
+    )
+    nested = (f for g in single_terms for f in (x^3 + a * g, x^3 + g / a, c * (x^3 + a * g)))
+    for f in ((w(g) for g in (sums..., single_terms..., calls...) for w in outer)..., nested...)
+        any(isequal(f), products) && continue
         @testset "$f" check_primitive(f, x, a, b, c, points)
+    end
+    for f in products
+        @testset "$f" check_declined(f, x, "no source denominator")
     end
     # A sum below the outer factor, or another shape, as a term of a sum is unsupported.
     for g in (sums..., calls...), f in (x^3 + a * g, x^3 + g / a)
         @testset "$f" check_declined(f, x)
     end
+end
+
+@testset "Risch primitives keep source denominators" begin
+    @variables x a b c
+    shifted, ratio, scaled, slope = x + b, x + a / b, x / c + a / b, a * x + b
+    kept = (
+        1 / shifted^2 => -1 / shifted,
+        1 / ratio^2 => -1 / ratio,
+        a / ratio^2 => -a / ratio,
+        1 / scaled^2 => -c / scaled,
+        a / scaled^2 => -a * c / scaled,
+        1 / scaled^2 / c => -1 / scaled,
+        a / slope^2 => -1 / slope,
+        a^2 / slope^2 => -a / slope,
+        c / shifted^2 + x^3 => -c / shifted + (1 // 4) * x^4,
+        1 / ratio^2 + x^3 => -1 / ratio + (1 // 4) * x^4,
+        x / c + 1 / (2x + a)^2 => (1 // 2) * x^2 / c + (-1 // 2) / (2x + a),
+        1 / ratio + 1 / scaled => log(abs(ratio)) + c * log(abs(scaled)),
+        1 / ratio / a => log(abs(ratio)) / a,
+        x / (a * b) => x^2 / (2a * b),
+        x^2 / (3b) => x^3 / (9b),
+    )
+    for (f, primitive) in kept
+        @testset "$f" begin
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod(catch_errors = false))), Symbolics.unwrap(primitive))
+        end
+    end
+    declined = (
+        (1 / u^2 / d for u in (shifted, ratio) for d in (a, c))...,
+        1 / scaled^2 / a, a / slope^2 / c,
+        (1 / ratio^2 + x^3) / a, (1 / ratio^2 + 1 / (x + c)^0) / a,
+        (a + x / c) / a, (x / a + x^2 / b) / a,
+    )
+    for f in declined
+        @testset "$f" check_declined(f, x, "no source denominator")
+    end
+    for f in (1 / slope^3, 1 / ratio^3, 1 / scaled^3 / a, 1 / ratio^2 + 1 / shifted, 1 / scaled + 1 / shifted^2)
+        @testset "$f" check_declined(f, x)
+    end
+
+    # Next to the pole only the same Float64 operations as the integrand are comparable.
+    f = 1 / ratio^2
+    primitive = integrate(f, x, RischMethod(catch_errors = false))
+    values = Dict(Symbolics.unwrap.((x, a, b)) .=> (-1.9, 2.09, 1.1))
+    @test isfinite(evaluate_in(Float64, primitive, values))
+    @test evaluate_in(Float64, expand_derivatives(Differential(x)(primitive)), values) ≈ evaluate_in(Float64, f, values)
 end
 
 @testset "Risch symbolic parameters in Float64" begin
@@ -131,6 +185,7 @@ end
         c * exp(x) / (a + exp(x)) => ((0.7, 1.0e12, 0, 1.0e-12), (30.0, 1.0e-12, 0, 1.0e12)),
         exp(x) / (a / b + exp(x)) => ((705.0, 1000.0, 1000.0, 0), (600.0, 1.0e60, 1.0e60, 0)),
         1 / (x + a / b) => ((1.0e10, 1.0e300, 1.0e300, 0),),
+        1 / (x / c + a / b)^2 => ((1.0, 1.0e104, 1.0e104, 1.0e104),),
         c * exp(x + a) => ((-1.0e3 + 0.5, 1.0e3, 0, 1.0e8),),
         c * tan(x + a) => ((-1.0e8 + 0.5, 1.0e8, 0, 3.0),),
     )

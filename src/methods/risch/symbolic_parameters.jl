@@ -192,15 +192,40 @@ function flatten_tower(p::MPolyRingElem{QQFieldElem}, generators, params, h)
     return AbstractAlgebra.evaluate(p, params)
 end
 
-# `p` divided by the monomial with exponents `shift`, term by term.
-function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars, shift = zeros(Int, length(vars)))
+function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars)
+    monomial(e) = prod(vars[i]^e[i] for i in eachindex(e) if e[i] > 0; init = 1)
+    return sum(
+        to_symb(c) * monomial(e) for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
+        init = 0
+    )
+end
+
+function decline_denominator()
+    throw(NotImplementedError("Risch antiderivative with symbolic parameters has no source denominator"))
+end
+
+# `num / den` for a parameter monomial `den`, dividing each term only by a power of one of
+# `divisors`, given as `(expression, coefficient, exponents)`.
+function parameter_quotient(num, den, vars, divisors)
+    length(den) == 1 || decline_denominator()
+    shift = only(AbstractAlgebra.exponent_vectors(den))
     monomial(e) = prod(vars[i]^e[i] for i in eachindex(e) if e[i] > 0; init = 1)
     function term(c, e)
-        t = to_symb(c) * monomial(e - shift)
-        return any(shift .> e) ? t / monomial(shift - e) : t
+        c = c // only(coefficients(den))
+        below = max.(shift .- e, 0)
+        above = max.(e .- shift, 0)
+        iszero(below) && return to_symb(c) * monomial(above)
+        for (expr, scale, exponents) in divisors
+            i = findfirst(>(0), exponents)
+            i === nothing && continue
+            k = below[i] ÷ exponents[i]
+            k > 0 && below == k .* exponents || continue
+            return to_symb(c * scale^k) * monomial(above) / expr^k
+        end
+        return decline_denominator()
     end
     return sum(
-        term(c, e) for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
+        term(c, e) for (c, e) in zip(coefficients(num), AbstractAlgebra.exponent_vectors(num));
         init = 0
     )
 end
@@ -222,18 +247,37 @@ function source_denominators(f, x)
     return [first(power_base(d)) for (_, den) in summands for d in den]
 end
 
+# Divisors free of `x` as written in `f`, including the constant part of a divisor with `x`.
+function parameter_divisors(f, x, found = Any[])
+    f = unwrap_const(f)
+    iscall(f) || return found
+    op, as = operation(f), arguments(f)
+    if op === (/)
+        den = unwrap_const(as[2])
+        factors = iscall(den) && operation(den) === (*) ? arguments(den) : [den]
+        constant = unwrap_const(prod(filter(g -> !depends_on(g, x), factors); init = 1))
+        constant isa Number || push!(found, depends_on(den, x) ? constant : den)
+    end
+    foreach(a -> parameter_divisors(a, x, found), as)
+    return found
+end
+
+generator_free(p, height) = all(i -> degree(p, i) == 0, 1:height)
+
 # One logarithm per irreducible factor keeps products of nearby poles unexpanded. Each factor is
 # written as the integrand denominator it equals up to a constant; only the parameter-free
 # factors of a tangent primitive have none.
 function parameter_log(p, vars, input_domain, height, sources)
     AbstractAlgebra.is_unit(p) && return 0
-    generator_free(f) = all(i -> degree(numerator(f), i) == 0 && degree(denominator(f), i) == 0, 1:height)
     logs = Any[]
     for (q, multiplicity) in factor(p)
         # Factors independent of the tower generators contribute an integration constant.
         any(i -> degree(q, i) > 0, 1:height) || continue
         require_existing_singularities(q, input_domain)
-        k = findfirst(((_, flat),) -> generator_free(flat // q), sources)
+        k = findfirst(sources) do (_, flat)
+            ratio = flat // q
+            generator_free(numerator(ratio), height) && generator_free(denominator(ratio), height)
+        end
         arg = if k !== nothing
             first(sources[k])
         elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
@@ -246,7 +290,7 @@ function parameter_log(p, vars, input_domain, height, sources)
     return sum(logs; init = 0)
 end
 
-function integrate_symbolic_parameters(p, funs, vars, args, params, denominators)
+function integrate_symbolic_parameters(p, funs, vars, args, params, f)
     ops = operation.(funs[2:end])
     param_names = [Symbol(:p, i) for i in eachindex(params)]
     C, cs = polynomial_ring(Nemo.QQ, param_names)
@@ -299,17 +343,26 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, denominators
     end
     flatten(f, h) = flatten_tower(f, flat_tower, flat_params, h)
     tower_form = Dict(zip(funs[2:end], vars[2:end]))
-    sources = [(e, flat_expr(substitute(e, tower_form))) for e in denominators]
+    sources = [(e, flat_expr(substitute(e, tower_form))) for e in source_denominators(f, args[1])]
+    divisors = map(parameter_divisors(f, args[1])) do e
+        flat = flat_expr(substitute(e, tower_form))
+        num, den = numerator(flat), denominator(flat)
+        length(num) == 1 && AbstractAlgebra.is_constant(den) || return (e, Nemo.QQ(0), zeros(Int, nvars(flat_ring)))
+        return (e, only(coefficients(num)) // only(coefficients(den)), only(AbstractAlgebra.exponent_vectors(num)))
+    end
     function to_symbolic(f, h)
         flat = flat_zero + flatten(f, h)
-        den = denominator(flat)
-        isone(den) && return mpoly_to_symbolic(numerator(flat), output_vars)
+        num, den = numerator(flat), denominator(flat)
+        isone(den) && return mpoly_to_symbolic(num, output_vars)
         require_existing_singularities(den, input_domain)
-        # A common denominator of parameter powers can overflow or underflow.
-        content = reduce((a, b) -> min.(a, b), AbstractAlgebra.exponent_vectors(den))
-        num = mpoly_to_symbolic(numerator(flat), output_vars, content)
-        primitive = mpoly_to_symbolic(den, output_vars, content)
-        return isequal(primitive, 1) ? num : num / primitive
+        generator_free(den, nnonconstant) && return parameter_quotient(num, den, output_vars, divisors)
+        # A pole term must be a polynomial in the parameters over one source denominator.
+        for (expr, flat_source) in sources
+            c = flat * flat_source
+            AbstractAlgebra.is_constant(denominator(c)) && generator_free(numerator(c), nnonconstant) || continue
+            return mpoly_to_symbolic(divexact(numerator(c), denominator(c)), output_vars) / expr
+        end
+        return decline_denominator()
     end
 
     return sum(g; init = 0) do term

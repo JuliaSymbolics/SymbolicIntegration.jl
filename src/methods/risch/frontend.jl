@@ -754,7 +754,7 @@ function integrate_risch(
         catch e
             e isa NotImplementedError || rethrow()
             params = supported_parameters(f, x)
-            isempty(params) || return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params, source_denominators(f, x))
+            isempty(params) || return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params, f)
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             result === nothing && rethrow()
             return result

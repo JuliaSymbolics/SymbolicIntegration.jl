@@ -74,6 +74,10 @@ quotients and integer powers of parameters and numeric literals.
 A whole shape may be multiplied or divided by monomials. A term of a sum may not
 itself be a multiplied or divided sum, and only the first shape is a sum.
 
+Every denominator in the result is one of the integrand's denominators, or a power
+of one, up to a numeric factor. An integrand needing any other denominator, such as
+`1 / (a * (x + b)^2)`, is unsupported.
+
 At most three real scalar parameters, none named like `t1`, and a small
 expression are accepted. See the Risch manual page for the exact limits. Every
 other input with parameters is unsupported.

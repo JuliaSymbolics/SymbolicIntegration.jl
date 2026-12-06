@@ -171,14 +171,27 @@ sum, as in `x^3 + a*(x + 1/(x + b))`, and the shapes after the first row cannot
 be terms of a sum.
 
 The shape is read from the expression tree as written, after the automatic
-simplification of Symbolics. Each logarithm takes a denominator of the
-integrand as written, without clearing parameter denominators.
+simplification of Symbolics.
+
+Every denominator in the result is a denominator of the integrand as written, or
+a power of one, up to a numeric factor; parameter denominators are not cleared.
+A listed shape whose antiderivative needs another denominator is unsupported:
+
+- a double pole with a parameter divisor that does not cancel, such as
+  `1/(a*(x + b)^2)`, whose antiderivative is over `a*(x + b)`;
+- a term needing a product of two separate divisors, such as the `x^5` term of
+  `(x^4/b + c/(x + b))/a`.
+
+Logarithms from rational poles and exponential quotients retain the integrand's
+denominator expressions. Tangent primitives can contain logarithms of
+trigonometric expressions.
 
 ```julia
 @variables x a b
 integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
 integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # log(abs(a + x)) + log(abs(b + x))
 integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
+integrate(1 / (x + a / b)^2, x, RischMethod())            # -1 / (x + a / b)
 integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0
 ```
 
