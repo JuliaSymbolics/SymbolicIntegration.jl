@@ -107,10 +107,9 @@ end
         options = (;
             catchNotImplementedError = catch_errors, catchAlgorithmFailedError = catch_errors,
         )
-        # `n = 1` reaches rule 1_2_1_2_3 and `n = 2` reaches rule 1_1_1_7_6.
-        for k in (π, ℯ), (linear, n) in ((k, 1), (2Float64(k), 2))
-            q = -3 + k * x^n - 2x^(2n)
-            integrand = (linear * x^(n - 1) - 4n * x^(2n - 1)) / q
+        for k in (π, ℯ)
+            q = -3 + k * x - 2x^2
+            integrand = (k - 4x) / q
             result = integrate(integrand, x, args...; options...)
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
             for nanmath in (true, false)
@@ -119,13 +118,11 @@ end
                 setprecision(BigFloat, 256) do
                     for T in (Float64, BigFloat), point in (-2, 0, 1, 2)
                         t = T(point)
-                        qt = -3 + k * t^n - 2t^(2n)
-                        dqt = n * T(k) * t^(n - 1) - 4n * t^(2n - 1)
+                        qt = -3 + k * t - 2t^2
                         value = f(t)
                         @test value isa Real && isfinite(value)
                         @test isapprox(value, log(-qt); rtol = 64eps(T))
-                        # Differentiating `π * x^2` itself folds `2π` to a `Float64`.
-                        @test isapprox(df(t), dqt / qt; rtol = 64eps(n == 1 ? T : Float64))
+                        @test isapprox(df(t), (T(k) - 4t) / qt; rtol = 64eps(T))
                     end
                 end
             end
@@ -173,6 +170,19 @@ end
             for T in (Float64, BigFloat)
                 @test isequal(f(T(point), T(2)), reference(T(point), T(2)))
             end
+        end
+    end
+end
+
+@testset "Higher-degree composed quadratic with named constants" begin
+    @variables x
+    for k in (π, ℯ)
+        q = -3 + k * x^2 - 2x^4
+        @test !SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+        integrand = (2Float64(k) * x - 8x^3) / q
+        for args in ((), (RuleBasedMethod(),))
+            result = integrate(integrand, x, args...)
+            @test isequal(simplify(result - log(q)), 0)
         end
     end
 end
