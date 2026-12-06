@@ -270,6 +270,38 @@ end
     @test isapprox(dnested(2.0, 3.0, 2.0), 8 / 9; rtol = 16eps(), atol = 0)
 end
 
+@testset "Risch simple poles keep their own written divisor" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    r = (a / b)^2
+    # Poles with the same parameter divisor and different numeric scales, in both orders.
+    pole_a, pole_b = 1 / (1.0f18 * r * (x + c)), 1.0f10 / (1.0f-15 * r * (x + 1))
+    mono_a, mono_b = 1 / (1.0f20 * a * (x + b)), 1.0f20 / (1.0f-20 * a * (x + c))
+    wide_a, wide_b = 1 / (1.0e200 * a * (x + b)), 1 / (1.0e-200 * a * (x + c))
+    cases = (
+        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
+        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
+        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
+        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
+        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
+        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
+        (mono_a + 3 / a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+        (mono_b + 3 / a + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+        (mono_a + x / (1.0f10 * a) + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+    )
+    @testset "$f" for (f, T, point, primitive) in cases
+        computed = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(computed))
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> T.(point))
+        @test isfinite(evaluate_in(T, computed, values))
+        @test isapprox(evaluate_in(T, df, values), evaluate_in(T, f, values); rtol = 16eps(T), atol = 0)
+        primitive === nothing || @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+    end
+
+    # A third simple pole is outside the listed shapes.
+    check_declined(mono_a + mono_b + 1 / (a * (x + 1)), x)
+end
+
 @testset "Risch declines parameter sums" begin
     @variables x a b
     zero_coefficient = (1 + a)^2 - a^2 - 2a - 1

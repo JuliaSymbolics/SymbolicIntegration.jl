@@ -219,17 +219,21 @@ end
 
 # The divisor that `net` is the inverse power of. A written power comes before a higher power, then
 # a divisor of the origin of the term, which is the summand the primitive monomial `tower`
-# differentiates to: one degree lower in `x`, then the same, as for `exp`. The origin of a log
-# coefficient is a pole divisor and that of any other term is a divisor of a summand without `x` in
-# its denominator.
-function matching_divisor(divisors, net, tower = nothing, log = false)
-    origin(d) = d[4] === nothing || tower === nothing || d[5] != log ? 3 :
+# differentiates to: one degree lower in `x`, then the same, as for `exp`. Other terms take divisors
+# of summands without `x` in the denominator before pole divisors. The coefficient of a logarithm
+# takes only the divisors of the poles in its argument, given by their indices `owners`, so the scale
+# of another pole never divides it.
+function matching_divisor(divisors, net, tower = nothing, owners = nothing)
+    pattern_rank(d) = d[4] === nothing || tower === nothing ? 3 :
         d[4] == tower - (eachindex(tower) .== 1) ? 1 : d[4] == tower ? 2 : 3
     best, rank = nothing, (0, 0)
     for d in divisors
+        if owners !== nothing
+            (d[5] !== nothing && (isempty(owners) || !isdisjoint(d[5], owners))) || continue
+        end
         k = divisor_power(d, net)
         k > 0 || continue
-        r = (k == 1 ? 0 : 1, origin(d))
+        r = (k == 1 ? 0 : 1, owners === nothing && d[5] !== nothing ? 3 : pattern_rank(d))
         if best === nothing || r < rank
             best, rank = (d, k), r
         end
@@ -239,7 +243,7 @@ end
 
 # `num / den` for a parameter monomial `den`. Each term is divided only by a power of one of
 # `divisors`; failing that, the whole of `num` is divided by one.
-function parameter_quotient(num, den, vars, divisors, height, log = false)
+function parameter_quotient(num, den, vars, divisors, height, owners = nothing)
     length(den) == 1 || decline_denominator()
     shift = only(AbstractAlgebra.exponent_vectors(den))
     lead = only(coefficients(den))
@@ -248,7 +252,7 @@ function parameter_quotient(num, den, vars, divisors, height, log = false)
         c = c // lead
         net = e .- shift
         all(>=(0), net) && return to_symb(c) * monomial(net)
-        match = matching_divisor(divisors, net, e[1:height], log)
+        match = matching_divisor(divisors, net, e[1:height], owners)
         match === nothing && return nothing
         (d, k) = match
         outside = ifelse.(iszero.(d[3]), net, 0)
@@ -280,7 +284,8 @@ function source_denominators(f, x)
 end
 
 # Divisors free of `x` as written in `f`, including the constant part of a divisor with `x`,
-# each paired with the numerator it divides, or `nothing` inside a divisor with `x`.
+# each paired with the numerator it divides, or `nothing` inside a divisor with `x`, and with the
+# factors with `x` of the denominator when it is a pole divisor.
 function parameter_divisors(f, x, found = Any[], nested = false)
     f = unwrap_const(f)
     iscall(f) || return found
@@ -291,7 +296,8 @@ function parameter_divisors(f, x, found = Any[], nested = false)
         pole = depends_on(den, x)
         factors = iscall(den) && operation(den) === (*) ? arguments(den) : [den]
         constant = unwrap_const(prod(filter(g -> !depends_on(g, x), factors); init = 1))
-        constant isa Number || push!(found, (pole ? constant : den, nested ? nothing : unwrap_const(as[1]), pole))
+        poles = pole ? filter(g -> depends_on(g, x), factors) : nothing
+        constant isa Number || push!(found, (pole ? constant : den, nested ? nothing : unwrap_const(as[1]), poles))
     end
     for (i, a) in enumerate(as)
         parameter_divisors(a, x, found, nested || (pole && i == 2))
@@ -301,20 +307,29 @@ end
 
 generator_free(p, height) = all(i -> degree(p, i) == 0, 1:height)
 
+# The factors of `p` that depend on the tower generators; the others contribute an integration
+# constant to a logarithm.
+function log_factors(p, height)
+    AbstractAlgebra.is_unit(p) && return []
+    return [(q, m) for (q, m) in factor(p) if any(i -> degree(q, i) > 0, 1:height)]
+end
+
+# The index of the integrand denominator that equals `q` up to a constant.
+function source_index(q, sources, height)
+    return findfirst(sources) do (_, flat)
+        ratio = flat // q
+        generator_free(numerator(ratio), height) && generator_free(denominator(ratio), height)
+    end
+end
+
 # One logarithm per irreducible factor keeps products of nearby poles unexpanded. Each factor is
 # written as the integrand denominator it equals up to a constant; only the parameter-free
 # factors of a tangent primitive have none.
-function parameter_log(p, vars, input_domain, height, sources)
-    AbstractAlgebra.is_unit(p) && return 0
+function parameter_log(factors, vars, input_domain, height, sources)
     logs = Any[]
-    for (q, multiplicity) in factor(p)
-        # Factors independent of the tower generators contribute an integration constant.
-        any(i -> degree(q, i) > 0, 1:height) || continue
+    for (q, multiplicity) in factors
         require_existing_singularities(q, input_domain)
-        k = findfirst(sources) do (_, flat)
-            ratio = flat // q
-            generator_free(numerator(ratio), height) && generator_free(denominator(ratio), height)
-        end
+        k = source_index(q, sources, height)
         arg = if k !== nothing
             first(sources[k])
         elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
@@ -384,7 +399,9 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
     divisors = map(parameter_divisors(f, args[1])) do (e, dividend, pole)
         flat = flat_expr(substitute(e, tower_form))
         num, den = numerator(flat), denominator(flat)
-        length(num) == 1 && length(den) == 1 || return (e, Nemo.QQ(0), zeros(Int, nvars(flat_ring)), nothing, pole)
+        owners = pole === nothing ? nothing :
+            filter(!isnothing, [source_index(flat_expr(substitute(first(power_base(g)), tower_form)), sources, nnonconstant) for g in pole])
+        length(num) == 1 && length(den) == 1 || return (e, Nemo.QQ(0), zeros(Int, nvars(flat_ring)), nothing, owners)
         pattern = nothing
         if dividend !== nothing
             flat_dividend = flat_expr(substitute(dividend, tower_form))
@@ -395,14 +412,14 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         end
         scale = only(coefficients(num)) // only(coefficients(den))
         exponents = only(AbstractAlgebra.exponent_vectors(num)) .- only(AbstractAlgebra.exponent_vectors(den))
-        return (e, scale, exponents, pattern, pole)
+        return (e, scale, exponents, pattern, owners)
     end
-    function to_symbolic(f, h, log = false)
+    function to_symbolic(f, h, owners = nothing)
         flat = flat_zero + flatten(f, h)
         num, den = numerator(flat), denominator(flat)
         isone(den) && return mpoly_to_symbolic(num, output_vars)
         require_existing_singularities(den, input_domain)
-        generator_free(den, nnonconstant) && return parameter_quotient(num, den, output_vars, divisors, nnonconstant, log)
+        generator_free(den, nnonconstant) && return parameter_quotient(num, den, output_vars, divisors, nnonconstant, owners)
         # A pole term must be a polynomial in the parameters over one source denominator.
         for (expr, flat_source) in sources
             c = flat * flat_source
@@ -420,9 +437,12 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         iszero(term.coeff) && return 0
         term.op == log || throw(NotImplementedError("unsupported Risch antiderivative with symbolic parameters"))
         flat = flat_zero + flatten(term.arg, h)
-        return to_symbolic(term.coeff, height(parent(term.coeff)), true) * (
-            parameter_log(numerator(flat), output_vars, input_domain, nnonconstant, sources) -
-                parameter_log(denominator(flat), output_vars, input_domain, nnonconstant, sources)
+        numerator_logs = log_factors(numerator(flat), nnonconstant)
+        denominator_logs = log_factors(denominator(flat), nnonconstant)
+        owners = unique(filter(!isnothing, [source_index(q, sources, nnonconstant) for (q, _) in vcat(numerator_logs, denominator_logs)]))
+        return to_symbolic(term.coeff, height(parent(term.coeff)), owners) * (
+            parameter_log(numerator_logs, output_vars, input_domain, nnonconstant, sources) -
+                parameter_log(denominator_logs, output_vars, input_domain, nnonconstant, sources)
         )
     end
 end

@@ -184,7 +184,9 @@ simplification of Symbolics.
 Every denominator in the result is a denominator of the integrand as written, or
 a power of one, up to a numeric factor; parameter denominators are not cleared.
 Each term of the result keeps the divisor of the summand it comes from, with its
-numeric factor. A divisor of a whole sum divides the whole primitive when one of
+numeric factor, and the logarithm of a simple pole keeps the divisor of that pole,
+so poles with the same parameter divisor and different numeric factors keep their
+own factors. A divisor of a whole sum divides the whole primitive when one of
 its terms cancels part of it: `(1 + a*x)/(a*b)` integrates to
 `(x + a*x^2/2)/(a*b)`. A divisor that is a quotient of parameters, such as
 `(a/b)^2`, is kept as written, so `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`.
