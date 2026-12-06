@@ -350,6 +350,72 @@ end
     end
 end
 
+@testset "Logarithm argument evaluates at integer points" begin
+    @variables x
+    noise = π * x * (1 + x) - π * x^2 - π * x
+    for (p, q) in (
+            (π - 4.2x, -3 + x * (π - 2.1x)),
+            (1 - 4.2x, -3 + x - 2.1x^2 + noise),
+            (π - 0.625x, -8.5 + x + π * x + 0.1875x^2 - 0.5 * (1 + x)^2),
+            (π - (2 // 3) * x, -(17 // 2) + x + π * x + (1 // 6) * x^2 - (1 // 2) * (1 + x)^2),
+        )
+        reference = Symbolics.build_function(q, x; expression = Val(false))
+        for args in ((), (RuleBasedMethod(),))
+            result = integrate(p / q, x, args...)
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                for point in (49, 101)
+                    expected = setprecision(BigFloat, 256) do
+                        Float64(log(abs(reference(BigFloat(point)))))
+                    end
+                    value = f(point)
+                    @test value isa Float64
+                    @test isapprox(value, expected; rtol = 8eps())
+                    @test isapprox(value, f(Float64(point)); rtol = 8eps())
+                end
+            end
+        end
+    end
+end
+
+@testset "Fractional argument coefficients" begin
+    @variables x
+    X = Symbolics.value(x)
+    named = SymbolicIntegration.named_quadratic_log_integral
+    literals = SymbolicIntegration.fractional_literals
+
+    q = -3 + x * (π - 2.1x)
+    @test literals(Symbolics.value(q)) == [-2.1]
+    argument = named(Symbolics.value(π - 4.2x), Symbolics.value(q), X)
+    @test occursin("2.1", string(argument)) && !occursin("//", string(argument))
+
+    q = -8.5 + x + π * x + 0.1875x^2 - 0.5 * (1 + x)^2
+    argument = named(Symbolics.value(π - 0.625x), Symbolics.value(q), X)
+    @test occursin("0.3125", string(argument))
+
+    q = -(17 // 2) + x + π * x + (1 // 6) * x^2 - (1 // 2) * (1 + x)^2
+    p = π - (2 // 3) * x
+    @test isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
+    for args in ((), (RuleBasedMethod(),))
+        f = Symbolics.build_function(integrate(p / q, x, args...), x; expression = Val(false))
+        @test f(49) isa Float64
+        @test isapprox(f(49), log(abs(-9 + 49π - 49^2 / 3)); rtol = 8eps())
+    end
+end
+
+@testset "Named-constant check precedes denominator expansion" begin
+    @variables x
+    index = findfirst(==("1_1_1_7_6"), SymbolicIntegration.IDENTIFIERS)
+    rule = f -> SymbolicIntegration.rule3(SymbolicIntegration.RULES[index], Symbolics.value(f), Symbolics.value(x))
+    f = sin(x) / (1 + x + x^2)^40
+    p, q, X = Symbolics.value(sin(x)), Symbolics.value((1 + x + x^2)^40), Symbolics.value(x)
+    @test isnothing(rule(f))
+    @test isnothing(SymbolicIntegration.named_quadratic_log_integral(p, q, X))
+    @test SymbolicIntegration.exact_quadratic_log_match(p, q, X)
+    rule(f)
+    @test @allocated(rule(f)) < 500_000
+end
+
 @testset "Higher-degree composed quadratic with named constants" begin
     @variables x
     for k in (π, ℯ)

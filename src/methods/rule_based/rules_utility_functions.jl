@@ -121,7 +121,7 @@ function exact_quadratic_log_match(a, b, c, d, e)
 end
 
 function exact_quadratic_log_match(p, q, x)
-    poly_degree(q, x) == 2 && contains_named_constant(q) || return true
+    contains_named_constant(q) && poly_degree(q, x) == 2 || return true
     coeffs = exact_quadratic_coefficients(p, q, x)
     return !isnothing(coeffs) && exact_derivative_proportion(coeffs[2:5]...)
 end
@@ -251,18 +251,49 @@ The antiderivative `e / (2c) * log(abs(q))` of `p / q` for a quadratic
 `dq/dx`. The coefficients are the exact rational values of the expanded
 polynomials with `π` and `ℯ` kept formal, so every written form of `q` is
 handled alike and a numerator that is proportional only after rounding is
-declined.
+declined. A fractional coefficient of the logarithm argument is the literal
+written in `q` when one has exactly that value, else the `Float64` it equals
+exactly; the result is `nothing` when it is neither.
 """
 function named_quadratic_log_integral(p, q, x)
-    poly_degree(q, x) == 2 && contains_named_constant(q) || return nothing
+    contains_named_constant(q) && poly_degree(q, x) == 2 || return nothing
     coeffs = exact_quadratic_coefficients(p, q, x)
     isnothing(coeffs) && return nothing
     a, b, c, d, e = coeffs
     iszero(e) && return nothing
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
-    argument = exact_coefficient_expression(a) + exact_coefficient_expression(b) * x + exact_coefficient_expression(c) * x^2
+    written = fractional_literals(q)
+    terms = map(v -> argument_coefficient(v, written), (a, b, c))
+    any(isnothing, terms) && return nothing
+    argument = terms[1] + terms[2] * x + terms[3] * x^2
     return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(argument))
 end
+
+# The non-integer real literals written in `u`.
+function fractional_literals(u, found = Union{AbstractFloat, Rational}[])
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    if u isa Union{AbstractFloat, Rational}
+        isfinite(u) && !isinteger(u) && push!(found, u)
+    elseif iscall(u)
+        foreach(a -> fractional_literals(a, found), arguments(u))
+    end
+    return found
+end
+
+# A coefficient from `exact_constant_value` as an expression for the logarithm
+# argument, or `nothing` when no exact value of a fixed width is available: an
+# integer or `π` or `ℯ` as is; a fraction as the literal of `written` that equals
+# it, else as the `Float64` that equals it. Neither a narrow rational, whose
+# numerator overflows once multiplied by the integer point, nor a `BigInt`
+# rational, which makes every evaluation a `BigFloat`, is used.
+function argument_coefficient(v::Rational, written)
+    isinteger(v) && return exact_coefficient_expression(v)
+    i = findfirst(l -> l == v, written)
+    isnothing(i) || return Symbolics.Num(written[i])
+    f = Float64(v)
+    return isfinite(f) && f == v ? Symbolics.Num(f) : nothing
+end
+argument_coefficient(v, _) = Symbolics.Num(v)
 
 # A coefficient from `exact_constant_value` as a symbolic expression: a rational stays
 # exact and `π` or `ℯ` stays symbolic.
