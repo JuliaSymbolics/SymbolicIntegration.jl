@@ -81,6 +81,7 @@ end
             end
 
             # Include Risch method test suites
+            include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_complex_fields.jl")
@@ -91,6 +92,7 @@ end
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
+            include("methods/risch/test_algebraic_residues.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_quadratic_log_domain.jl")
