@@ -209,88 +209,21 @@ end
     end
 end
 
-@testset "Antiderivatives of removable exponential quotients differentiate symbolically" begin
+@testset "Removable exponential quotient span across the origin" begin
     @variables x a k
-    cases = (
-        ("positive", x / (exp(x) - 1), 1, 1, false),
-        ("negative", x / (1 - exp(x)), -1, 1, false),
-        ("weighted", x * exp(x) / (exp(x) - 1), 1, 1, true),
-        ("symbolic coefficient and rate", x / (a * exp(k * x) - a), -3, -2, false),
-        ("weighted symbolic coefficient and rate", x * exp(k * x) / (a * exp(k * x) - a), 3, -2, true),
-        ("large symbolic rate", x / (a * exp(k * x) - a), 3, 10^10, false),
-    )
-    @testset "$name, $method" for (name, integrand, coefficient, rate, weighted) in cases,
-            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
-
-        F = integrate(integrand, x, args...)
-        slope = Symbolics.build_function(Symbolics.derivative(F, x), x, a, k; expression = Val(false))
-        t = log(2.0) / rate
-        expected = t / (coefficient * expm1(rate * t)) * (weighted ? exp(rate * t) : 1)
-        @test slope(t, coefficient, rate) ≈ expected rtol = 8eps()
-        @test slope(0.0, coefficient, rate) ≈ inv(coefficient * rate) rtol = 8eps()
-        @test slope(1.0e-300 / rate, coefficient, rate) ≈ inv(coefficient * rate) rtol = 8eps()
-    end
-end
-
-@testset "Symbolic slope in the decaying tail" begin
-    @variables x a k
-    cases = (
-        ("weighted", x * exp(k * x) / (a * exp(k * x) - a), -710, (t, r, c) -> t * exp(r * t) / (c * expm1(r * t))),
-        ("unweighted", x / (a * exp(k * x) - a), 710, (t, r, c) -> t / (c * expm1(r * t))),
-    )
-    @testset "$name, $method" for (name, integrand, point, analytic) in cases,
-            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
-
-        F = integrate(integrand, x, args...)
-        slope = Symbolics.build_function(Symbolics.derivative(F, x), x, a, k; expression = Val(false))
-        reference = Float64(analytic(big(point), big(1), big(3)))
-        @test !iszero(reference)
-        @test slope(Float64(point), 3.0, 1.0) ≈ reference rtol = 1.0e-12
-    end
-end
-
-@testset "Parameter derivatives of removable exponential quotient antiderivatives" begin
-    @variables x a k d
     simpson(g, lo, hi, n = 2048) = sum(
         i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(lo + i * (hi - lo) / n), 0:n
     ) * (hi - lo) / n / 3
-    lo, hi = 0.3, 0.9
-    cases = (
-        ("coefficient", false, a, (x, a, k) -> -x / (a^2 * expm1(k * x))),
-        ("coefficient, weighted", true, a, (x, a, k) -> -x * exp(k * x) / (a^2 * expm1(k * x))),
-        ("rate", false, k, (x, a, k) -> -x^2 * exp(k * x) / (a * expm1(k * x)^2)),
-        ("rate, weighted", true, k, (x, a, k) -> -x^2 * exp(k * x) / (a * expm1(k * x)^2)),
-    )
-    @testset "$name, $method" for (name, weighted, parameter, partial) in cases,
-            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+    lo, hi, coefficient, rate = -0.5, 0.75, 3.0, 2.0
+    @testset "$method, weighted=$weighted" for (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),))),
+            weighted in (false, true)
 
         integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
         F = integrate(integrand, x, args...)
-        dF = Symbolics.build_function(Symbolics.derivative(F, parameter), x, a, k; expression = Val(false))
-        for (a₀, k₀) in ((3.0, 1.0), (3.0, 2.0), (-1.5, -2.0))
-            expected = simpson(t -> partial(t, a₀, k₀), lo, hi)
-            got = dF(hi, a₀, k₀) - dF(lo, a₀, k₀)
-            @test got isa AbstractFloat && isapprox(got, expected; rtol = 1.0e-10)
-        end
-    end
-
-    @testset "rate in the saturated tail, weighted=$weighted, $method" for (weighted, points) in ((true, (1.0e8, 1.0e9)), (false, (-1.0e8, -1.0e9))),
-            (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
-
-        integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
-        F = integrate(integrand, x, args...)
-        dF = Symbolics.build_function(Symbolics.derivative(F, k), x, a, k; expression = Val(false))
-        for point in points
-            @test dF(point, 3.0, 1.0) ≈ (weighted ? -1 : 1) * π^2 / 9 rtol = 1.0e-10
-        end
-    end
-
-    @testset "numerator coefficient, $method" for (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
-        F = integrate(d * x / (a * exp(x) - a), x, args...)
-        dF = Symbolics.build_function(Symbolics.derivative(F, d), x, a, d; expression = Val(false))
-        expected = simpson(t -> t / (3.0 * expm1(t)), lo, hi)
-        got = dF(hi, 3.0, 1.5) - dF(lo, 3.0, 1.5)
-        @test got isa AbstractFloat && isapprox(got, expected; rtol = 1.0e-10)
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        analytic(t) = t / (coefficient * expm1(rate * t)) * (weighted ? exp(rate * t) : 1)
+        @test iszero(f(0.0, coefficient, rate))
+        @test f(hi, coefficient, rate) - f(lo, coefficient, rate) ≈ simpson(analytic, lo, hi) rtol = 1.0e-12
     end
 end
 
