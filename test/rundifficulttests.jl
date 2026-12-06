@@ -89,6 +89,15 @@ testset_paths = [
     # "4 Trig functions/4.1 Sine/4.1.1.1 (a+b sin)^n.jl"
 ]
 
+function matches_integral_reference(computed, reference, variable, compare_derivatives)
+    if compare_derivatives
+        derivative = Differential(variable)
+        computed = expand_derivatives(derivative(computed))
+        reference = expand_derivatives(derivative(reference))
+    end
+    return isequal(simplify(computed - reference; expand = true), 0)
+end
+
 """
 Tests a single integration expression.
 Output:
@@ -97,14 +106,14 @@ Output:
 - 2 if fail
 - 3 if exception
 """
-function tests_single_integral(integral, int_var, result, method)
+function tests_single_integral(integral, int_var, result, method; compare_derivatives = false)
     return try
         elapsed_time = @elapsed computed_result = integrate(integral, int_var, method)
 
         if SymbolicIntegration.contains_int(computed_result)
             dual_printstyled("[ fail ]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :red)
             return elapsed_time, 2
-        elseif !isequal(simplify(computed_result - result; expand = true), 0)
+        elseif !matches_integral_reference(computed_result, result, int_var, compare_derivatives)
             dual_printstyled("[ fail?]∫( $(integral) )d$(int_var) = $(result) but got:\n      $(computed_result) ($(round(elapsed_time, digits = 4))s)\n"; color = :light_red)
             return elapsed_time, 1
         else
@@ -123,7 +132,7 @@ end
 
 # test all tests in the testfile path. expects it to be
 # an array called `data` of tuples of the form:
-# (integrand, result, integration_var, number)
+# (integrand, result, integration_var, number[, comparison_options])
 function test_from_file(path)
     println("Testing from file: ", relpath(path))
     !isfile(path) && error("Test set file not found: ", relpath(path))
@@ -142,13 +151,30 @@ function test_from_file(path)
     result_codes_rs = Int[] # risch
 
     for tuple in file_tests
-        push!(input_exprs, string(tuple[1]))
-        elapsed_time, result_code = tests_single_integral(tuple[1], tuple[3], tuple[2], RuleBasedMethod())
+        integrand, reference, variable = tuple
+        options = length(tuple) == 5 ? tuple[5] : (;)
+        push!(input_exprs, string(integrand))
+        elapsed_time, result_code = tests_single_integral(
+            integrand, variable, reference, RuleBasedMethod();
+            compare_derivatives = get(options, :compare_derivatives, false)
+        )
         push!(result_codes_rb, result_code)
         push!(times_rb, elapsed_time >= 0 ? elapsed_time : 0.0)
-        elapsed_time, result_code = tests_single_integral(tuple[1], tuple[3], tuple[2], RischMethod())
+        elapsed_time, result_code = tests_single_integral(integrand, variable, reference, RischMethod())
         push!(result_codes_rs, result_code)
         push!(times_rs, elapsed_time >= 0 ? elapsed_time : 0.0)
+        if haskey(options, :derivative_samples)
+            @testset "Compiled derivative of the primitive for $integrand" begin
+                primitive = integrate(integrand, variable, RuleBasedMethod())
+                f = build_function(primitive, variable; expression = Val(false))
+                g = build_function(integrand, variable; expression = Val(false))
+                h = 1.0e-6
+                for point in options.derivative_samples
+                    @test f(point) isa Real && isfinite(f(point))
+                    @test (f(point + h) - f(point - h)) / (2h) ≈ g(point) rtol = 1.0e-8
+                end
+            end
+        end
     end
 
     print_results("RuleBasedMethod", result_codes_rb, times_rb, relpath(path))
@@ -360,6 +386,18 @@ end
 @testset "[Risch] Integration of $(length(total_input_exprs)) functions" begin
     regressions, _ = _check_method("Risch", total_result_codes_rs, 2)
     @test isempty(regressions)
+end
+
+struct WrongExteriorPrimitive <: AbstractIntegrationMethod end
+
+function SymbolicIntegration.integrate(f::Num, x::Num, ::WrongExteriorPrimitive)
+    return tanh(SymbolicIntegration.real_atanh(x^2 + 2))
+end
+
+@testset "Reject a primitive with the wrong exterior derivative" begin
+    @variables x
+    _, code = tests_single_integral(2x, x, tanh(atanh(x^2 + 2)), WrongExteriorPrimitive())
+    @test code == 1
 end
 
 @testset "Baseline diff report on closed output stream" begin

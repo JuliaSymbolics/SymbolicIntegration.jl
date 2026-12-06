@@ -122,6 +122,10 @@ The function checks in this order:
 ((7)) finally for normal call confronts operation and arguments with data (by 
       calling ceoaa function). If operation of rule is + or *, does commutative
       checks
+
+An `atanh` in a rule also matches `real_atanh`, which has the same derivative.
+The right hand side of such a match is built with `real_atanh` in place of
+`atanh`.
 """
 function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = nothing)::MatchDict
     #    printdb(3,"Checking $data against $rule, with matches: $(matches...)")
@@ -267,7 +271,11 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
         #        printdb(4,"Applying neim trick, new arg_data is $arg_data")
     end
 
-    ((Symbol(operation(data)) !== rule.args[1]) && !neim_pass) && return FAIL_DICT::MatchDict # :):):)
+    if rule.args[1] === :atanh && operation(data) === real_atanh
+        matches = MatchDict(matches, :_real_atanh, data)
+    elseif (Symbol(operation(data)) !== rule.args[1]) && !neim_pass
+        return FAIL_DICT::MatchDict # :):):)
+    end
     (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
 
     # ((7))
@@ -406,7 +414,10 @@ end
 # - custom function names (contains_var, ...)
 # - normal functions names (+, ^, ...)
 # - nothing
-rewrite(matches::MatchDict, rhs::Symbol) = rhs::Symbol
+function rewrite(matches::MatchDict, rhs::Symbol)
+    rhs === :atanh && haskey(matches, :_real_atanh) && return :real_atanh
+    return rhs::Symbol
+end
 # called each time in the rhs there is a real (like +1 or -2)
 rewrite(matches::MatchDict, rhs::Real) = rhs::Real
 # string, like in int_and_subst calls
