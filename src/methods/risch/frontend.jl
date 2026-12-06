@@ -767,6 +767,9 @@ function integrate_risch(
             params = supported_parameters(f, x)
             isempty(params) || return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params, f)
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing && iscall(f) && operation(f) in (*, /)
+                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            end
             result === nothing && rethrow()
             return result
         end

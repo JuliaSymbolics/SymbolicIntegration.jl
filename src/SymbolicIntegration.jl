@@ -60,6 +60,7 @@ module SymbolicIntegration
     include("methods/risch/algebraic_functions.jl")
     include("methods/risch/frontend.jl")
     include("methods/risch/symbolic_parameters.jl")
+    include("methods/risch/factor_substitution.jl")
 
     # include rule based method
     include("methods/rule_based/general.jl")
