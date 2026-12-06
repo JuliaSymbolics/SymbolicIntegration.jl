@@ -59,6 +59,7 @@ module SymbolicIntegration
     include("methods/risch/coupled_differential_systems.jl")
     include("methods/risch/algebraic_functions.jl")
     include("methods/risch/frontend.jl")
+    include("methods/risch/factor_substitution.jl")
 
     # include rule based method
     include("methods/rule_based/general.jl")

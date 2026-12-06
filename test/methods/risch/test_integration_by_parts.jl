@@ -130,4 +130,12 @@
             @test isequal(integrate(x^2 * atan(x), x, method), (1 // 3) * x^3 * atan(x) - (1 // 6) * x^2 + (1 // 6) * log(1 + x^2))
         end
     end
+
+    @testset "Derivative-factor integrands" begin
+        @test isequal(integrate(x^5 / sqrt(1 - x^6), x, RischMethod()), (-1 // 3) * sqrt(1 - x^6))
+        for f in (asin(x) * x^5 / sqrt(1 - x^6), log(x) * x^5 / sqrt(1 - x^6), acos(x) * x^2 / sqrt(1 - x^3))
+            @test isequal(integrate(f, x, RischMethod()), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+    end
 end
