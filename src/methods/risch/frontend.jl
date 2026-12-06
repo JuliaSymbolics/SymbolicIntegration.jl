@@ -274,6 +274,15 @@ end
 
 struct UpdatedArgList <: Exception end
 
+function exact_float_coefficient(node)
+    coefficient = SymbolicUtils.unwrap_const(node)
+    coefficient isa AbstractFloat || return nothing
+    if coefficient isa Union{Float16, Float32, Float64} && isfinite(coefficient)
+        return Rational{BigInt}(coefficient)
+    end
+    throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -527,7 +536,8 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     end
 end
 
-transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = f
+# Hash-consing can return a cached node with the float coefficient in place of a rebuilt exact one.
+transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = something(exact_float_coefficient(f), f)
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))
 Base.promote(x::QQFieldElem, y::MPolyRingElem{Nemo.QQBarFieldElem}) = promote(algebraic_closure(Nemo.QQ)(x), y)
@@ -907,8 +917,9 @@ function integrate_risch(
         max_radical_residue_degree::Integer = 4
     )
     return try
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
-            analyze_expr(f, x)
+            analyze_expr(exact_f, x)
         catch e
             e isa NotImplementedError || rethrow()
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
