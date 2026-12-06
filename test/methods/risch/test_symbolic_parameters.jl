@@ -1,0 +1,519 @@
+using Test
+using SymbolicIntegration
+using Symbolics
+using SymbolicUtils
+
+# Evaluates every literal in `T`, so exact coefficients cannot raise the working precision.
+function evaluate_in(T, expr, values)
+    expr = SymbolicUtils.unwrap_const(Symbolics.unwrap(expr))
+    expr isa Number && !(expr isa SymbolicUtils.BasicSymbolic) && return T(expr)
+    SymbolicUtils.issym(expr) && return T(values[expr])
+    op, as = SymbolicUtils.operation(expr), SymbolicUtils.arguments(expr)
+    if op === (^)
+        n = SymbolicUtils.unwrap_const(as[2])
+        SymbolicUtils.unwrap_const(as[1]) === ℯ && return exp(evaluate_in(T, n, values))
+        n isa Integer && return evaluate_in(T, as[1], values)^Int(n)
+    end
+    return op((evaluate_in(T, a, values) for a in as)...)
+end
+
+# The Float64 derivative of the primitive against a high precision value of the integrand.
+function check_primitive(f, x, a, b, c, points)
+    primitive = integrate(f, x, RischMethod(catch_errors = false))
+    df = expand_derivatives(Differential(x)(primitive))
+    for (xv, av, bv, cv) in points
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> Float64.((xv, av, bv, cv)))
+        reference = setprecision(() -> Float64(evaluate_in(BigFloat, f, values)), BigFloat, 600)
+        @test isfinite(evaluate_in(Float64, primitive, values))
+        @test evaluate_in(Float64, df, values) ≈ reference
+    end
+    return
+end
+
+function check_declined(f, x, message = "unsupported symbol")
+    unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+    @test_throws message integrate(f, x, RischMethod(catch_errors = false))
+    @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+    return
+end
+
+# `(x, a, b, c)`
+const GENERIC_POINTS = ((0.3, 2.0, 3.0, 5.0), (3.7, -2.0, -1.5, 0.25), (0.45, 1.0e-6, 4.0e2, -7.0))
+
+@testset "Risch symbolic parameter shapes" begin
+    @variables x a b c
+    m = a^2 / (3b)
+    u = 2x + a * b
+    v = x - a / b
+    shapes = (
+        "monomials" => (
+            (m * x^4 + a * x + b, a + x / c, c + b * x / c^3 + a^2 * x^3 / b, 0.5 * a * x, a),
+            (c * x^4 + (a + b) * x, c * x + a + b, a * x + b * x, (a - b)^2 * x, x / (1 + c^2)),
+        ),
+        "simple poles" => (
+            (1 / (x + a), m / u + b / v, 1 / (x + a) + 1 / (x + b), 1 / (x + a) + 2 / (2x + b), 1 / (a * (x + b)), a / (1 + a * x)),
+            (
+                (a + b) / (x + c), 1 / (x + a + b), 1 / (x + a + 1), 1 / ((a + b) * x + c), 1 / (a * x + b * x + c),
+                a / (x + b) + c / (x + b), 1 / (a * (x + b + c)),
+            ),
+        ),
+        "double pole" => (
+            (a^2 / u^2, 1 / (x + a)^2, b * x^3 + 1 / (x + a)^2, x / c + 1 / (2x + a)^2),
+            ((a - b) / (x + c)^2, 1 / (x + a - b)^2, c * x^3 + 1 / (x + a + b)^2),
+        ),
+        "exp" => (
+            (m * exp(x), m * exp(u), c * exp(0.5x + a * b), a * exp(a * x), a * exp(a * x + b)),
+            ((a + b) * exp(x), c * exp(x + a + b), a * exp((a + b) * x), exp(x) / (1 + c^2)),
+        ),
+        "tan" => (
+            (m * tan(x), m * tan(u), a * tan(a * x), a * tan(a * x + b)),
+            ((a + b) * tan(x), c * tan(x + a + b), a * tan((a - b) * x)),
+        ),
+        "atan" => (
+            (m * atan(u) / (1 + u^2), a * atan(a * x + b) / (1 + (a * x + b)^2)),
+            ((a + b) * atan(x) / (1 + x^2), c * atan(x + a + b) / (1 + (x + a + b)^2)),
+        ),
+        "exponential quotient" => (
+            (c * exp(x) / (a + exp(x)), m * exp(u) / (a^2 + exp(u)), a * exp(a * x) / (b + exp(a * x))),
+            (
+                (a + b) * exp(x) / (c + exp(x)), c * exp(x) / (a + b + exp(x)), c * exp(x) / (a + 1 + exp(x)),
+                exp(x + a + b) / (c + exp(x + a + b)), exp(x) / (c + (a - b) * exp(x)), exp(x) / (a + b + c * exp(x)),
+            ),
+        ),
+    )
+    for (name, (accepted, declined)) in shapes
+        @testset "$name" begin
+            foreach(f -> check_primitive(f, x, a, b, c, GENERIC_POINTS), accepted)
+            foreach(f -> check_declined(f, x), declined)
+        end
+    end
+end
+
+@testset "Risch symbolic parameter shapes with outer factors" begin
+    @variables x a b c
+    points = (GENERIC_POINTS..., (2.0, 3.0, 1.0, 2.0))
+    outer = (g -> a * g, g -> g / a, g -> a * g / b, g -> a^2 / (3b) * g, g -> 2g, g -> g / 2)
+    sums = (
+        c * x^2 + b * x, x + 1 / (x + b), 1 / (x + b) + 1 / (x - b), b + 1 / (x + c),
+        x^4 / b + c / (2x + b), c / (x + b)^2 + x^3, 1 / x + b * x,
+    )
+    single_terms = (1 / (x + b), c / (2x + b), 1 / (x + b)^2)
+    calls = (
+        c * exp(2x + b), c * tan(x + b), c * atan(x + b) / (1 + (x + b)^2),
+        c * exp(x) / (b + 2 * exp(x)),
+    )
+    # The divisor of one term of a sum is not an outer factor of the sum.
+    term_divisor = x^3 + 1 / (x + b)^2 / a
+    nested = (f for g in single_terms for f in (x^3 + a * g, x^3 + g / a, c * (x^3 + a * g)))
+    for f in ((w(g) for g in (sums..., single_terms..., calls...) for w in outer)..., nested...)
+        isequal(f, term_divisor) && continue
+        @testset "$f" check_primitive(f, x, a, b, c, points)
+    end
+    @testset "$term_divisor" check_declined(term_divisor, x, "no source denominator")
+    # A sum below the outer factor, or another shape, as a term of a sum is unsupported.
+    for g in (sums..., calls...), f in (x^3 + a * g, x^3 + g / a)
+        @testset "$f" check_declined(f, x)
+    end
+end
+
+@testset "Risch primitives keep source denominators" begin
+    @variables x a b c
+    shifted, ratio, scaled, slope = x + b, x + a / b, x / c + a / b, a * x + b
+    kept = (
+        1 / shifted^2 => -1 / shifted,
+        1 / ratio^2 => -1 / ratio,
+        a / ratio^2 => -a / ratio,
+        1 / scaled^2 => -c / scaled,
+        a / scaled^2 => -a * c / scaled,
+        1 / scaled^2 / c => -1 / scaled,
+        a / slope^2 => -1 / slope,
+        a^2 / slope^2 => -a / slope,
+        c / shifted^2 + x^3 => -c / shifted + (1 // 4) * x^4,
+        1 / ratio^2 + x^3 => -1 / ratio + (1 // 4) * x^4,
+        x / c + 1 / (2x + a)^2 => (1 // 2) * x^2 / c + (-1 // 2) / (2x + a),
+        1 / ratio + 1 / scaled => log(abs(ratio)) + c * log(abs(scaled)),
+        1 / ratio / a => log(abs(ratio)) / a,
+        x / (a * b) => x^2 / (2a * b),
+        x^2 / (3b) => x^3 / (9b),
+        (1 + a * x) / (a * b) => (x + (1 // 2) * a * x^2) / (a * b),
+    )
+    for (f, primitive) in kept
+        @testset "$f" begin
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod(catch_errors = false))), Symbolics.unwrap(primitive))
+        end
+    end
+    outer_divisors = (
+        (1 / u^2 / d for u in (shifted, ratio) for d in (a, c))...,
+        1 / scaled^2 / a, a / slope^2 / c,
+        (1 / ratio^2 + x^3) / a, (1 / ratio^2 + 1 / (x + c)^0) / a,
+        (a + x / c) / a, (x / a + x^2 / b) / a,
+    )
+    for f in outer_divisors
+        @testset "$f" check_primitive(f, x, a, b, c, GENERIC_POINTS)
+    end
+    for f in (1 / slope^3, 1 / ratio^3, 1 / scaled^3 / a, 1 / ratio^2 + 1 / shifted, 1 / scaled + 1 / shifted^2)
+        @testset "$f" check_declined(f, x)
+    end
+
+    # Next to the pole only the same Float64 operations as the integrand are comparable.
+    f = 1 / ratio^2
+    primitive = integrate(f, x, RischMethod(catch_errors = false))
+    values = Dict(Symbolics.unwrap.((x, a, b)) .=> (-1.9, 2.09, 1.1))
+    @test isfinite(evaluate_in(Float64, primitive, values))
+    @test evaluate_in(Float64, expand_derivatives(Differential(x)(primitive)), values) ≈ evaluate_in(Float64, f, values)
+end
+
+# Relative error of the Float-`T` derivative of the primitive against the integrand evaluated at high precision.
+function derivative_error(T, f, primitive, x, values)
+    df = expand_derivatives(Differential(x)(primitive))
+    reference = setprecision(() -> evaluate_in(BigFloat, f, values), BigFloat, 600)
+    return abs((evaluate_in(T, df, values) - T(reference)) / T(reference))
+end
+
+@testset "Risch keeps the written outer divisor of a primitive" begin
+    @variables x a b c
+    point = Dict(Symbolics.unwrap.((x, a, b, c)) .=> (2, 3, 1, 2))
+    inner_primitive = (1 // 5) * x^5 / b + c * log(abs(x + b))
+    cases = (
+        1 / (a * (x + b)^2) => -1 / (a * (x + b)),
+        (x^4 / b + c / (x + b)) / a => inner_primitive / a,
+        (a + 1 / (x + b)) / (a * c) => (a * x + log(abs(x + b))) / (a * c),
+        (a + 1 / (x + b)) / (c * a) => (a * x + log(abs(x + b))) / (a * c),
+        1 / (c * a * (x + b)^2) => -1 / (a * c * (x + b)),
+        (x^4 / b + c / (x + b)) / (c * a) => inner_primitive / (a * c),
+    )
+    for (f, expected) in cases
+        @testset "$f" begin
+            primitive = integrate(f, x, RischMethod(catch_errors = false))
+            @test isequal(Symbolics.unwrap(primitive), Symbolics.unwrap(expected))
+            for T in (Float64, Float32)
+                @test isfinite(evaluate_in(T, primitive, point))
+                @test derivative_error(T, f, primitive, x, point) <= 16 * eps(T)
+            end
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), Symbolics.unwrap(primitive))
+        end
+    end
+
+    @testset "numeric scales of the outer divisor" begin
+        # Differentiation squares the divisor, which overflows Float32 for `1f20`, so only the primitive is evaluated.
+        f = 1 / (1.0f20 * a * (x + b)^2)
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        @test isequal(Symbolics.unwrap(primitive), Symbolics.unwrap(-1 / (1.0f20 * a * (x + b))))
+        @test evaluate_in(Float32, primitive, point) == -1.0f0 / (1.0f20 * 3.0f0 * 3.0f0)
+        for (f, scale) in (
+                (1 / (1.073741824f9 * a * (x + b)^2), 1.073741824f9), ((a + 1 / (x + b)) / (1.0f20 * a * c), 1.0f20),
+                ((x^4 / b + c / (x + b)) / (1.0f-20 * a), 1.0f-20), ((a + 1 / (x + b)) / (a * c * 1.0e200), 1.0e200),
+            )
+            primitive = integrate(f, x, RischMethod(catch_errors = false))
+            for T in (Float64, Float32)
+                T == Float32 && scale == 1.0e200 && continue
+                @test isfinite(evaluate_in(T, primitive, point))
+                @test derivative_error(T, f, primitive, x, point) <= 16 * eps(T)
+            end
+        end
+    end
+end
+
+@testset "Risch symbolic parameters in Float64" begin
+    @variables x a b c
+    near = 2.0^-14
+    cases = (
+        # nearly equal pole offsets
+        1 / (x + a) + 1 / (x + b) => ((-1.0e8 + 0.5, 1.0e8, 1.0e8 + near, 0), (-65535.0, 65536.0, 65536.0 + near, 0)),
+        1 / (x + a) + 2 / (2x + b) => ((-1.0e8 + 0.5, 1.0e8, 2.0e8 + near, 0),),
+        1 / (x + a) - 1 / (x + b) => ((-1.0e8 + 0.5, 1.0e8, 1.0e8 + 1, 0),),
+        c / (x + a * b) + 1 / (x + a / b) => ((-1.0e8 + 0.5, 1.0e8, 1 + near, 1.0),),
+        # parameter values of very different magnitudes
+        c + b * x / c^3 + a^2 * x^3 / b => ((2.0, 1.0, 1.0, 1.0e100), (2.0, 1.0e-100, 1.0e-100, 1.0e-100)),
+        a + x / c => ((2.0, 1.0e200, 0, 1.0e200),),
+        c / (x + a)^2 + b * x^3 => ((-1.0e8 + 0.5, 1.0e8, 1.0e-20, 1.0),),
+        a * atan(a * x + b) / (1 + (a * x + b)^2) => ((0.7, 1.0e8, -1.0e-8, 0), (1.0e8, 1.0e-8, 1.0e3, 0)),
+        c * exp(x) / (a + exp(x)) => ((0.7, 1.0e12, 0, 1.0e-12), (30.0, 1.0e-12, 0, 1.0e12)),
+        exp(x) / (a / b + exp(x)) => ((705.0, 1000.0, 1000.0, 0), (600.0, 1.0e60, 1.0e60, 0)),
+        1 / (x + a / b) => ((1.0e10, 1.0e300, 1.0e300, 0),),
+        1 / (x / c + a / b)^2 => ((1.0, 1.0e104, 1.0e104, 1.0e104),),
+        c * exp(x + a) => ((-1.0e3 + 0.5, 1.0e3, 0, 1.0e8),),
+        c * tan(x + a) => ((-1.0e8 + 0.5, 1.0e8, 0, 3.0),),
+    )
+    for (f, points) in cases
+        @testset "$f" check_primitive(f, x, a, b, c, points)
+    end
+    # Rounding of `a / b` dominates the Float64 integrand here, so only finiteness is compared.
+    primitive = integrate(1 / (x + a / b), x, RischMethod(catch_errors = false))
+    @test isfinite(evaluate_in(Float64, primitive, Dict(Symbolics.unwrap.((x, a, b)) .=> (-1.9, 2.09, 1.1))))
+end
+
+@testset "Risch parameter divisors keep their written scale" begin
+    @variables x a b c s t
+    strict = RischMethod(catch_errors = false)
+    cases = (
+        (x / (s * a) + 1 / (t * a^2), (x, a, s, t), (0.5f0, 1.0f12, 1.0f10, 1.0f-10)),
+        (x / (s * a) + 1 / (t * a^2), (x, a, s, t), (0.5, 1.0e60, 1.0e100, 1.0e-100)),
+        ((1 + a * x) / (a * b), (x, a, b), (0.5, 2.0, 3.0)),
+        (c / (s * (x + a)), (x, a, s, c), (0.5f0, 1.0f3, 1.0f10, 1.0f-10)),
+        (c * exp(x) / (a + exp(x)), (x, a, c), (0.7f0, 1.0f12, 1.0f-12)),
+        (c * exp(x) / (a + exp(x)), (x, a, c), (0.7, 1.0e12, 1.0e-12)),
+    )
+    @testset "$f at $point" for (f, vars, point) in cases
+        T = typeof(first(point))
+        primitive = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(primitive))
+        F, dF, direct = (build_function(g, vars...; expression = Val(false)) for g in (primitive, df, f))
+        @test isfinite(F(point...))
+        @test isfinite(dF(point...))
+        @test isapprox(dF(point...), direct(point...); rtol = 16eps(T), atol = 0)
+    end
+
+    # Divisors of one parameter monomial with different numeric factors.
+    @testset "$f in $T" for (T, scale) in ((Float32, 1.0e20), (Float64, 1.0e200)),
+            f in (x / (scale * a) + 1 / (a / scale), x / (a / scale) + 1 / (scale * a))
+        primitive = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(primitive))
+        values = Dict(Symbolics.unwrap.((x, a)) .=> T.((0.5, 3.0)))
+        @test isfinite(evaluate_in(T, primitive, values))
+        @test isapprox(evaluate_in(T, df, values), evaluate_in(T, f, values); rtol = 16eps(T), atol = 0)
+    end
+end
+
+@testset "Risch divisors follow the term they divide" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    # The constant summand and the numerator of the simple pole have the same tower pattern, so
+    # only the origin tells their divisors apart.
+    cases = (
+        (1.0e20 / a + 1 / (1.0e20 * a * (x + b)), Float32, 1.0e20 * x / a + log(abs(x + b)) / (1.0e20 * a)),
+        (2.0 / a + 1 / (2.0 * a * (x + b)), Float64, 2x / a + log(abs(x + b)) / (2.0 * a)),
+    )
+    @testset "$f" for (f, T, primitive) in cases
+        point = T.((0.5, 2.0, 1.5))
+        computed = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(computed))
+        F, dF, direct = (build_function(g, x, a, b; expression = Val(false)) for g in (computed, df, f))
+        @test isfinite(F(point...))
+        @test isfinite(dF(point...))
+        @test isapprox(dF(point...), direct(point...); rtol = 16eps(T), atol = 0)
+        @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+    end
+
+    # Divisors with negative parameter exponents are kept as written.
+    @testset "$f" for (f, primitive) in (
+            x / (a / b)^2 => (1 // 2) * x^2 / (a / b)^2,
+            x / (a / b)^3 => (1 // 2) * x^2 / (a / b)^3,
+            x / (a / b) => (1 // 2) * x^2 / (a / b),
+            x / (1.0e200 * (a / b)) => (1 // 2) * x^2 / (1.0e200 * (a / b)),
+            1 / ((a / b) * (x + c)) => log(abs(x + c)) / (a / b),
+        )
+        computed = integrate(f, x, strict)
+        @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+        df = expand_derivatives(Differential(x)(computed))
+        F, dF, direct = (build_function(g, x, a, b, c; expression = Val(false)) for g in (computed, df, f))
+        @test isfinite(F(2.0, 3.0, 2.0, 1.0))
+        @test isapprox(dF(2.0, 3.0, 2.0, 1.0), direct(2.0, 3.0, 2.0, 1.0); rtol = 16eps(), atol = 0)
+    end
+    nested = integrate(x / (a / b)^2, x, strict)
+    dnested = build_function(expand_derivatives(Differential(x)(nested)), x, a, b; expression = Val(false))
+    @test isapprox(dnested(2.0, 3.0, 2.0), 8 / 9; rtol = 16eps(), atol = 0)
+end
+
+@testset "Risch simple poles keep their own written divisor" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    r = (a / b)^2
+    # Poles with the same parameter divisor and different numeric scales, in both orders.
+    pole_a, pole_b = 1 / (1.0f18 * r * (x + c)), 1.0f10 / (1.0f-15 * r * (x + 1))
+    mono_a, mono_b = 1 / (1.0f20 * a * (x + b)), 1.0f20 / (1.0f-20 * a * (x + c))
+    wide_a, wide_b = 1 / (1.0e200 * a * (x + b)), 1 / (1.0e-200 * a * (x + c))
+    cases = (
+        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
+        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
+        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
+        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
+        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
+        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
+        (mono_a + 3 / a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+        (mono_b + 3 / a + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+        (mono_a + x / (1.0f10 * a) + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
+    )
+    @testset "$f" for (f, T, point, primitive) in cases
+        computed = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(computed))
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> T.(point))
+        @test isfinite(evaluate_in(T, computed, values))
+        @test isapprox(evaluate_in(T, df, values), evaluate_in(T, f, values); rtol = 16eps(T), atol = 0)
+        primitive === nothing || @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+    end
+
+    # A third simple pole is outside the listed shapes.
+    check_declined(mono_a + mono_b + 1 / (a * (x + 1)), x)
+end
+
+@testset "Risch equal residues keep the divisor of each pole" begin
+    @variables x a b c
+    pole_a, pole_b = 1 / (128 * a * (x + b)), 128 / (a * (16384 * x + c))
+    separate = log(abs(x + b)) / (128 * a) + (1 // 128) * log(abs(16384 * x + c)) / a
+    values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> Float16.((1 / 256, 64, 1, -63.96875)))
+    @testset "$f" for f in (pole_a + pole_b, pole_b + pole_a)
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        df = expand_derivatives(Differential(x)(primitive))
+        @test isequal(Symbolics.unwrap(primitive), Symbolics.unwrap(separate))
+        @test evaluate_in(Float16, f, values) == Float16(64)
+        @test evaluate_in(Float16, df, values) == Float16(64)
+    end
+
+    @testset "shared coefficient stays inside each scaled term" begin
+        f = 1 / (a * (4x + b)) + 2 / (a * (8x + c))
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        df = expand_derivatives(Differential(x)(primitive))
+        point = Float16.((0, 16, 1 / 8192, 1 / 4096))
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> point)
+        @test evaluate_in(Float16, df, values) == Float16(1024)
+        evaluate = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+        @test evaluate(point...) == Float16(1024)
+    end
+end
+
+@testset "Risch declines parameter sums" begin
+    @variables x a b
+    zero_coefficient = (1 + a)^2 - a^2 - 2a - 1
+    for f in (
+            x / (1 + 1000000000 * (a - b)^2),
+            x / (1 + 1000000000 * (a - b))^2,
+            (zero_coefficient * g for g in (x, tan(x), exp(x), log(x), cosh(x)))...,
+            zero_coefficient / (x + a),
+        )
+        @testset "$f" check_declined(f, x)
+    end
+end
+
+@testset "Risch listed shapes without a generic antiderivative" begin
+    @variables x a
+    for f in (1 / (a * x + 1), exp(a * x), 1 / (a * x + 1)^2)
+        @test SymbolicIntegration.contains_int(integrate(f, x, RischMethod()))
+        @test_throws "singular" integrate(f, x, RischMethod(catch_errors = false))
+    end
+end
+
+parameter_test_function(x, a) = x^2 + a
+@register_symbolic parameter_test_function(x, a)
+
+@testset "Risch unsupported shapes with symbolic parameters" begin
+    @variables x a b c d t1 A[1:2]
+    strict = RischMethod(catch_errors = false)
+    for f in (
+            a * (sinh(x) + sinh(2x)),
+            a * (sinh(x) + sin(x)),
+            a * (csc(x) + sec(x)),
+            a * (log(x) + sin(x)),
+            a * (sinh(x) + sinh(4x)),
+            a * (sin(x) + cos(x) + csc(x) + sec(x)),
+            a * (sin(x) + sin(4x)),
+            a * (sin((2 // 3) * x) + sin((8 // 3) * x)),
+            a * (tan(x) + tan(2x)),
+            a * sin(x) + cos(b * x),
+            a * exp(a * x) + b * exp(x),
+            exp(x) * sin(x) + a * cos(3x),
+            a * exp(exp(x)),
+            a * exp(x^2),
+            exp(x) / (a + exp(x)^3),
+            a * sin(x)^4,
+            (a - b) * tan(x)^8 * sin(2x),
+            a * sech(x)^2 / csch(x)^4,
+            (a + b) * sin(x)^128,
+            A[1] * cosh(x)^128,
+            (fun(x)^n * a for fun in (sin, cos, tan, sinh, cosh, tanh, sech, csch, coth) for n in (2, 4, 32))...,
+            a * log(x),
+            log(x + a),
+            a * sinh(x),
+            a * cosh(x),
+            a * sin(x),
+            a * atan(x),
+            a * max(x, a),
+            a * parameter_test_function(x, a),
+            1 / ((x + a) * (x + b)),
+            1 / (x^2 + a),
+            1 / (a^2 * sin(x)^2 + b^2 * cos(x)^2),
+            1 / (x + a)^3,
+            a * x^5,
+            x^a,
+            a * exp(x) * sin(x),
+            a * exp(1000 * x) * exp(x^2),
+            (a + b + c + d) * x,
+            a^5 * x,
+            t1 * x,
+        )
+        @testset "$f" begin
+            unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, strict)
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+        end
+    end
+end
+
+@testset "Automatic selection with symbolic parameters" begin
+    @variables x a
+    Dx = Differential(x)
+    trig_points = ((-0.8, -2), (0.3, 0), (1.1, 3))
+    for (f, kwargs, points) in (
+            (a * sin(3x + 5)^2 * cos(3x + 5), (;), trig_points),
+            (a * sin(x)^2, (; use_gamma = true), trig_points),
+            (a * (sin(x) + sin(4x)), (;), trig_points),
+            (a * (sin((2 // 3) * x) + sin((8 // 3) * x)), (;), trig_points),
+            (a * (csc(x) + sec(x)), (;), trig_points),
+            (a * (sin(x) + cos(x) + csc(x) + sec(x)), (;), trig_points),
+            (a * (log(x) + sin(x)), (;), ((0.8, -2), (0.3, 0), (1.1, 3))),
+            (a * sin(x), (;), trig_points),
+            (a * (sin(x) + cos(x)), (;), trig_points),
+        )
+        @testset "$f" begin
+            g = integrate(f, x; kwargs...)
+            @test !SymbolicIntegration.contains_int(g)
+            df = expand_derivatives(Dx(g))
+            for (xv, av) in points
+                vals = Dict(x => xv, a => av)
+                evaluate(y) = Symbolics.value(substitute(y, vals; fold = Val(true)))
+                @test evaluate(df) ≈ evaluate(f)
+            end
+        end
+    end
+    for f in (a * (sinh(x) + sinh(2x)), a * (sinh(x) + sin(x)), a * (sinh(x) + sinh(4x)))
+        @test isequal(Symbolics.unwrap(integrate(f, x)), Symbolics.unwrap(SymbolicIntegration.∫(f, x)))
+    end
+end
+
+@testset "Parameter-free trigonometric powers" begin
+    @variables x
+    for g in (integrate(sin(x)^4, x, RischMethod(catch_errors = false)), integrate(sin(x)^4, x))
+        df = expand_derivatives(Differential(x)(g))
+        for xv in (-0.8, 0.3, 1.1, 3.4)
+            evaluate(y) = Symbolics.value(substitute(y, Dict(x => xv); fold = Val(true)))
+            @test evaluate(df) ≈ evaluate(sin(x)^4)
+        end
+    end
+end
+
+@testset "Risch float coefficients with symbolic parameters" begin
+    @variables x a b
+    exact = Rational{BigInt}
+    cases = (
+        0.5 * a * x => (exact(0.5) / 2) * a * x^2,
+        0.5 * a * x + 0.25 * x^2 => (exact(0.5) / 2) * a * x^2 + (exact(0.25) / 3) * x^3,
+        0.5 * a / (x + b) => exact(0.5) * a * log(abs(x + b)),
+        0.5 * a * exp(2.0 * x) => (exact(0.5) / exact(2.0)) * a * exp(2.0 * x),
+    )
+    @testset "$f" for (f, primitive) in cases
+        for catch_errors in (false, true)
+            result = integrate(f, x, RischMethod(; catch_errors))
+            @test isequal(Symbolics.unwrap(result), Symbolics.unwrap(primitive))
+            df = expand_derivatives(Differential(x)(result))
+            for (xv, av, bv) in ((0.7, 1.3, 2.1), (-1.9, -2.0, 0.4))
+                values = Dict(Symbolics.unwrap.((x, a, b)) .=> (xv, av, bv))
+                @test evaluate_in(Float64, df, values) ≈ evaluate_in(Float64, f, values)
+            end
+        end
+    end
+    for f in (0.5 * x + a * x, Inf * a * x)
+        unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+        @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    end
+end

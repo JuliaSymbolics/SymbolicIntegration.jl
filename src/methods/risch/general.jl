@@ -17,6 +17,13 @@ struct AlgorithmFailedError <: Exception
     msg::String
 end
 
+const ParameterFraction = FracElem{<:MPolyRingElem{QQFieldElem}}
+
+function risch_algebraic_roots(f::PolyRingElem{<:ParameterFraction})
+    throw(NotImplementedError("Risch integration requires algebraic roots over the symbolic parameter field"))
+end
+
+risch_algebraic_roots(f::PolyRingElem) = roots(algebraic_closure(Nemo.QQ), f)
 
 abstract type Term end
 
@@ -83,6 +90,8 @@ isrational(x::QQFieldElem) = true # Nemo rational type
 
 isrational(x::QQBarFieldElem) = degree(x) == 1 && iszero(imag(x)) # Nemo algebraic number type
 
+isrational(p::MPolyRingElem{QQFieldElem}) = AbstractAlgebra.is_constant(p)
+
 function isrational(x::P) where {P <: PolyRingElem}
     if degree(x) > 0
         return false
@@ -110,6 +119,11 @@ end
 function rationalize(x::P) where {P <: PolyRingElem}
     degree(x) <= 0 || error("not rational")
     return rationalize(constant_coefficient(x))
+end
+
+function rationalize(p::MPolyRingElem{QQFieldElem})
+    isrational(p) || error("not rational")
+    return rationalize(constant_coefficient(p))
 end
 
 function rationalize(x::F) where {P <: PolyRingElem, F <: FracElem{P}}
