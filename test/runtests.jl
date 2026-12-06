@@ -97,6 +97,7 @@ end
 
             # test internals of rulebased methods
             include("methods/rule_based/test_quadratic_log_domain.jl")
+            include("methods/rule_based/test_near_square_quartic.jl")
             include("methods/rule_based/test_rule2.jl")
             include("methods/rule_based/test_special_functions.jl")
             include("methods/rule_based/test_exponential_quotient.jl")
