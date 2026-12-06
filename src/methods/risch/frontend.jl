@@ -497,6 +497,9 @@ end
 # Whether `atan(u, v)` provably has the derivative of `atan(u)` with respect to `x`.
 function has_unary_atan_derivative(u, v, x)
     SymbolicUtils.unwrap_const(u) isa Number && return false
+    c = SymbolicUtils.unwrap_const(v)
+    # Analyzing `u` here as well as in the caller doubles the cost at each nesting level.
+    c isa Number && isone(c) && return true
     z = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:x); type = Real)
     constants = Dict{Any, typeof(z)}()
     operands = map(a -> exact_operand(a, x, z, constants), (u, v))

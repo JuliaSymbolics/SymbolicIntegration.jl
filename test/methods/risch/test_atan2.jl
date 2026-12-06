@@ -49,6 +49,14 @@ using Symbolics
     end
     @test SymbolicIntegration.contains_int(integrate(atan(x, 1), x, RuleBasedMethod()))
 
+    @testset "nested atan(u, $one_v) is analyzed in linear cost" for one_v in (1, 1.0)
+        f = foldl((g, _) -> atan(g, one_v), 1:11; init = x)
+        analyze() = SymbolicIntegration.analyze_expr(Symbolics.unwrap(f), Symbolics.unwrap(x))
+        @test length(analyze()[2]) == 12
+        # Analyzing each level twice allocates tens of megabytes
+        @test (@allocated analyze()) < 1_000_000
+    end
+
     # The outer antiderivative evaluates and leaves a remaining integral
     for integrand in (atan(log(x), -log(x)^2), atan(atan(x, -x^2), 1))
         result = integrate(integrand, x, strict)

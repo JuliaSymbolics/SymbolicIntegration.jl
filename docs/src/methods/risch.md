@@ -216,6 +216,9 @@ The Risch method, following Bronstein's book, does not handle:
   `atan(u, v)` has the derivative of `atan(u)`, as in `atan(x, -x^2)`. Any other
   call, such as `atan(x, 2)`, is declined, including an identity the method
   cannot prove.
+  Unless `v` is exactly one, checking nested calls costs time and memory that
+  more than double with each level: for `atan(f, -f^2)` iterated from `f = x`,
+  the analysis alone allocates about 7 MB at depth 7 and 150 MB at depth 11.
 
 For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`
