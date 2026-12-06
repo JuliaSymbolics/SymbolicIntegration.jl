@@ -199,6 +199,11 @@ use the real cube root on both signs of the radicand. The substitution
 declines positive cube-root powers whose antiderivative representation
 would give an undefined derivative at a zero of the radicand.
 
+Integer coefficients large enough that Symbolics' own derivative needs an
+`Int64` product beyond the machine range (for example `2*A` for `A = 2^62`)
+are differentiated by Symbolics in machine integers and overflow, as in other
+results of the package. Passing `big(A)` avoids this.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
