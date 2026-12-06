@@ -20,7 +20,7 @@ file_rules = [
         :((~x)^(~!m) / ((~a) + (~!b) * (~x)^(~n))) => :(
             !contains_var((~a), (~b), (~m), (~n), (~x)) &&
                 eq((~m), (~n) - 1) ?
-                log(eq((~n), 2) && negative_definite_quadratic((~a), 0, (~b)) ? -((~a) + (~b) * (~x)^(~n)) : ((~a) + (~b) * (~x)^(~n))) ⨸ ((~b) * (~n)) : nothing
+                log(negative_definite_binomial((~a), (~b), (~n)) ? -((~a) + (~b) * (~x)^(~n)) : ((~a) + (~b) * (~x)^(~n))) ⨸ ((~b) * (~n)) : nothing
         ),
     )
 
