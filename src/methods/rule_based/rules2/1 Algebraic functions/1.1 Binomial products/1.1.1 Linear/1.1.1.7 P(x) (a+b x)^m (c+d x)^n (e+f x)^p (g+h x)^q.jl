@@ -54,7 +54,8 @@ file_rules = [
     (
         "1_1_1_7_6",
         :((~Pp) / (~Qq)) => :(
-            poly((~Pp), (~x)) &&
+            !isnothing(named_quadratic_log_integral((~Pp), (~Qq), (~x))) ? named_quadratic_log_integral((~Pp), (~Qq), (~x)) :
+                poly((~Pp), (~x)) &&
                 poly((~Qq), (~x)) &&
                 eq(exponent_of((~Pp), (~x)), exponent_of((~Qq), (~x)) - 1) &&
                 eq((~Pp), simplify(ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) / (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) * Symbolics.derivative((~Qq), (~x)))) ?

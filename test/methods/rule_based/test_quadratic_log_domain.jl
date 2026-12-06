@@ -139,8 +139,7 @@ end
         options = (;
             catchNotImplementedError = catch_errors, catchAlgorithmFailedError = catch_errors,
         )
-        for k in (π, ℯ)
-            q = -3 + k * x - 2x^2
+        for k in (π, ℯ), q in (-3 + k * x - 2x^2, -3 + x * (k - 2x))
             integrand = (k - 4x) / q
             result = integrate(integrand, x, args...; options...)
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
@@ -180,6 +179,25 @@ end
                 qt = c + π * t - t^2
                 @test isapprox(f(t), log(-qt); rtol = 8eps(Float64))
                 @test isapprox(df(t), (π - 2t) / qt; rtol = 8eps(Float64))
+            end
+        end
+
+        # The result must not depend on how the same quadratic is written.
+        for q in (c + x * (π - x), (π - x) * x + c, c + π * x - x^2, -x^2 + π * x + c)
+            result = integrate((π - 2x) / q, x, args...; options...)
+            @test contains_abs(result)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+                setprecision(BigFloat, 256) do
+                    t = BigFloat(Float64(π)) / 2
+                    qt = BigFloat(c) + BigFloat(π) * t - t^2
+                    value = f(t)
+                    @test value isa Real && isfinite(value)
+                    @test isapprox(value, log(-qt); rtol = big"1e-55")
+                    @test isapprox(df(t), (BigFloat(π) - 2t) / qt; rtol = big"1e-55")
+                end
             end
         end
 

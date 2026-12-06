@@ -142,6 +142,27 @@ function contains_named_constant(u)
     return iscall(u) && any(contains_named_constant, arguments(u))
 end
 
+"""
+    named_quadratic_log_integral(p, q, x)
+
+The antiderivative `e / (2c) * log(abs(q))` of `p / q` for a quadratic
+`q = a + b*x + c*x^2` with a named-constant coefficient and `p = d + e*x`, or
+`nothing` unless `q` is proven negative-definite and `p` exactly proportional to
+`dq/dx`. The coefficients are read from the expanded polynomials, so every
+written form of `q` is handled alike.
+"""
+function named_quadratic_log_integral(p, q, x)
+    poly_degree(q, x) == 2 && contains_named_constant(q) || return nothing
+    exact_quadratic_log_match(p, q, x) || return nothing
+    qc, _ = Symbolics.polynomial_coeffs(q, [x])
+    pc, _ = Symbolics.polynomial_coeffs(p, [x])
+    a, b, c = (get(qc, t, 0) for t in (x^0, x, x^2))
+    negative_definite_quadratic(a, b, c) || return nothing
+    e = get(pc, x, 0)
+    symbolic_iszero(e) && return nothing
+    return e * log(negated_negative_quadratic(q)) ⨸ (2 * c)
+end
+
 # Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
 # round them ahead of a higher-precision evaluation.
 negated_negative_quadratic(q) = contains_named_constant(q) ? abs(q) : -q
