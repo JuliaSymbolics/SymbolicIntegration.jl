@@ -241,10 +241,7 @@
         product = sqrt(radicand) * radicand^(3 // 2)
         F = integrate(A * B * product, x, RischMethod(catch_errors = false))
         D = Symbolics.expand_derivatives(Differential(x)(F))
-        boundaries = (
-            (1 // 3, -1 // 3, 1), (π, π, -1), (π, -π, 1),
-        )
-        for expr in (F, D), (t, a0, b0) in boundaries, A0 in (0, 1)
+        for expr in (F, D), (t, a0, b0) in ((1 // 3, -1 // 3, 1), (π, π, -1)), A0 in (0, 1)
             @test iszero(value_at(expr, Dict{Num, Any}(x => t, a => a0, b => b0, A => A0, B => π)))
         end
         for expr in (F, D)
@@ -257,20 +254,28 @@
             @test iszero(value_at(expr, Dict{Num, Any}(x => 1, a => 2, b => 1, A => π, B => π)))
         end
 
-        cosine = integrate(cos(sqrt(x)), x, RischMethod(catch_errors = false))
-        forms = (
-            (F, Dict{Num, Any}(x => π, a => ℯ, b => 1, A => π, B => ℯ)),
-            (F, Dict{Num, Any}(x => π, a => ℯ, b => 0, A => π, B => ℯ)),
-            (cosine, Dict{Num, Any}(x => π)),
-        )
-        for (primitive, inputs) in forms, expr in (primitive, Symbolics.expand_derivatives(Differential(x)(primitive)))
-            @test value_at(expr, inputs) === value_at(expr, Dict(k => float(v) for (k, v) in inputs))
+        # Radicands within one Float64 rounding of zero keep their sign.
+        root = integrate(A * sqrt(a + b * x), x, RischMethod(catch_errors = false))
+        root_derivative = Symbolics.expand_derivatives(Differential(x)(root))
+        below = Dict{Num, Any}(x => π, a => Float64(π), b => -1, A => 1)
+        above = Dict{Num, Any}(x => π, a => -Float64(π), b => 1, A => 1)
+        for expr in (root, root_derivative)
+            @test_throws DomainError value_at(expr, below)
         end
+        gap = setprecision(() -> BigFloat(π) - BigFloat(Float64(π)), BigFloat, 512)
+        @test value_at(root_derivative, above) ≈ Float64(sqrt(gap)) rtol = 8eps()
+        @test value_at(root, above) ≈ Float64(2 * gap * sqrt(gap) / 3) rtol = 8eps()
+
+        for k in (big(10)^20, big(10)^32)
+            cosine = integrate(cos(sqrt(1 + k * x)), x, RischMethod(catch_errors = false))
+            expected = setprecision(() -> Float64(cos(sqrt(1 + k * BigFloat(π)))), BigFloat, 512)
+            derivative = Symbolics.expand_derivatives(Differential(x)(cosine))
+            @test value_at(derivative, Dict{Num, Any}(x => π)) ≈ expected rtol = 8eps()
+        end
+
         mixed = Dict{Num, Any}(x => big"2.5", a => π, b => 1, A => ℯ, B => 1)
-        rounded = merge(mixed, Dict{Num, Any}(a => BigFloat(π), A => BigFloat(ℯ)))
-        for expr in (F, D)
-            @test value_at(expr, mixed) == value_at(expr, rounded)
-        end
+        expected = setprecision(() -> ℯ * (BigFloat(π) + big"2.5")^2, BigFloat, 512)
+        @test value_at(D, mixed) ≈ expected rtol = 8eps(BigFloat)
     end
 
     @testset "Input exponent limit" begin

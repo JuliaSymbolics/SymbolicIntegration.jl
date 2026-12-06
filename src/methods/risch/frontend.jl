@@ -756,7 +756,7 @@ function linear_radical_change(f, x, extended::Bool = false)
     else
         radicand^(1 // q)
     end
-    return (; original = f, transformed, root, slope = a, intercept = b, radicals)
+    return (; original = f, transformed, radicand, root, slope = a, intercept = b, radicals)
 end
 
 function is_affine_coefficient(coefficient, extended)
@@ -795,7 +795,7 @@ end
 function integrate_full_linear_radicals(f, x; useQQBar)
     change = linear_radical_change(f, x, true)
     change === nothing && return nothing
-    (; original, transformed, root, slope, intercept, radicals) = change
+    (; original, transformed, radicand, root, slope, intercept, radicals) = change
     variables = [x; [v for v in Symbolics.get_variables(original) if !isequal(v, x)]]
     trigonometric = operation(original) === cos
     zero_slope = nothing
@@ -806,7 +806,7 @@ function integrate_full_linear_radicals(f, x; useQQBar)
         only(values(radicals))[2] == 1 // 2 || return nothing
         integral = integrate_risch(transformed, x; useQQBar)
         contains_int(integral) && return nothing
-        AffineRadicalResult(variables, integral, nothing, nothing, root, true, operation(original)(x))
+        AffineRadicalResult(variables, integral, nothing, nothing, radicand, root, true, operation(original)(x))
     else
         length(variables) > 1 || return nothing
         all(((_, p),) -> p in (1 // 2, 3 // 2), values(radicals)) || return nothing
@@ -827,7 +827,7 @@ function integrate_full_linear_radicals(f, x; useQQBar)
         integral = integrate_radical_polynomial(transformed, x)
         integral === nothing && return nothing
         formula = substitute(integral, Dict(x => root); fold = Val(false))
-        AffineRadicalResult(variables, formula, zero_slope, slope_index, root, false, original)
+        AffineRadicalResult(variables, formula, zero_slope, slope_index, radicand, root, false, original)
     end
     return SymbolicUtils.term(result, variables...; type = Real, shape = SymbolicUtils.shape(x))
 end
@@ -837,6 +837,7 @@ struct AffineRadicalResult{S} <: Function
     formula::S
     zero_slope::Union{Nothing, S}
     slope_index::Union{Nothing, Int}
+    radicand::S
     # Simplification can remove every radical from a formula, so the domain check needs its own root.
     root::S
     formula_in_root::Bool
@@ -872,22 +873,29 @@ function radical_sqrt(value::Nemo.QQBarFieldElem)
     return sqrt(value)
 end
 
-function (p::AffineRadicalResult)(inputs::Real...)
-    T = any(x -> x isa BigFloat, inputs) ? BigFloat : Float64
-    # Irrationals have no exact rational form, so round them as ordinary arithmetic does.
-    args = map(x -> x isa AbstractIrrational ? T(x) : x, inputs)
+function (p::AffineRadicalResult)(args::Real...)
+    T = any(x -> x isa BigFloat, args) ? BigFloat : Float64
     formula = p.slope_index !== nothing && iszero(args[p.slope_index]) ? p.zero_slope : p.formula
     all(isfinite, args) || return T(NaN)
     bits = precision(T)
     work_bits = bits + 32
     exact_field = algebraic_closure(Nemo.QQ)
-    exact_values() = Dict(zip(p.variables, map(x -> exact_field(Rational{BigInt}(x)), args)))
+    # Irrationals have no exact form; when an exact result is needed, evaluate them as rounded `T` values.
+    rounded() = p(map(x -> x isa AbstractIrrational ? T(x) : x, args)...)
+    function exact_values(expr)
+        names = Symbolics.get_variables(expr)
+        pairs = [(v, x) for (v, x) in zip(p.variables, args) if any(isequal(v), names)]
+        any(((_, x),) -> x isa AbstractIrrational, pairs) && return nothing
+        return Dict(v => exact_field(Rational{BigInt}(x)) for (v, x) in pairs)
+    end
     while true
         field = Nemo.ArbField(work_bits)
         values = Dict(zip(p.variables, field.(args)))
         root = evaluate_radical_result(p.root, values, field)
         if !isfinite(root)
-            root = field(evaluate_radical_result(p.root, exact_values(), exact_field))
+            exact_root = exact_values(p.root)
+            exact_root === nothing && return rounded()
+            root = field(evaluate_radical_result(p.root, exact_root, exact_field))
         end
         # Keep the root in the enclosure so rounding cannot lose the trigonometric phase.
         p.formula_in_root && (values[first(p.variables)] = root)
@@ -897,8 +905,15 @@ function (p::AffineRadicalResult)(inputs::Real...)
         end
         if !p.formula_in_root
             # Exact algebraic evaluation also resolves cancellation to zero.
-            exact = evaluate_radical_result(formula, exact_values(), exact_field)
-            return T(field(exact))
+            exact_formula = exact_values(formula)
+            if exact_formula === nothing
+                # A certified but imprecise radicand improves with working precision; anything else is rounded.
+                radicand = evaluate_radical_result(p.radicand, values, field)
+                Nemo.is_positive(radicand) && Nemo.accuracy_bits(radicand) < bits + 8 || return rounded()
+                work_bits *= 2
+                continue
+            end
+            return T(field(evaluate_radical_result(formula, exact_formula, exact_field)))
         end
         work_bits *= 2
     end
@@ -907,7 +922,7 @@ end
 
 Symbolics.@register_derivative (p::AffineRadicalResult)(args...) i begin
     i == 1 && p.integrand !== nothing || return nothing
-    derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, p.root, p.formula_in_root, nothing)
+    derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, p.radicand, p.root, p.formula_in_root, nothing)
     return SymbolicUtils.term(derivative, args...; type = Real, shape = SymbolicUtils.shape(first(p.variables)))
 end
 

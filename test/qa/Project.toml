@@ -4,6 +4,9 @@ SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 SymbolicIntegration = "315ce56f-eed0-411d-ab8a-2fbdf9327b51"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
+[sources]
+SymbolicIntegration = {path = "/home/crackauc/sandbox/fleet-master-jobs/codex-fix/JuliaSymbolics__SymbolicIntegration.jl__243/20261206T033825Z-claude-claude-sonnet-5-5/repo"}
+
 [compat]
 Pkg = "1.10"
 SciMLTesting = "2.4"
