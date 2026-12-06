@@ -206,3 +206,35 @@ end
     @test SymbolicIntegration.rule3(rule, (2 + 3x)^(3 // 2) * (4 - 6x)^(5 // 2), x) === nothing
     @test RepeatedSlotCounter[] == 0
 end
+
+@testset "[RuleBased] Quotient as product with coefficient slot" begin
+    @syms x a b k
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~F)^((~!k) * (~x))) => :(~b), (b * exp(k * x)) / a, x), b / a)
+    @test eq(SymbolicIntegration.rule3(:((~!e) * (~x)^(~!n)) => :(~e), (b * x) / a, x), b / a)
+
+    rational_coeff = SymbolicIntegration.rule3(:((~!e) * (~x)^(~!n)) => :(SymbolicUtils.Const{SymbolicUtils.SymReal}(~e)), (2 * x^2) / 3, x)
+    @test eq(rational_coeff, 2 // 3)
+    @test SymbolicIntegration.unwrap_const(rational_coeff) isa Rational
+
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(~b), b / (a * x^2), x), b / a)
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(SymbolicUtils.Const{SymbolicUtils.SymReal}(~n)), b / (a * x^2), x), -2)
+    @test SymbolicIntegration.rule3(:((~u) * ((~a) + (~!b) * (~x)^(~!n))^(~p)) => :(~u), (atan(x) * x^2) / (1 + x^2), x) === nothing
+
+    @variables sx sa sb sk
+    h = 1.0e-6
+    cases = (
+        ("log(1 + b*exp(k*x)/a)", log(1 + (sb * exp(sk * sx)) / sa), (sx, sa, sb, sk), (0.8, 3, -2, 2), log(abs(1 + (-2 * exp(2 * 0.8)) / 3))),
+        ("log(1 + b*x/a) / x", log(1 + (sb * sx) / sa) / sx, (sx, sa, sb), (0.8, 3, 2), log(1 + (2 * 0.8) / 3) / 0.8),
+        ("log(x) / (a + b*x)", log(sx) / (sa + sb * sx), (sx, sa, sb), (0.8, 3, 2), log(0.8) / (3 + 2 * 0.8)),
+    )
+    for (name, integrand, vars, vals, expected) in cases
+        @testset "$name" begin
+            F = SymbolicIntegration.integrate(integrand, sx, SymbolicIntegration.RuleBasedMethod())
+            @test !SymbolicIntegration.contains_int(F)
+            f = Symbolics.build_function(F, vars...; expression = Val(false))
+            @test isfinite(f(vals...))
+            derivative = (f(vals[1] + h, vals[2:end]...) - f(vals[1] - h, vals[2:end]...)) / (2h)
+            @test derivative ≈ expected atol = 1.0e-8
+        end
+    end
+end

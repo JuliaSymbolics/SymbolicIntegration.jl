@@ -170,3 +170,66 @@ end
         end
     end
 end
+
+@testset "Exponential quotients with independent symbolic coefficients" begin
+    @variables x a b c d k
+    h = 1.0e-6
+
+    @testset "x / (a + b * exp(k * x))" begin
+        points = (
+            (0.8, 3, -2, 2),
+            (-0.8, 3, -2, 2),
+            (0.8, 3, 2, 2),
+            (0.8, -3, -2, 2),
+            (-0.8, -3, 2, -2),
+        )
+        for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+            @testset "$method" begin
+                F = integrate(x / (a + b * exp(k * x)), x, args...)
+                @test !SymbolicIntegration.contains_int(F)
+                f = Symbolics.build_function(F, x, a, b, k; expression = Val(false))
+                for (t, av, bv, kv) in points
+                    @test isfinite(f(t, av, bv, kv))
+                    derivative = (f(t + h, av, bv, kv) - f(t - h, av, bv, kv)) / (2h)
+                    @test derivative ≈ t / (av + bv * exp(kv * t)) atol = 1.0e-8
+                end
+            end
+        end
+    end
+
+    @testset "Related symbolic exponential quotient variants" begin
+        t, av, bv, cv, dv, kv = 0.8, 3, -2, 1.5, -2.0, 2
+        variants = (
+            ("direct 2_2_1", x * exp(k * x) / (a + b * exp(k * x)), (x, a, b, k), (t, av, bv, kv), t * exp(kv * t) / (av + bv * exp(kv * t))),
+            ("affine numerator", (c + d * x) / (a + b * exp(k * x)), (x, a, b, c, d, k), (t, av, bv, cv, dv, kv), (cv + dv * t) / (av + bv * exp(kv * t))),
+            ("shifted exponent", x / (a + b * exp(c + k * x)), (x, a, b, c, k), (t, av, bv, cv, kv), t / (av + bv * exp(cv + kv * t))),
+            ("base 2 exponent", x / (a + b * 2^(k * x)), (x, a, b, k), (t, av, bv, kv), t / (av + bv * 2^(kv * t))),
+            ("quotient coefficient", x / (a + (b / c) * exp(k * x)), (x, a, b, c, k), (t, av, bv, cv, kv), t / (av + (bv / cv) * exp(kv * t))),
+        )
+        for (name, integrand, vars, vals, expected) in variants
+            @testset "$name" begin
+                F = integrate(integrand, x, RuleBasedMethod())
+                @test !SymbolicIntegration.contains_int(F)
+                f = Symbolics.build_function(F, vars...; expression = Val(false))
+                @test isfinite(f(vals...))
+                val_plus = f(vals[1] + h, vals[2:end]...)
+                val_minus = f(vals[1] - h, vals[2:end]...)
+                @test (val_plus - val_minus) / (2h) ≈ expected atol = 1.0e-8
+            end
+        end
+    end
+
+    @testset "Non-real parameter keeps complex logarithm" begin
+        @variables z_sym::Number
+        idx = findfirst(==("2_2_1"), SymbolicIntegration.IDENTIFIERS)
+        rule = SymbolicIntegration.RULES[idx]
+        integrand = Symbolics.unwrap(x * exp(k * x) / (Symbolics.Num(z_sym) + b * exp(k * x)))
+        result = SymbolicIntegration.rule3(rule, integrand, Symbolics.unwrap(x))
+        @test result !== nothing
+        @test !SymbolicIntegration.contains_op(abs, result)
+
+        F_same_sign = integrate(x * exp(k * x) / (a + 2a * exp(k * x)), x, RuleBasedMethod())
+        @test !SymbolicIntegration.contains_int(F_same_sign)
+        @test !SymbolicIntegration.contains_op(abs, F_same_sign)
+    end
+end
