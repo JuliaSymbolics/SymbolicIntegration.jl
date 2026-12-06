@@ -145,13 +145,14 @@ end
 
 function Nemo.roots(f::PolyRingElem{QQBarFieldElem})
     n = degree(f)
+    n == 0 && return QQBarFieldElem[]
     X = gen(parent(f))
     field = algebraic_closure(Nemo.QQ)
     _, xys = polynomial_ring(field, vcat(:x, [Symbol("y$i") for i in 1:n]))
     x = xys[1]
     ys = xys[2:end]
 
-    as = reverse(collect(coefficients(f))[1:(end - 1)])
+    as = reverse(collect(coefficients(f))[1:(end - 1)]) ./ leading_coefficient(f)
 
     G = x^n + sum([ys[i] * x^(n - i) for i in 1:n])
     for i in 1:n
