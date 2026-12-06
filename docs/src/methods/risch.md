@@ -186,7 +186,8 @@ a power of one, up to a numeric factor; parameter denominators are not cleared.
 Each term of the result keeps the divisor of the summand it comes from, with its
 numeric factor. A divisor of a whole sum divides the whole primitive when one of
 its terms cancels part of it: `(1 + a*x)/(a*b)` integrates to
-`(x + a*x^2/2)/(a*b)`.
+`(x + a*x^2/2)/(a*b)`. A divisor that is a quotient of parameters, such as
+`(a/b)^2`, is kept as written, so `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`.
 A listed shape whose antiderivative needs another denominator is unsupported:
 
 - a double pole with a parameter divisor that does not cancel, such as

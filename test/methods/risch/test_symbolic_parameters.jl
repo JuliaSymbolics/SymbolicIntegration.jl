@@ -230,6 +230,46 @@ end
     end
 end
 
+@testset "Risch divisors follow the term they divide" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    # The constant summand and the numerator of the simple pole have the same tower pattern, so
+    # only the origin tells their divisors apart.
+    cases = (
+        (1.0e20 / a + 1 / (1.0e20 * a * (x + b)), Float32, 1.0e20 * x / a + log(abs(x + b)) / (1.0e20 * a)),
+        (2.0 / a + 1 / (2.0 * a * (x + b)), Float64, 2x / a + log(abs(x + b)) / (2.0 * a)),
+    )
+    @testset "$f" for (f, T, primitive) in cases
+        point = T.((0.5, 2.0, 1.5))
+        computed = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(computed))
+        F, dF, direct = (build_function(g, x, a, b; expression = Val(false)) for g in (computed, df, f))
+        @test isfinite(F(point...))
+        @test isfinite(dF(point...))
+        @test isapprox(dF(point...), direct(point...); rtol = 16eps(T), atol = 0)
+        @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+    end
+
+    # Divisors with negative parameter exponents are kept as written.
+    @testset "$f" for (f, primitive) in (
+            x / (a / b)^2 => (1 // 2) * x^2 / (a / b)^2,
+            x / (a / b)^3 => (1 // 2) * x^2 / (a / b)^3,
+            x / (a / b) => (1 // 2) * x^2 / (a / b),
+            x / (1.0e200 * (a / b)) => (1 // 2) * x^2 / (1.0e200 * (a / b)),
+            1 / ((a / b) * (x + c)) => log(abs(x + c)) / (a / b),
+        )
+        computed = integrate(f, x, strict)
+        @test isequal(Symbolics.unwrap(computed), Symbolics.unwrap(primitive))
+        df = expand_derivatives(Differential(x)(computed))
+        F, dF, direct = (build_function(g, x, a, b, c; expression = Val(false)) for g in (computed, df, f))
+        @test isfinite(F(2.0, 3.0, 2.0, 1.0))
+        @test isapprox(dF(2.0, 3.0, 2.0, 1.0), direct(2.0, 3.0, 2.0, 1.0); rtol = 16eps(), atol = 0)
+    end
+    nested = integrate(x / (a / b)^2, x, strict)
+    dnested = build_function(expand_derivatives(Differential(x)(nested)), x, a, b; expression = Val(false))
+    @test isapprox(dnested(2.0, 3.0, 2.0), 8 / 9; rtol = 16eps(), atol = 0)
+end
+
 @testset "Risch declines parameter sums" begin
     @variables x a b
     zero_coefficient = (1 + a)^2 - a^2 - 2a - 1
