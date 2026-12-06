@@ -106,11 +106,23 @@ end
         @test SymbolicIntegration.exact_quadratic_log_match(args...) == expected
     end
     X = Symbolics.value(x)
+    δ = 2.0^-55
     for (p, q, expected) in (
             (π - 2x, c + π * x - x^2, true),
             (Float64(π) - 2x, c + π * x - x^2, false),
             (Float64(π) - 2x, x * (π - x) + c, false),
             (1 - 4x, -3 + x - 2x^2, true),
+            (π - 2x + δ * x * (1 + x) - δ * x^2, c + π * x - x^2, false),
+            (π - 2x + δ * x * (1 + x) - δ * x^2, x * (π - x) + c, false),
+            (π - 2x + δ * x * (1 + x) - δ * (x + x^2), c + π * x - x^2, true),
+            (π - 2x + δ * x * (1 + x) - δ * (x + x^2), x * (π - x) + c, true),
+            (1 - 2x, -1 - x^2 + π * x * (1 + x) - π * x^2 - π * x, false),
+            (-2x, -1 - x^2 + π * x * (1 + x) - π * x^2 - π * x, true),
+            ((1 - 4x) / 3, -3 + x - 2x^2 + π * x * (1 + x) - π * x^2 - π * x, true),
+            ((1 - 3x) / 3, -3 + x - 2x^2 + π * x * (1 + x) - π * x^2 - π * x, false),
+            (π - 2x, -3 + π * x - 2x^2, false),
+            (π - 4x, -3 + π * x - 2x^2, true),
+            (π - 4x, -3 + π * x - 2x^2 + a, false),
         )
         @test SymbolicIntegration.exact_quadratic_log_match(Symbolics.value(p), Symbolics.value(q), X) == expected
     end
@@ -214,6 +226,27 @@ end
                 slope = (f(t + h) - f(t - h)) / (2h)
                 reference = (BigFloat(numerator) - 2t) / (BigFloat(c₀) + BigFloat(π) * t - t^2)
                 @test (!exact && !isfinite(slope)) || isapprox(slope, reference; rtol = big"1e-20")
+            end
+        end
+
+        # A numerator whose exact coefficient differs from the Float64 sum of its terms is not
+        # proportional to the derivative, so the logarithm rule must not certify it.
+        δ = 2.0^-55
+        for q in (c₀ + π * x - x^2, c₀ + x * (π - x))
+            p = π - 2x + δ * x * (1 + x) - δ * x^2
+            @test isnothing(SymbolicIntegration.named_quadratic_log_integral(Symbolics.value(p), Symbolics.value(q), Symbolics.value(x)))
+            result = integrate(p / q, x, args...; options...)
+            @test !contains_abs(result)
+            exact_p = π - 2x + δ * x * (1 + x) - δ * (x + x^2)
+            result = integrate(exact_p / q, x, args...; options...)
+            @test contains_abs(result)
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath = true)
+            setprecision(BigFloat, 256) do
+                t = BigFloat(π) / 2 + big"1e-17"
+                h = big"1e-36"
+                slope = (f(t + h) - f(t - h)) / (2h)
+                reference = (BigFloat(π) - 2t) / (BigFloat(c₀) + BigFloat(π) * t - t^2)
+                @test isapprox(slope, reference; rtol = big"1e-20")
             end
         end
 

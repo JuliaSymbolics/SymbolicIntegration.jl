@@ -110,30 +110,121 @@ approximating a named constant never matches it. Returns `true` when `a`, `b` an
 
     exact_quadratic_log_match(p, q, x)
 
-The same test for polynomials `p` and `q` in `x` when `q` has degree two; `true`
-for any other degree.
+The same test for polynomials `p` and `q` in `x` when `q` has degree two, on
+their exact expanded coefficients; `false` when they are not exact polynomials of
+that shape. `true` for any other degree.
 """
 function exact_quadratic_log_match(a, b, c, d, e)
     coeffs = map(unwrap_named_constant, (a, b, c, d, e))
     any(v -> v === π || v === ℯ, coeffs[1:3]) || return true
-    monomials = map(rational_monomial, coeffs)
+    return exact_derivative_proportion(coeffs[2:5]...)
+end
+
+function exact_quadratic_log_match(p, q, x)
+    poly_degree(q, x) == 2 && contains_named_constant(q) || return true
+    coeffs = exact_quadratic_coefficients(p, q, x)
+    return !isnothing(coeffs) && exact_derivative_proportion(coeffs[2:5]...)
+end
+
+# Whether `2*c*d == b*e` exactly, each a rational multiplier times named constants.
+function exact_derivative_proportion(b, c, d, e)
+    monomials = map(rational_monomial, (b, c, d, e))
     any(isnothing, monomials) && return false
-    _, (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
+    (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
     left, right = 2 * rc * rd, rb * re
     iszero(left) && iszero(right) && return true
     order(k) = sort!(collect(Int, map(v -> v === π ? 1 : 2, k)))
     return left == right && order((kc..., kd...)) == order((kb..., ke...))
 end
 
-function exact_quadratic_log_match(p, q, x)
-    poly_degree(q, x) == 2 && contains_named_constant(q) || return true
-    (qc, qr), (pc, pr) = Symbolics.polynomial_coeffs(q, [x]), Symbolics.polynomial_coeffs(p, [x])
-    symbolic_iszero(qr) && symbolic_iszero(pr) || return false
-    all(t -> any(u -> isequal(t, u), (x^0, x, x^2)), keys(qc)) || return false
-    all(t -> any(u -> isequal(t, u), (x^0, x)), keys(pc)) || return false
-    return exact_quadratic_log_match(
-        (get(qc, t, 0) for t in (x^0, x, x^2))..., (get(pc, t, 0) for t in (x^0, x))...
+const ExactConstant = Dict{Tuple{Int, Int}, Rational{BigInt}}
+const ExactPolynomial = Dict{Int, ExactConstant}
+
+# Coefficients of `u` as a polynomial in `x`, each a polynomial in the formal constants
+# π and ℯ with exact rational coefficients: `r * π^i * ℯ^j` is `(i, j) => r`. Every
+# finite real literal enters as the exact rational it denotes, so nothing is rounded.
+# `nothing` for anything that is not such a polynomial of degree at most `max_degree`.
+function exact_polynomial(u, x; max_degree = 4)
+    u = unwrap_named_constant(u)
+    constant(key, r = one(Rational{BigInt})) = ExactPolynomial(0 => ExactConstant(key => r))
+    isequal(u, SymbolicUtils.unwrap(x)) && return ExactPolynomial(1 => ExactConstant((0, 0) => 1))
+    u === π && return constant((1, 0))
+    u === ℯ && return constant((0, 1))
+    if u isa Union{Integer, Rational, AbstractFloat}
+        isfinite(u) || return nothing
+        return iszero(u) ? ExactPolynomial() : constant((0, 0), Rational{BigInt}(u))
+    end
+    iscall(u) || return nothing
+    args = map(a -> exact_polynomial(a, x; max_degree), arguments(u))
+    any(isnothing, args) && return nothing
+    op = operation(u)
+    op === (+) && return reduce(add_exact, args; init = ExactPolynomial())
+    op === (*) && return reduce((l, r) -> mul_exact(l, r; max_degree), args; init = constant((0, 0)))
+    if op === (/) && length(args) == 2
+        divisor = get(args[2], 0, ExactConstant())
+        (length(args[2]) == 1 && length(divisor) == 1 && haskey(divisor, (0, 0))) || return nothing
+        return mul_exact(args[1], constant((0, 0), inv(divisor[(0, 0)])); max_degree)
+    end
+    if op === (^) && length(args) == 2
+        n = SymbolicUtils.unwrap_const(arguments(u)[2])
+        n isa Integer && !(n isa Bool) && 0 <= n <= max_degree || return nothing
+        return reduce((l, r) -> mul_exact(l, r; max_degree), fill(args[1], n); init = constant((0, 0)))
+    end
+    return nothing
+end
+
+function add_exact(l::ExactConstant, r::ExactConstant)
+    s = mergewith(+, l, r)
+    filter!(kv -> !iszero(last(kv)), s)
+    return s
+end
+
+function mul_exact(l::ExactConstant, r::ExactConstant)
+    s = ExactConstant()
+    for ((i, j), a) in l, ((k, m), b) in r
+        s[(i + k, j + m)] = get(s, (i + k, j + m), 0) + a * b
+    end
+    filter!(kv -> !iszero(last(kv)), s)
+    return s
+end
+
+function add_exact(l::ExactPolynomial, r::ExactPolynomial)
+    s = mergewith(add_exact, l, r)
+    filter!(kv -> !isempty(last(kv)), s)
+    return s
+end
+
+function mul_exact(l::ExactPolynomial, r::ExactPolynomial; max_degree)
+    s = ExactPolynomial()
+    for (i, a) in l, (k, b) in r
+        i + k > max_degree && return nothing
+        s[i + k] = add_exact(get(s, i + k, ExactConstant()), mul_exact(a, b))
+    end
+    filter!(kv -> !isempty(last(kv)), s)
+    return s
+end
+
+# `r`, `π` or `ℯ` for a coefficient that is exactly one of them; `nothing` otherwise.
+function exact_constant_value(c::ExactConstant)
+    isempty(c) && return 0 // 1
+    length(c) == 1 || return nothing
+    (key, r), = c
+    key == (0, 0) && return r
+    r == 1 || return nothing
+    return key == (1, 0) ? π : key == (0, 1) ? ℯ : nothing
+end
+
+# `(a, b, c, d, e)` of `q = a + b x + c x^2` and `p = d + e x`, with named constants
+# kept formal, or `nothing` unless `p` and `q` are exactly such polynomials.
+function exact_quadratic_coefficients(p, q, x)
+    P, Q = exact_polynomial(p, x), exact_polynomial(q, x)
+    (isnothing(P) || isnothing(Q)) && return nothing
+    all(<=(2), keys(Q)) && all(<=(1), keys(P)) || return nothing
+    coeffs = (
+        (exact_constant_value(get(Q, k, ExactConstant())) for k in 0:2)...,
+        (exact_constant_value(get(P, k, ExactConstant())) for k in 0:1)...,
     )
+    return any(isnothing, coeffs) ? nothing : coeffs
 end
 
 function contains_named_constant(u)
@@ -148,19 +239,21 @@ end
 The antiderivative `e / (2c) * log(abs(q))` of `p / q` for a quadratic
 `q = a + b*x + c*x^2` with a named-constant coefficient and `p = d + e*x`, or
 `nothing` unless `q` is proven negative-definite and `p` exactly proportional to
-`dq/dx`. The coefficients are read from the expanded polynomials, so every
-written form of `q` is handled alike.
+`dq/dx`. The coefficients are the exact rational values of the expanded
+polynomials with `π` and `ℯ` kept formal, so every written form of `q` is
+handled alike and a numerator that is proportional only after rounding is
+declined.
 """
 function named_quadratic_log_integral(p, q, x)
     poly_degree(q, x) == 2 && contains_named_constant(q) || return nothing
-    exact_quadratic_log_match(p, q, x) || return nothing
+    coeffs = exact_quadratic_coefficients(p, q, x)
+    isnothing(coeffs) && return nothing
+    a, b, c, d, e = coeffs
+    iszero(e) && return nothing
+    exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
     qc, _ = Symbolics.polynomial_coeffs(q, [x])
     pc, _ = Symbolics.polynomial_coeffs(p, [x])
-    a, b, c = (get(qc, t, 0) for t in (x^0, x, x^2))
-    negative_definite_quadratic(a, b, c) || return nothing
-    e = get(pc, x, 0)
-    symbolic_iszero(e) && return nothing
-    return e * log(negated_negative_quadratic(q)) ⨸ (2 * c)
+    return get(pc, x, 0) * log(negated_negative_quadratic(q)) ⨸ (2 * get(qc, x^2, 0))
 end
 
 # Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
