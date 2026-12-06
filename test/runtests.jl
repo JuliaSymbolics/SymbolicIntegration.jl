@@ -86,6 +86,7 @@ end
             include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_linear_radicals.jl")
+            include("methods/risch/test_full_linear_radicals.jl")
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
