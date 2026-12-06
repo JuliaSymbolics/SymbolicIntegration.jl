@@ -59,6 +59,7 @@ module SymbolicIntegration
     include("methods/risch/coupled_differential_systems.jl")
     include("methods/risch/algebraic_functions.jl")
     include("methods/risch/frontend.jl")
+    include("methods/risch/factor_substitution.jl")
 
     # include rule based method
     include("methods/rule_based/general.jl")
@@ -77,6 +78,10 @@ module SymbolicIntegration
             integrate(x, x)
             integrate(exp(x), x, RuleBasedMethod())
             integrate(1 / (x^2 + 1), x, RischMethod())
+            integrate(1 / (1 + 2cos(x)), x, RischMethod())
+            integrate(x * exp(x), x, RischMethod())
+            integrate(log(x)^2, x, RischMethod())
+            integrate(1 / (x^2 + 2), x, RischMethod())
         end
     end
 

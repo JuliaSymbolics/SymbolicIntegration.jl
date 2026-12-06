@@ -146,7 +146,8 @@ function convolution(a::Vector{T}, b::Vector{T}, s::Int; output_size::Int = 0) w
         return T[]
     end
     R = m != 0 ? parent(a[1]) : parent(b[1])
-    c = zeros(R, output_size <= 0 ? max(m, n) : output_size)
+    nout = output_size <= 0 ? max(m, n) : output_size
+    c = [zero(R) for _ in 1:nout]
     for t in (s == +1 ? 0 : 1):(m - 1)
         for k in 1:min(m - t, n)
             c[t + 1] += a[k + t] * b[k]
@@ -259,7 +260,40 @@ function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
 
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
+algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+
+function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
+    # The exact complex roots are constants in the symbolic expression.
+    # Project their components only when evaluating numerically.
+    shape = SymbolicUtils.shape(x)
+    residue_root, pole_root = AlgebraicRoot(residue), AlgebraicRoot(pole)
+    u = SymbolicUtils.term(algebraic_real, residue_root; type = Real, shape)
+    y = x - SymbolicUtils.term(algebraic_real, pole_root; type = Real, shape)
+    if isreal(pole)
+        return u * log(abs(y))
+    end
+    b = SymbolicUtils.term(algebraic_imag, pole_root; type = Real, shape)
+    logarithm = u * log(y^2 + b^2)
+    isreal(residue) && return logarithm
+    v = SymbolicUtils.term(algebraic_imag, residue_root; type = Real, shape)
+    return logarithm - 2v * atan(y / b)
+end
+
 function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
+    if t.op === pole_log_primitive
+        return pole_log_primitive(t.coeff, t.arg, first(subs))
+    end
     arg = subst_tower(t.arg, subs)
     real_logs && t.op === log && (arg = abs(arg))
     return subst_tower(t.coeff, subs) * t.op(arg)
@@ -765,11 +799,14 @@ function integrate_risch(
         catch e
             e isa NotImplementedError || rethrow()
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing && iscall(f) && operation(f) in (*, /)
+                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            end
             result === nothing && rethrow()
             return result
         end
         if useQQBar
-            F = Nemo.QQBar
+            F = algebraic_closure(Nemo.QQ)
         else
             F = Nemo.QQ
         end
