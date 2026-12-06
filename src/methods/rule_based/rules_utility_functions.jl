@@ -84,6 +84,16 @@ function negative_definite_quadratic(a, b, c)
     return c < 0 && b^2 < 4 * a * c
 end
 
+function contains_named_constant(u)
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    (u === π || u === ℯ) && return true
+    return iscall(u) && any(contains_named_constant, arguments(u))
+end
+
+# Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
+# round them ahead of a higher-precision evaluation.
+negated_negative_quadratic(q) = contains_named_constant(q) ? abs(q) : -q
+
 function negative_definite_composed_quadratic(q, x)
     degree = poly_degree(q, x)
     degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false

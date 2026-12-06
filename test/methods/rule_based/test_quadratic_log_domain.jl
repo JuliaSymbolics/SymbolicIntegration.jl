@@ -107,20 +107,50 @@ end
         options = (;
             catchNotImplementedError = catch_errors, catchAlgorithmFailedError = catch_errors,
         )
-        for k in (π, ℯ)
-            q = -3 + k * x - 2x^2
-            result = integrate((k - 4x) / q, x, args...; options...)
-            @test isequal(simplify(result - log(3 - k * x + 2x^2)), 0)
+        # `n = 1` reaches rule 1_2_1_2_3 and `n = 2` reaches rule 1_1_1_7_6.
+        for k in (π, ℯ), (linear, n) in ((k, 1), (2Float64(k), 2))
+            q = -3 + k * x^n - 2x^(2n)
+            integrand = (linear * x^(n - 1) - 4n * x^(2n - 1)) / q
+            result = integrate(integrand, x, args...; options...)
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
-            f = Symbolics.build_function(result, x; expression = Val(false))
-            df = Symbolics.build_function(derivative, x; expression = Val(false))
-            for T in (Float64, BigFloat), point in (-2, 0, 1, 2)
-                t = T(point)
-                qt = -3 + k * t - 2t^2
-                value = f(t)
-                @test value isa Real && isfinite(value)
-                @test isapprox(value, log(-qt); rtol = 8eps(Float64))
-                @test isapprox(df(t), (k - 4t) / qt; rtol = 8eps(Float64))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+                setprecision(BigFloat, 256) do
+                    for T in (Float64, BigFloat), point in (-2, 0, 1, 2)
+                        t = T(point)
+                        qt = -3 + k * t^n - 2t^(2n)
+                        dqt = n * T(k) * t^(n - 1) - 4n * t^(2n - 1)
+                        value = f(t)
+                        @test value isa Real && isfinite(value)
+                        @test isapprox(value, log(-qt); rtol = 64eps(T))
+                        # Differentiating `π * x^2` itself folds `2π` to a `Float64`.
+                        @test isapprox(df(t), dqt / qt; rtol = 64eps(n == 1 ? T : Float64))
+                    end
+                end
+            end
+        end
+
+        # The constant term puts the maximum of `q` just below zero, at `π / 2`.
+        c = -2.46740110027234
+        result = integrate((π - 2x) / (c + π * x - x^2), x, args...; options...)
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+            setprecision(BigFloat, 256) do
+                for t in (big"1.57079632", big"1.57079633")
+                    qt = BigFloat(c) + BigFloat(π) * t - t^2
+                    value = f(t)
+                    @test value isa Real && isfinite(value)
+                    @test isapprox(value, log(-qt); rtol = big"1e-55")
+                    @test isapprox(df(t), (BigFloat(π) - 2t) / qt; rtol = big"1e-55")
+                end
+            end
+            for t in (1.0, 2.0)
+                qt = c + π * t - t^2
+                @test isapprox(f(t), log(-qt); rtol = 8eps(Float64))
+                @test isapprox(df(t), (π - 2t) / qt; rtol = 8eps(Float64))
             end
         end
 

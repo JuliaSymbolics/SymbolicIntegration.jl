@@ -33,7 +33,7 @@ file_rules = [
         :(((~d) + (~!e) * (~x)) / ((~!a) + (~!b) * (~x) + (~!c) * (~x)^2)) => :(
             !contains_var((~a), (~b), (~c), (~d), (~e), (~x)) &&
                 eq(2 * (~c) * (~d) - (~b) * (~e), 0) ?
-                (~d) * log(negative_definite_quadratic((~a), (~b), (~c)) ? -((~a) + (~b) * (~x) + (~c) * (~x)^2) : ((~a) + (~b) * (~x) + (~c) * (~x)^2)) ⨸ (~b) : nothing
+                (~d) * log(negative_definite_quadratic((~a), (~b), (~c)) ? negated_negative_quadratic((~a) + (~b) * (~x) + (~c) * (~x)^2) : ((~a) + (~b) * (~x) + (~c) * (~x)^2)) ⨸ (~b) : nothing
         ),
     )
 
