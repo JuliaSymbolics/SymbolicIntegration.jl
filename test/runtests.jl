@@ -63,6 +63,8 @@ end
         @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
     end
 
+    include("methods/test_return_types.jl")
+
     if TEST_GROUP == "all" || TEST_GROUP == "easy"
         @testset "Easy Tests" begin
             @testset "Package Loading" begin
@@ -84,6 +86,7 @@ end
             include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_linear_radicals.jl")
+            include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
@@ -102,9 +105,11 @@ end
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")
             include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
+            include("methods/rule_based/test_wide_exact_division.jl")
             include("methods/rule_based/test_cos_recurrence_sign.jl")
             include("methods/rule_based/test_repeated_prewalk_cycle.jl")
             include("methods/rule_based/test_rule_cache_invalidation.jl")
+            include("methods/rule_based/test_rule_bindings.jl")
 
         end
     end
