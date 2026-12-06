@@ -82,6 +82,7 @@ end
 
             # Include Risch method test suites
             include("methods/risch/test_rational_integration.jl")
+            include("methods/risch/test_integrate_rational.jl")
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
