@@ -85,7 +85,7 @@ function substitution_argument(f, x)
     return all(a -> substitution_argument(a, x), args)
 end
 
-function substitution_radicand(f, inverse)
+function substitution_radicand(f, inverse = nothing)
     iscall(f) || return nothing
     op, args = operation(f), arguments(f)
     op === sqrt && return args[1]
@@ -97,7 +97,7 @@ function substitution_radicand(f, inverse)
         return nothing
     end
     power isa Rational && denominator(power) in (2, 3) || return nothing
-    if denominator(power) == 3
+    if inverse !== nothing && denominator(power) == 3
         p = numerator(power)
         # For these positive powers, the cube-root primitive's derivative has a removable pole at zero.
         if inverse ? p < 0 && mod(p, 3) == 2 : p > 0 && mod(p, 3) == 1
@@ -120,13 +120,11 @@ function has_substitution_radicand(f, x, inverse = false)
     return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x)
 end
 
-function substitution_scale(factors, derivative_factors, x)
-    length(factors) == length(derivative_factors) || return nothing
-    remaining = copy(factors)
+function match_substitution_factors!(remaining, derivative_factors, x; allow_affine = false)
     scale = Rational{BigInt}(1)
     for (factor, inverse) in derivative_factors
         index = findfirst(t -> t[2] == inverse && isequal(t[1], factor), remaining)
-        if index === nothing
+        if index === nothing && allow_affine
             for (i, (candidate, inverted)) in pairs(remaining)
                 inverted == inverse || continue
                 ratio = substitution_factor_ratio(candidate, factor, x)
@@ -140,6 +138,16 @@ function substitution_scale(factors, derivative_factors, x)
         deleteat!(remaining, index)
     end
     return scale
+end
+
+function substitution_derivative_factors!(factors, radicand, x)
+    widen = SymbolicUtils.Rewriters.Postwalk() do t
+        c = unwrap_const(t)
+        return c isa Union{Integer, Rational} ? big(c) : nothing
+    end
+    d = Symbolics.derivative(Symbolics.wrap(widen(radicand)), Symbolics.wrap(x))
+    empty!(factors)
+    return substitution_factors!(factors, Symbolics.unwrap(d))
 end
 
 function format_substitution_primitive(f)
@@ -163,17 +171,20 @@ function format_substitution_primitive(f)
     return nothing
 end
 
-function integrate_factor_substitution(f, x; max_residue_degree)
-    SymbolicUtils.issym(x) && has_substitution_radicand(f, x) || return nothing
-    factors = Tuple{typeof(x), Bool}[]
-    scalar = substitution_factors!(factors, f)
-    (scalar === nothing || length(factors) < 2) && return nothing
-
-    derivative_factors = empty(factors)
-    widen = SymbolicUtils.Rewriters.Postwalk() do t
-        c = unwrap_const(t)
-        return c isa Union{Integer, Rational} ? big(c) : nothing
+function substitution_primitive(transformed, t, radicand; max_residue_degree, decline_zero_denominator = false)
+    result = try
+        integrate_linear_radicals(transformed, t; max_residue_degree, decline_zero_denominator)
+    catch e
+        e isa Union{NotImplementedError, AlgorithmFailedError} || rethrow()
+        return nothing
     end
+    result === nothing && return nothing
+    result = SymbolicUtils.Rewriters.Postwalk(format_substitution_primitive)(result)
+    return substitute(result, Dict(t => radicand); fold = Val(true))
+end
+
+function integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
+    derivative_factors = empty(factors)
     for (i, (radical, inverse)) in pairs(factors)
         radicand = substitution_radicand(radical, inverse)
         radicand === nothing && continue
@@ -182,12 +193,11 @@ function integrate_factor_substitution(f, x; max_residue_degree)
         monomial = substitution_monomial_slope(radicand, x)
         if monomial === nothing
             substitution_argument(radicand, x) || continue
-            d = Symbolics.derivative(Symbolics.wrap(widen(radicand)), Symbolics.wrap(x))
-            empty!(derivative_factors)
-            derivative_scalar = substitution_factors!(derivative_factors, Symbolics.unwrap(d))
+            derivative_scalar = substitution_derivative_factors!(derivative_factors, radicand, x)
             derivative_scalar === nothing && continue
             prefactor = [factors[j] for j in eachindex(factors) if j != i]
-            scale = substitution_scale(prefactor, derivative_factors, x)
+            length(prefactor) == length(derivative_factors) || continue
+            scale = match_substitution_factors!(prefactor, derivative_factors, x; allow_affine = true)
             scale === nothing && continue
         else
             coefficient, degree = monomial
@@ -201,15 +211,87 @@ function integrate_factor_substitution(f, x; max_residue_degree)
         t = substitute(radical, Dict(radicand => x); fold = Val(true))
         c = scalar * scale / derivative_scalar
         transformed = inverse ? c / t : c * t
-        result = try
-            integrate_linear_radicals(transformed, x; max_residue_degree)
-        catch e
-            e isa Union{NotImplementedError, AlgorithmFailedError} || rethrow()
-            nothing
-        end
-        result === nothing && continue
-        result = SymbolicUtils.Rewriters.Postwalk(format_substitution_primitive)(result)
-        return substitute(result, Dict(x => radicand); fold = Val(true))
+        result = substitution_primitive(transformed, x, radicand; max_residue_degree)
+        result === nothing || return result
     end
     return nothing
+end
+
+function substitution_offset(radicand)
+    operation(radicand) === (+) || return 0
+    return sum((big(unwrap_const(a)) for a in arguments(radicand) if unwrap_const(a) isa Number); init = 0)
+end
+
+function collect_substitution_radicands!(radicands, f, x)
+    iscall(f) || return true
+    op, args = operation(f), arguments(f)
+    radicand = substitution_radicand(f)
+    if radicand !== nothing
+        iscall(radicand) && substitution_argument(radicand, x) || return true
+        if op === sqrt || (op === (^) && denominator(unwrap_const(args[2])) == 2)
+            monomial = substitution_monomial_slope(radicand, x)
+            if monomial !== nothing
+                coefficient, degree = monomial
+                coefficient < 0 && iseven(degree) && substitution_offset(radicand) <= 0 && return false
+            end
+        end
+        push!(radicands, radicand)
+    elseif op in (+, *, /, ^)
+        return all(arg -> collect_substitution_radicands!(radicands, arg, x), args)
+    end
+    return true
+end
+
+function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
+    radicands = typeof(x)[]
+    for (factor, _) in factors
+        collect_substitution_radicands!(radicands, factor, x) || return nothing
+    end
+    derivative_factors = empty(factors)
+    for radicand in unique!(radicands)
+        derivative_scalar = substitution_derivative_factors!(derivative_factors, radicand, x)
+        derivative_scalar === nothing && continue
+        remaining = copy(factors)
+        match_substitution_factors!(remaining, derivative_factors, x) === nothing && continue
+        isempty(remaining) && continue
+        # A lone radical uses the domain checks in the single-radical substitution.
+        if length(remaining) == 1 && substitution_radicand(only(remaining)[1]) !== nothing
+            continue
+        end
+
+        t = Symbolics.unwrap(Symbolics.variable(gensym(:u)))
+        replacements = Dict(radicand => t)
+        offset = substitution_offset(radicand)
+        stem = radicand - offset
+        shifted = t - offset
+        replacements[stem] = shifted
+        stem_factors = empty!(derivative_factors)
+        coefficient = substitution_factors!(stem_factors, stem)
+        if coefficient !== nothing && length(stem_factors) == 1
+            factor, inverse = only(stem_factors)
+            inverse || (replacements[factor] = shifted / coefficient)
+        end
+
+        transformed = scalar / derivative_scalar
+        for (factor, inverse) in remaining
+            g = substitute(factor, replacements; fold = Val(true))
+            transformed = inverse ? transformed / g : transformed * g
+        end
+        result = substitution_primitive(transformed, t, radicand; max_residue_degree, decline_zero_denominator = true)
+        result === nothing || return result
+    end
+    return nothing
+end
+
+function integrate_factor_substitution(f, x; max_residue_degree)
+    SymbolicUtils.issym(x) || return nothing
+    factors = Tuple{typeof(x), Bool}[]
+    scalar = substitution_factors!(factors, f)
+    (scalar === nothing || length(factors) < 2) && return nothing
+
+    if has_substitution_radicand(f, x)
+        result = integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
+        result === nothing || return result
+    end
+    return integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
 end
