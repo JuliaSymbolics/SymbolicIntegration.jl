@@ -65,16 +65,18 @@ function negative_definite_rational_quadratic(a, b, c)
     return c < 0 && b^2 < 4 * a * c
 end
 
-function negative_definite_quadratic(a, b, c)
-    a, b, c = map((a, b, c)) do v
-        v = SymbolicUtils.unwrap_const(v)
-        # SymbolicUtils can represent named irrational constants as identity calls.
-        if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
-            inner = SymbolicUtils.unwrap_const(only(arguments(v)))
-            (inner === π || inner === ℯ) && return inner
-        end
-        return v
+function unwrap_named_constant(v)
+    v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(v))
+    # SymbolicUtils can represent named irrational constants as identity calls.
+    if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+        inner = SymbolicUtils.unwrap_const(only(arguments(v)))
+        (inner === π || inner === ℯ) && return inner
     end
+    return v
+end
+
+function negative_definite_quadratic(a, b, c)
+    a, b, c = map(unwrap_named_constant, (a, b, c))
     exact_number(v) = v isa Union{Integer, Rational, AbstractFloat} && isfinite(v)
     all(exact_number, (a, b, c)) && return negative_definite_rational_quadratic(a, b, c)
     all(v -> exact_number(v) || v === π || v === ℯ, (a, b, c)) || return false
@@ -86,6 +88,52 @@ function negative_definite_quadratic(a, b, c)
     end
     # Strict ball comparisons require the intervals to be disjoint.
     return c < 0 && b^2 < 4 * a * c
+end
+
+# `(r, k)` with `v == r * prod(k)` exactly, `r` rational and `k` a tuple of π and ℯ.
+function rational_monomial(v)
+    v = unwrap_named_constant(v)
+    (v === π || v === ℯ) && return (one(Rational{BigInt}), (v,))
+    v isa Union{Integer, Rational, AbstractFloat} && isfinite(v) || return nothing
+    return (Rational{BigInt}(v), ())
+end
+
+"""
+    exact_quadratic_log_match(a, b, c, d, e)
+
+Whether `d + e*x` is proven exactly proportional to the derivative of
+`a + b*x + c*x^2`, i.e. `2*c*d == b*e`, when `a`, `b` or `c` is `π` or `ℯ`.
+Each coefficient must be a finite real number or a named constant, and the
+products are compared as a rational multiplier times named constants, so a float
+approximating a named constant never matches it. Returns `true` when `a`, `b` and
+`c` contain no named constant.
+
+    exact_quadratic_log_match(p, q, x)
+
+The same test for polynomials `p` and `q` in `x` when `q` has degree two; `true`
+for any other degree.
+"""
+function exact_quadratic_log_match(a, b, c, d, e)
+    coeffs = map(unwrap_named_constant, (a, b, c, d, e))
+    any(v -> v === π || v === ℯ, coeffs[1:3]) || return true
+    monomials = map(rational_monomial, coeffs)
+    any(isnothing, monomials) && return false
+    _, (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
+    left, right = 2 * rc * rd, rb * re
+    iszero(left) && iszero(right) && return true
+    order(k) = sort!(collect(Int, map(v -> v === π ? 1 : 2, k)))
+    return left == right && order((kc..., kd...)) == order((kb..., ke...))
+end
+
+function exact_quadratic_log_match(p, q, x)
+    poly_degree(q, x) == 2 && contains_named_constant(q) || return true
+    (qc, qr), (pc, pr) = Symbolics.polynomial_coeffs(q, [x]), Symbolics.polynomial_coeffs(p, [x])
+    symbolic_iszero(qr) && symbolic_iszero(pr) || return false
+    all(t -> any(u -> isequal(t, u), (x^0, x, x^2)), keys(qc)) || return false
+    all(t -> any(u -> isequal(t, u), (x^0, x)), keys(pc)) || return false
+    return exact_quadratic_log_match(
+        (get(qc, t, 0) for t in (x^0, x, x^2))..., (get(pc, t, 0) for t in (x^0, x))...
+    )
 end
 
 function contains_named_constant(u)

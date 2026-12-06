@@ -58,7 +58,7 @@ file_rules = [
                 poly((~Qq), (~x)) &&
                 eq(exponent_of((~Pp), (~x)), exponent_of((~Qq), (~x)) - 1) &&
                 eq((~Pp), simplify(ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) / (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) * Symbolics.derivative((~Qq), (~x)))) ?
-                ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * log(negative_definite_composed_quadratic((~Qq), (~x)) ? negated_negative_quadratic(~Qq) : (~Qq)) ⨸ (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) : nothing
+                ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * log(negative_definite_composed_quadratic((~Qq), (~x)) && exact_quadratic_log_match((~Pp), (~Qq), (~x)) ? negated_negative_quadratic(~Qq) : (~Qq)) ⨸ (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) : nothing
         ),
     )
 

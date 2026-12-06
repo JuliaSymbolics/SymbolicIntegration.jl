@@ -84,6 +84,38 @@ end
     end
 end
 
+function contains_abs(u)
+    u = Symbolics.unwrap(u)
+    return Symbolics.iscall(u) && (Symbolics.operation(u) === abs || any(contains_abs, Symbolics.arguments(u)))
+end
+
+@testset "Exact proportionality with named constants" begin
+    @variables x a
+    c = -2.4674011002723404
+    for (args, expected) in (
+            ((c, π, -1, π, -2), true),
+            ((c, π, -1, Float64(π), -2), false),
+            ((-3, ℯ, -2, ℯ, -4), true),
+            ((-3, ℯ, -2, Float64(ℯ), -4), false),
+            ((-3, ℯ, -2, π, -4), false),
+            ((-3, π, -2, a, -4), false),
+            ((3, 1, π, 1, 2Float64(π)), false),
+            ((-3, π, -2, 0, 0), true),
+            ((-3, 1, -2, 1 // 10, -0.4), true),
+        )
+        @test SymbolicIntegration.exact_quadratic_log_match(args...) == expected
+    end
+    X = Symbolics.value(x)
+    for (p, q, expected) in (
+            (π - 2x, c + π * x - x^2, true),
+            (Float64(π) - 2x, c + π * x - x^2, false),
+            (Float64(π) - 2x, x * (π - x) + c, false),
+            (1 - 4x, -3 + x - 2x^2, true),
+        )
+        @test SymbolicIntegration.exact_quadratic_log_match(Symbolics.value(p), Symbolics.value(q), X) == expected
+    end
+end
+
 @testset "Irrational quadratic logarithms" begin
     @variables x a
     lower = big(3141592653589793) // big(10)^15
@@ -148,6 +180,22 @@ end
                 qt = c + π * t - t^2
                 @test isapprox(f(t), log(-qt); rtol = 8eps(Float64))
                 @test isapprox(df(t), (π - 2t) / qt; rtol = 8eps(Float64))
+            end
+        end
+
+        # Centered slopes within 1e-17 of the vertex; the difference step bounds the error near 1e-25.
+        c₀ = -2.4674011002723404
+        for (numerator, q) in ((π, c₀ + π * x - x^2), (Float64(π), c₀ + π * x - x^2), (Float64(π), x * (π - x) + c₀))
+            result = integrate((numerator - 2x) / q, x, args...; options...)
+            exact = numerator === π
+            @test contains_abs(result) == exact
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath = true)
+            setprecision(BigFloat, 256) do
+                t = BigFloat(π) / 2 + big"1e-17"
+                h = big"1e-36"
+                slope = (f(t + h) - f(t - h)) / (2h)
+                reference = (BigFloat(numerator) - 2t) / (BigFloat(c₀) + BigFloat(π) * t - t^2)
+                @test (!exact && !isfinite(slope)) || isapprox(slope, reference; rtol = big"1e-20")
             end
         end
 
