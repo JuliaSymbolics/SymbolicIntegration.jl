@@ -315,3 +315,30 @@ end
         end
     end
 end
+
+@testset "Risch float coefficients with symbolic parameters" begin
+    @variables x a b
+    exact = Rational{BigInt}
+    cases = (
+        0.5 * a * x => (exact(0.5) / 2) * a * x^2,
+        0.5 * a * x + 0.25 * x^2 => (exact(0.5) / 2) * a * x^2 + (exact(0.25) / 3) * x^3,
+        0.5 * a / (x + b) => exact(0.5) * a * log(abs(x + b)),
+        0.5 * a * exp(2.0 * x) => (exact(0.5) / exact(2.0)) * a * exp(2.0 * x),
+    )
+    @testset "$f" for (f, primitive) in cases
+        for catch_errors in (false, true)
+            result = integrate(f, x, RischMethod(; catch_errors))
+            @test isequal(Symbolics.unwrap(result), Symbolics.unwrap(primitive))
+            df = expand_derivatives(Differential(x)(result))
+            for (xv, av, bv) in ((0.7, 1.3, 2.1), (-1.9, -2.0, 0.4))
+                values = Dict(Symbolics.unwrap.((x, a, b)) .=> (xv, av, bv))
+                @test evaluate_in(Float64, df, values) ≈ evaluate_in(Float64, f, values)
+            end
+        end
+    end
+    for f in (0.5 * x + a * x, Inf * a * x)
+        unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+        @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    end
+end
