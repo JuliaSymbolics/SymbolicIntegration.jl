@@ -284,21 +284,16 @@ function exact_float_coefficient(node)
 end
 
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
-    (p,), funs, vars, args = analyze_exprs((f,), x)
-    return p, funs, vars, args
-end
-
-function analyze_exprs(fs, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, constants = ())
     tanArgs = []
     expArgs = []
     restart = true
     while restart
-        funs = Any[x, constants...]
-        vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x, constants...]
-        args = Any[x, constants...]
+        funs = Any[x]
+        vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x]
+        args = Any[x]
         try
-            ps = map(f -> analyze_expr(f, funs, vars, args, tanArgs, expArgs), fs)
-            return ps, funs, vars, args
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs)
+            return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
                 restart = true
@@ -316,7 +311,7 @@ function analyze_expr(
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
-        if !any(y -> hash(y) == hash(f), funs)
+        if hash(f) != hash(funs[1])
             throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
         end
         return f
@@ -438,8 +433,10 @@ function analyze_expr(
     if i !== nothing
         return vars[i]
     end
-    if op == atan && length(arguments(f)) == 2 && !has_unary_atan_derivative(arguments(f)..., funs[1])
-        throw(NotImplementedError("integrand contains unsupported two-argument atan"))
+    if op == atan && length(arguments(f)) == 2
+        v = SymbolicUtils.unwrap_const(arguments(f)[2])
+        v isa Number && isone(v) ||
+            throw(NotImplementedError("integrand contains unsupported two-argument atan"))
     end
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
@@ -478,75 +475,6 @@ end
 #     end
 #     exp(p2*log(p1))
 # end
-
-depends_on(f, x) = isequal(f, x) || (iscall(f) && any(a -> depends_on(a, x), arguments(f)))
-
-# Floats become the rationals they represent, and each non-arithmetic term free
-# of `x` becomes an independent constant.
-function exact_operand(f, x, z, constants)
-    c = SymbolicUtils.unwrap_const(f)
-    if c isa Union{Integer, Rational, AbstractFloat}
-        isfinite(c) || throw(NotImplementedError("integrand contains non-finite number $c"))
-        r = Rational{BigInt}(c)
-        return isone(denominator(r)) ? numerator(r) : r
-    end
-    isequal(f, x) && return z
-    if iscall(f)
-        op, as = operation(f), arguments(f)
-        exponent = op === (^) ? SymbolicUtils.unwrap_const(as[2]) : nothing
-        if op in (+, *, /) || (exponent isa Real && isinteger(exponent)) || depends_on(f, x)
-            op isa SymbolicUtils.BasicSymbolic &&
-                throw(NotImplementedError("integrand contains unsupported function $op"))
-            return op(map(a -> exact_operand(a, x, z, constants), as)...)
-        end
-    end
-    return get!(() -> SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:c); type = Real), constants, f)
-end
-
-# Whether `atan(u, v)` provably has the derivative of `atan(u)` with respect to `x`.
-function has_unary_atan_derivative(u, v, x)
-    SymbolicUtils.unwrap_const(u) isa Number && return false
-    c = SymbolicUtils.unwrap_const(v)
-    # Analyzing `u` here as well as in the caller doubles the cost at each nesting level.
-    c isa Number && isone(c) && return true
-    z = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:x); type = Real)
-    constants = Dict{Any, typeof(z)}()
-    operands = map(a -> exact_operand(a, x, z, constants), (u, v))
-    ps, funs, vars, args = analyze_exprs(operands, z, collect(values(constants)))
-    ps = map(SymbolicUtils.unwrap_const, ps)
-    all(p -> !(p isa Number) || isfinite(p), ps) || return false
-    R, gs = polynomial_ring(Nemo.QQ, Symbol.(vars))
-    Z = zero(R) // one(R)
-    field(a) = transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, gs) + Z
-    derivatives = fill(Z, length(vars))
-    derivatives[1] = one(Z)
-    function D(a)
-        n, d = numerator(a), denominator(a)
-        return sum((derivative(n, i) * d - n * derivative(d, i)) // d^2 * derivatives[i] for i in eachindex(gs))
-    end
-    return try
-        for i in (length(constants) + 2):length(vars)
-            op, a, t = operation(funs[i]), field(args[i]), gs[i] + Z
-            derivatives[i] = if op == exp
-                t * D(a)
-            elseif op == log
-                D(a) // a
-            elseif op == tan
-                (t^2 + 1) * D(a)
-            elseif op == atan
-                D(a) // (a^2 + 1)
-            else
-                -D(a) // (a^2 + 1)
-            end
-        end
-        a, b = field.(ps)
-        !iszero(a^2 + b^2) && (b * D(a) - a * D(b)) * (1 + a^2) == D(a) * (a^2 + b^2)
-    catch e
-        # A denominator that vanishes identically leaves nothing to prove.
-        e isa DivideError || rethrow()
-        false
-    end
-end
 
 function rational_multiple(a, b)
     q = SymbolicUtils.simplify(a / b)
