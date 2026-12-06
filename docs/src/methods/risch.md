@@ -200,6 +200,11 @@ another denominator is unsupported, such as a term of a sum with its own
 divisor, as in `x^3 + 1/(a*(x + b)^2)`, whose antiderivative is over
 `a*(x + b)`.
 
+Symbolic antiderivatives can overflow during floating-point evaluation even when
+the exact value is representable. For instance, scaled logarithms in a two-pole
+primitive can overflow before they cancel. Evaluating with wider precision can
+avoid this.
+
 Logarithms from rational poles and exponential quotients retain the integrand's
 denominator expressions. Tangent primitives can contain logarithms of
 trigonometric expressions.

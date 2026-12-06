@@ -80,6 +80,11 @@ integrand are divided out as written, so `1 / (a * (x + b)^2)` integrates to
 `-1 / (a * (x + b))`. An integrand needing any other denominator, such as the term
 of a sum `x^3 + 1 / (a * (x + b)^2)`, is unsupported.
 
+Symbolic antiderivatives can overflow during floating-point evaluation even when
+the exact value is representable. For instance, scaled logarithms in a two-pole
+primitive can overflow before they cancel. Evaluating with wider precision can
+avoid this.
+
 At most three real scalar parameters, none named like `t1`, and a small
 expression are accepted. See the Risch manual page for the exact limits. Every
 other input with parameters is unsupported.
