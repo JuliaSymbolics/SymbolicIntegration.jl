@@ -347,6 +347,20 @@ end
     check_declined(mono_a + mono_b + 1 / (a * (x + 1)), x)
 end
 
+@testset "Risch equal residues keep the divisor of each pole" begin
+    @variables x a b c
+    pole_a, pole_b = 1 / (128 * a * (x + b)), 128 / (a * (16384 * x + c))
+    separate = log(abs(x + b)) / (128 * a) + (1 // 128) * log(abs(16384 * x + c)) / a
+    values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> Float16.((1 / 256, 64, 1, -63.96875)))
+    @testset "$f" for f in (pole_a + pole_b, pole_b + pole_a)
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        df = expand_derivatives(Differential(x)(primitive))
+        @test isequal(Symbolics.unwrap(primitive), Symbolics.unwrap(separate))
+        @test evaluate_in(Float16, f, values) == Float16(64)
+        @test evaluate_in(Float16, df, values) == Float16(64)
+    end
+end
+
 @testset "Risch declines parameter sums" begin
     @variables x a b
     zero_coefficient = (1 + a)^2 - a^2 - 2a - 1

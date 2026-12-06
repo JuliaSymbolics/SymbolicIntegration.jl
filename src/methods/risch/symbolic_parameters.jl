@@ -482,10 +482,28 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         flat = flat_zero + flatten(term.arg, h)
         numerator_logs = log_factors(numerator(flat), nnonconstant)
         denominator_logs = log_factors(denominator(flat), nnonconstant)
-        owners = unique(filter(!isnothing, [source_index(q, sources, nnonconstant) for (q, _) in vcat(numerator_logs, denominator_logs)]))
-        return to_symbolic(term.coeff, height(parent(term.coeff)), owners) * (
-            parameter_log(numerator_logs, output_vars, input_domain, nnonconstant, sources) -
-                parameter_log(denominator_logs, output_vars, input_domain, nnonconstant, sources)
-        )
+        factors = vcat([(q, m, true) for (q, m) in numerator_logs], [(q, m, false) for (q, m) in denominator_logs])
+        indices = [source_index(q, sources, nnonconstant) for (q, _, _) in factors]
+        shared_owners = unique(filter(!isnothing, indices))
+        # Equal residues arrive as one coefficient on several poles; each pole takes the divisor it
+        # was written with, and poles that agree on the coefficient share one factor.
+        coefficients = Any[]
+        groups = Vector{Vector{Any}}[]
+        for ((q, m, in_numerator), k) in zip(factors, indices)
+            coefficient = to_symbolic(term.coeff, height(parent(term.coeff)), k === nothing ? shared_owners : [k])
+            i = findfirst(isequal(coefficient), coefficients)
+            if i === nothing
+                push!(coefficients, coefficient)
+                push!(groups, [Any[], Any[]])
+                i = length(groups)
+            end
+            push!(groups[i][in_numerator ? 1 : 2], (q, m))
+        end
+        return sum(zip(coefficients, groups); init = 0) do (coefficient, (top, bottom))
+            coefficient * (
+                parameter_log(top, output_vars, input_domain, nnonconstant, sources) -
+                    parameter_log(bottom, output_vars, input_domain, nnonconstant, sources)
+            )
+        end
     end
 end
