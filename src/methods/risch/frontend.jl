@@ -419,6 +419,10 @@ function analyze_expr(
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
     end
 
+    if op == atan && length(arguments(f)) == 2 && !isequal(SymbolicUtils.unwrap_const(arguments(f)[2]), 1)
+        throw(NotImplementedError("integrand contains unsupported two-argument atan"))
+    end
+
     # General function handling for transcendental functions retained in the tower
     i = findfirst(x -> hash(x) == hash(f), funs)
     if i !== nothing
