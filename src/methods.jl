@@ -150,13 +150,13 @@ integrate(exp(x), x)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
     result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
-    !contains_int(result) && return Symbolics.wrap(result)
+    !contains_int(result) && return wrap_scalar_result(result)
 
     verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
 
     result = integrate_risch(f.val, x.val; kwargs...)
-    !contains_int(result) && return Symbolics.wrap(result)
+    !contains_int(result) && return wrap_scalar_result(result)
 
     verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n"; color = :red)
@@ -257,7 +257,8 @@ function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischMethod; kwar
     )
 end
 
-# Unevaluated integrals have symtype Number, which Symbolics.wrap leaves unwrapped.
+# Symbolics.wrap leaves values of symtype Number unwrapped: unevaluated integrals and
+# results built from `Number`-typed parameters.
 function wrap_scalar_result(result)
     wrapped = Symbolics.wrap(result)
     wrapped isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(wrapped) <: Number &&

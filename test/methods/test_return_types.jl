@@ -49,6 +49,17 @@ struct ReturnTypeKernel end
     unevaluated = integrate(callable(x), x, RuleBasedMethod())
     @test unevaluated isa Num
     @test occursin('∫', string(unevaluated))
+    @variables a::Number b::Real
+    for (coefficient, solve) in (
+            (Num(a), f -> integrate(f, x)),
+            (Num(a), f -> integrate(f, x, RuleBasedMethod())),
+            (Num(b), f -> integrate(f, x)),
+        )
+        result = solve(coefficient)
+        @test result isa Num
+        @test isequal(Symbolics.unwrap(result), Symbolics.unwrap(x * coefficient))
+        @test isequal(integrate(result, x, RuleBasedMethod()), coefficient * x^2 / 2)
+    end
     @test_throws SymbolicIntegration.NotImplementedError integrate(
         exp(sqrt(x)), x, RischMethod(catch_errors = false)
     )
