@@ -12,16 +12,30 @@ include("string_manipulation_helpers.jl")
 # end
 
 """
+    DECLINED
+
+Returned by a rule whose condition holds but which cannot rewrite the integral.
+`apply_rule` then stops without trying the remaining rules and reports the
+integral as unmatched.
+"""
+struct Declined end
+const DECLINED = Declined()
+
+"""
 Applies iteratively rules from the RULES array until a result is found.
 returns a tuple:
 if found a rule to apply, (solution, true)
-if not, (original problem, false)
+if not, or if a rule declined, (original problem, false)
 """
 function apply_rule(problem)
     result = nothing
     a = arguments(problem); integrand = a[1]; integration_var = a[2]
     for (i, rule) in enumerate(RULES)
         result = rule3(rule, integrand, integration_var)
+        if result === DECLINED
+            VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
+            return (problem, false)
+        end
         if result !== nothing
             if result === problem
                 VERBOSE && println("Infinite cycle created by rule $(IDENTIFIERS[i]) applied on ", problem)
@@ -128,8 +142,8 @@ function repeated_prewalk(expr; visited::Set = Set())
             if simplified_expr !== expr
                 VERBOSE && println("integration of ", expr, " failed, trying with the expanded version:\n", simplified_expr)
                 (new_expr, success) = apply_rule(simplified_expr)
-                if !success
-                    return new_expr
+                if success
+                    return repeated_prewalk(new_expr; visited = visited)
                 end
             end
             return new_expr

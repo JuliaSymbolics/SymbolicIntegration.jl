@@ -193,18 +193,18 @@ integrate(exp(x), x)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
     result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
-    !contains_int(result) && return Symbolics.wrap(result)
+    !contains_int(result) && return wrap_scalar_result(result)
 
     verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
 
     result = integrate_risch(f.val, x.val; kwargs...)
-    !contains_int(result) && return result
+    !contains_int(result) && return wrap_scalar_result(result)
 
     verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)
     verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n"; color = :red)
 
-    return ∫(f, x)
+    return Symbolics.Num(∫(f, x))
 end
 
 """
@@ -269,6 +269,11 @@ algorithm and the configuration in `method`.
 
 # Keyword Arguments
 
+- `max_radical_residue_degree::Integer=4`: For radicals of one linear radicand,
+  the largest degree of an irreducible polynomial defining the residues of the
+  transformed rational function. Larger residue degrees raise
+  `NotImplementedError`, which `catch_errors=true` turns into an unevaluated
+  integral.
 - `kwargs...`: Additional backend options forwarded to the Risch implementation.
 
 # Returns
@@ -293,6 +298,15 @@ function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischMethod; kwar
         catchAlgorithmFailedError = method.catch_errors,
         kwargs...
     )
+end
+
+# Symbolics.wrap leaves values of symtype Number unwrapped: unevaluated integrals and
+# results built from `Number`-typed parameters.
+function wrap_scalar_result(result)
+    wrapped = Symbolics.wrap(result)
+    wrapped isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(wrapped) <: Number &&
+        return Symbolics.Num(wrapped)
+    return wrapped
 end
 
 """
@@ -325,7 +339,8 @@ integrate(1 / sqrt(1 + x), x, method)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
-    return Symbolics.wrap(integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...))
+    result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
+    return wrap_scalar_result(result)
 end
 
 """
