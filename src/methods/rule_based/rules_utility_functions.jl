@@ -4,7 +4,7 @@
 # it's a infix operator with the same precedence of /
 function ⨸(x::Union{Rational, Integer}, y::Union{Rational, Integer})
     res = x // y
-    return ext_isinteger(res) ? Int(res) : res
+    return ext_isinteger(res) ? (typemin(Int) <= res <= typemax(Int) ? Int(res) : numerator(res)) : res
 end
 ⨸(x, y) = x / y
 
@@ -39,7 +39,7 @@ end
 function contains_op(op, expr)
     expr = SymbolicUtils.unwrap(expr)
     if iscall(expr)
-        if nameof(operation(expr)) === nameof(op)
+        if operation(expr) === op
             return true
         end
         return any(contains_op(op, a) for a in arguments(expr))
