@@ -467,6 +467,11 @@ function analyze_expr(
     if i !== nothing
         return vars[i]
     end
+    if op == atan && length(arguments(f)) == 2
+        v = SymbolicUtils.unwrap_const(arguments(f)[2])
+        v isa Number && isone(v) ||
+            throw(NotImplementedError("integrand contains unsupported two-argument atan"))
+    end
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
