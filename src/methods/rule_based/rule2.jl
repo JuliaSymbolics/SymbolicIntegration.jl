@@ -460,7 +460,7 @@ integration variable. So every rule is written assuming ~x is the integration va
 - integrand: the input integration expression
 - integration_var: the input integration variable
 """
-function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType)::Union{SymsType, Nothing}
+function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType)::Union{SymsType, Nothing, Declined}
     # global indentation_zero = length(stacktrace())
     #    printdb(1, "Applying $rule on $integrand")
     # a matched binding whose condition fails can still have another valid
