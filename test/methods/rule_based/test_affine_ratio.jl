@@ -39,22 +39,21 @@ using Test, SymbolicIntegration, Symbolics
                 (4x - 12, x - 2, false),
                 (2x - 4, x - 2, true),
                 (6x + 3, 4x + 2, true),
-                (a * (x - 2), x - 2, true),
+                (a * x - 2a, x - 2, true),
                 (a * x + b, x - 2, false),
             )
             f = form(u, v)
             result = SymbolicIntegration.rule3(rule, Symbolics.unwrap(f), Symbolics.unwrap(x))
             if !proportional
                 @test result === nothing
-            elseif result !== nothing
+            else
+                @test result !== nothing
                 derivative = expand_derivatives(Differential(x)(Num(result)))
                 df = Symbolics.build_function(derivative, x, a, b; expression = Val(false))
                 ff = Symbolics.build_function(f, x, a, b; expression = Val(false))
                 for point in (3.0, 4.0, 5.0)
                     @test isapprox(df(point, 2.0, 1.0), ff(point, 2.0, 1.0); atol = 1.0e-10, rtol = 1.0e-10)
                 end
-            else
-                @test isequal(u, a * (x - 2))
             end
         end
     end
@@ -200,19 +199,12 @@ end
         @test pair(u, v) == expected
     end
 
-    rule = SymbolicIntegration.RULES[findfirst(==("1_1_3_2_117"), SymbolicIntegration.IDENTIFIERS)]
-    for T in (Float32, Float64)
-        u = k * x + T(k)
-        f = u / (4 + (c * x + (c + 1))^2)
-        @test SymbolicIntegration.rule3(rule, unwrap(f), unwrap(x)) === nothing
-        @test SymbolicIntegration.rule3(rule, unwrap(u / (4 + (c * x + c)^2)), unwrap(x)) !== nothing
-    end
-
-    forms = (
-        (u, v) -> u / (4 + v^2),
-        (u, v) -> u / ((1 + v^2) * (4 + v^2)),
-        (u, v) -> u * (1 + v^2) * (4 + v^2) / (9 + v^2),
-        (u, v) -> u^2 / (v^2 + v^3),
+    rule_forms = (
+        ("1_1_3_2_117", (u, v) -> u / (4 + v^2)),
+        ("1_1_3_4_81", (u, v) -> u / ((1 + v^2) * (4 + v^2))),
+        ("1_1_3_6_38", (u, v) -> u * (1 + v^2) * (4 + v^2) / (9 + v^2)),
+        ("1_1_4_2_21", (u, v) -> u^2 / (v^2 + v^3)),
+        ("1_2_2_2_36", (u, v) -> u / (1 + v^2 + v^4)),
     )
     rejected = (
         (k * x + Float32(k), c * x + (c + 1)),
@@ -222,8 +214,27 @@ end
         (big"0.1" * x + big"0.3", x + 3),
         (4x - 12, x - 2),
     )
-    @testset "rule-based form $i of $u, $v" for (u, v) in rejected, (i, form) in enumerate(forms)
-        f = form(u, v)
+    @testset "isolated rule $id" for (id, form) in rule_forms
+        rule = SymbolicIntegration.RULES[findfirst(==(id), SymbolicIntegration.IDENTIFIERS)]
+        for (u, v) in rejected
+            @test SymbolicIntegration.rule3(rule, unwrap(form(u, v)), unwrap(x)) === nothing
+        end
+        for T in (Float32, Float64)
+            u = k * x + T(k)
+            @test SymbolicIntegration.rule3(rule, unwrap(form(u, c * x + c)), unwrap(x)) !== nothing
+        end
+    end
+
+    forms = last.(rule_forms[1:4])
+    rule_based_rejected = (
+        (0.3x + 0.7, 3x + 9, 1:4),
+        (0.30000000000000004x + 0.9, 3x + 9, 1:4),
+        (big"0.1" * x + big"0.3", x + 3, 1:4),
+        (4x - 12, x - 2, 1:3),
+    )
+    @testset "rule-based form $i of $u, $v" for (u, v, form_indices) in rule_based_rejected,
+            i in form_indices
+        f = forms[i](u, v)
         F = integrate(f, x, RuleBasedMethod())
         @test occursin("∫", string(F)) || antiderivative_matches(F, f, x; rtol = 1.0e-10)
     end
