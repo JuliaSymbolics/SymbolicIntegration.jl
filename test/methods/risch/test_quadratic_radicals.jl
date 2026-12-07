@@ -1,3 +1,5 @@
+import Nemo
+
 @testset "Risch integration of quadratic radicals" begin
     @variables x
     evaluate(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
@@ -463,6 +465,66 @@ end
         @test accurate_or_declined(P, x + sqrt(1 + x^2), -0.25, 0.5)
         @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25)
         @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125)
+    end
+end
+
+@testset "Clustered poles, repeated numerator factors and high-degree denominators" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    root = sqrt(1 + x^2)
+    u, du = x + root, 1 + x / root
+    euler(t) = t + sqrt(1 + t^2)
+    function check(integrand, increment, a, b; rtol)
+        F = integrate(integrand, x, RischMethod(catch_errors = false))
+        dF = Symbolics.derivative(F, x)
+        fa, fb, slope = value_at(F, a), value_at(F, b), value_at(dF, b)
+        expected_increment, expected_slope = setprecision(1024) do
+            increment(euler(big(a)), euler(big(b))), value_at(integrand, big(b))
+        end
+        @test all(t -> t isa Real && isfinite(t), (fa, fb, slope))
+        @test isapprox(fb - fa, expected_increment; rtol)
+        @test isapprox(slope, expected_slope; rtol)
+    end
+
+    # 1/((v - δ)^m v^m) with v = u + 1 + δ, expanded in powers of δ/v and integrated in u.
+    δ = 1 // 2^17
+    series(m) = (p, q) -> sum(0:60) do k
+        n = 2m + k - 1
+        binomial(big(m + k - 1), big(k)) * big(δ)^k * ((p + 1 + δ)^-n - (q + 1 + δ)^-n) / n
+    end
+    clustered(m) = du / ((u + 1)^m * (u + 1 + δ)^m)
+    @testset "clustered real poles with residues, multiplicity $m" for m in (2, 3)
+        check(clustered(m), series(m), 0.0, 0.225; rtol = 1.0e-10)
+    end
+    @testset "clustered real poles with residues, multiplicity $m" for m in (5, 9)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(clustered(m), x, RischMethod(catch_errors = false))
+        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(clustered(m), x, RischMethod())))
+    end
+
+    @testset "numerator with a zero of order $n" for n in (3, 24)
+        G(t) = big(10)^71 * (t - 2)^n / (t + 1)^(n + 1)
+        integrand = du * big(10)^71 * (u - 2)^(n - 1) * (3n + 2 - u) / (u + 1)^(n + 2)
+        check(integrand, (p, q) -> G(q) - G(p), 0.751, 0.752; rtol = 1.0e-10)
+    end
+
+    @testset "repeated factors with irrational coefficients" begin
+        QQBar = Nemo.algebraic_closure(Nemo.QQ)
+        R, z = polynomial_ring(QQBar, :z)
+        a = sqrt(QQBar(2))
+        # An irrational double zero, a rational triple zero times an irrational scale, and
+        # simple zeros, each with the multiplicity of its highest squarefree part.
+        for (p, multiplicity) in ((a * (z - a)^2 * (z + 1), 2), (a * (z - 2)^3, 3), (a * z^2 + z + 1, 1))
+            parts = SymbolicIntegration.euler_squarefree_parts(p)
+            @test length(parts) == multiplicity
+            y = value_at(SymbolicIntegration.substitute_euler_factored(p, x), big(3))
+            @test isapprox(y, value_at(SymbolicIntegration.substitute_euler(p, x), big(3)); rtol = 64eps(BigFloat))
+        end
+    end
+
+    @testset "denominator of degree $n" for n in (5, 7)
+        integrand = -du * (n * u^(n - 1) + 1) / (u^n + u + 1)^2
+        G(t) = 1 / (t^n + t + 1)
+        check(integrand, (p, q) -> G(q) - G(p), 0.0, 0.225; rtol = 1.0e-10)
     end
 end
 

@@ -222,8 +222,9 @@ the vertex half-width.
 The integrand must be finite on the whole real line. The substitution turns
 it into a rational function of the Euler parameter `u`, which ranges over
 `u > 0` for a radicand without real zeros and over each side of `u = 0` for
-`u = x - x₀` at a repeated zero. Its poles are decided with exact algebraic
-arithmetic, and the integrand is declined when
+`u = x - x₀` at a repeated zero. Real poles are located with exact algebraic
+arithmetic, and the other limits are proved from certified enclosures of the
+poles. The integrand is declined when
 
 - a real pole lies in the range of `u`, which is a singularity of the
   integrand;
@@ -232,11 +233,14 @@ arithmetic, and the integrand is declined when
   floating point;
 - for a radicand without real zeros, a nonzero pole lies more than `2^10`
   times nearer to `u = 0` or farther from it than the vertex half-width
-  `sqrt(c/a - x₀²)`.
-- the product of `(2|r|/|Im r|)^(m - 1)` over the nonreal poles `r` of
-  multiplicity `m` exceeds `2^128`. The rational part of the antiderivative
-  has its numerator in powers of `u`, which cancels by up to this factor near
-  narrow repeated poles.
+  `sqrt(c/a - x₀²)`;
+- the product of the following cancellation factors exceeds `2^128`:
+  `(2|r|/|Im r|)^(m - 1)` for each nonreal pole `r` of multiplicity `m`, from
+  the numerator of the rational part in powers of `u`; and
+  `(max(|r|, |s|, h)/|r - s|)^(m + n - 1)`, when that ratio exceeds one, for
+  each two poles `r`, `s` of multiplicities `m`, `n` with `m + n > 2`, other than
+  a conjugate pair, of which at least one has a logarithm in the antiderivative.
+  Here `h` is the vertex half-width, or zero at a repeated zero of the radicand.
 
 Other radicands and integrands raise `NotImplementedError`, which
 `catch_errors=true` turns into an unevaluated integral.

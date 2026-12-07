@@ -849,9 +849,31 @@ euler_factor(t, height2) = height2 === nothing ? t : t^2 + euler_coefficient(hei
 
 substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
 
+euler_squarefree_parts(p::PolyRingElem{QQFieldElem}) = Squarefree(p)
+
+function euler_squarefree_parts(p::PolyRingElem{QQBarFieldElem})
+    monic = divexact(p, leading_coefficient(p))
+    norm = rational_norm(monic)
+    degree(norm) == degree(p) && return Squarefree(norm)
+    # A squarefree norm certifies a squarefree p without the costly gcds over QQBar.
+    degree(gcd(norm, derivative(norm))) == 0 && return [p]
+    return Squarefree(monic)
+end
+
+# Repeated factors stay as powers: expanded in u, they cancel near a multiple zero.
+function substitute_euler_factored(p::PolyRingElem, u)
+    parts = degree(p) > 1 ? euler_squarefree_parts(p) : [p]
+    length(parts) == 1 && return substitute_euler(p, u)
+    powers = (
+        substitute_euler(divexact(part, leading_coefficient(part)), u)^multiplicity
+            for (multiplicity, part) in enumerate(parts) if degree(part) > 0
+    )
+    return euler_coefficient(leading_coefficient(p)) * prod(powers)
+end
+
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
-    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler(numerator(f), u)
+    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler_factored(numerator(f), u)
     factors = (
         euler_factor(u - euler_coefficient(center), height2)^multiplicity
             for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
@@ -894,27 +916,51 @@ end
 # the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
 # 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
 # a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
-# The rational part of the primitive has a numerator in powers of u, which near a nonreal pole r
-# of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The product of these factors must
-# stay below 2^128, so the default 256-bit evaluation keeps 128 bits.
+# The product of the cancellation factors must stay below 2^128, so the default 256-bit evaluation
+# keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
+# nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
+# r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
 function has_unstable_pole(rational, in_range, d = nothing)
     q = denominator(rational)
-    roots = distinct_euler_roots(q)
+    poles = distinct_euler_roots(q)
+    any(r -> isreal(r) && in_range(real(r)), poles) && return true
     squarefree_parts = Squarefree(q)
-    modulus2(r) = real(r)^2 + imag(r)^2
-    algebraic = algebraic_closure(Nemo.QQ)
-    cancellation2 = one(algebraic)
-    for (i, r) in enumerate(roots)
-        isreal(r) && in_range(real(r)) && return true
-        m = modulus2(r)
-        d === nothing || iszero(m) || d <= 2^20 * m && m <= 2^20 * d || return true
-        any(s -> 2^38 * modulus2(r - s) <= max(m, modulus2(s)), @view roots[(i + 1):end]) && return true
-        isreal(r) && continue
-        multiplicity = findfirst(part -> iszero(part(r)), squarefree_parts)
-        cancellation2 *= (4m * inv(imag(r)^2))^(multiplicity - 1)
-        cancellation2 > algebraic(big(2)^256) && return true
+    multiplicities = [findfirst(part -> iszero(part(r)), squarefree_parts) for r in poles]
+    # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
+    # from enclosures; a comparison still undecided at the last precision declines.
+    proved(has_residue) =
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+    proved(trues(length(poles))) && return false
+    # Hermite reduction leaves exactly the poles with a nonzero residue.
+    _, h = HermiteReduce(numerator(rational), q)
+    return !proved([iszero(denominator(h)(r)) for r in poles])
+end
+
+function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+    RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
+    enclosures = [CC(r) for r in poles]
+    modulus2(z) = real(z)^2 + imag(z)^2
+    cancellation2 = one(RR)
+    half_width2 = d === nothing ? zero(RR) : RR(Nemo.QQ(d))
+    for (i, r) in enumerate(poles)
+        z = enclosures[i]
+        m = modulus2(z)
+        if d !== nothing && !iszero(r)
+            half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
+        end
+        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        for j in (i + 1):length(poles)
+            size2 = max(m, modulus2(enclosures[j]))
+            gap2 = modulus2(z - enclosures[j])
+            size2 < 2^38 * gap2 || return false
+            order = multiplicities[i] + multiplicities[j]
+            # A conjugate pair is covered by its nonreal factor.
+            if order > 2 && (has_residue[i] || has_residue[j]) && poles[j] != Nemo.conj(r)
+                cancellation2 *= max(one(RR), size2 / gap2, half_width2 / gap2)^(order - 1)
+            end
+        end
     end
-    return false
+    return cancellation2 <= RR(big(2)^256)
 end
 
 function integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
@@ -989,7 +1035,7 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
     rational *= jacobian
-    has_unstable_pole(rational, >(0), algebraic(d)) && return nothing
+    has_unstable_pole(rational, >(0), d) && return nothing
     negative = Symbolics.unwrap(Num(shifted) < 0)
     half_width = euler_coefficient(rationalize_if_possible(sqrt(algebraic(d))))
     magnitude = hypot(shifted, half_width) + ifelse(negative, -shifted, shifted)
