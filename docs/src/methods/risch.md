@@ -56,6 +56,14 @@ risch = RischMethod(catch_errors=false)
 integrate(f, x, risch)
 ```
 
+Risch converts finite `Float16`, `Float32`, and `Float64` coefficients to
+their exact rational values before transforming the integrand. This keeps
+argument scaling exact when reconstructing exponentials and trigonometric
+functions. Computed coefficients can have large numerators and denominators.
+Other floating-point types, including `BigFloat`, are unsupported.
+Integrands with [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
+need exact rational coefficients and exponents.
+
 ## Configuration Options
 
 ### Constructor
@@ -176,6 +184,26 @@ integrate(f, x, RischMethod())                          # returns ∫(f, x)
 integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
 ```
 
+### Substitution by a Derivative Factor
+
+For an integrand consisting of an exact multiple of `g'(x)` times a square-
+or cube-root power of `g(x)`, `RischMethod` can use `u = g(x)`. It matches
+the factors symbolically and uses the linear-radicand method in `u`.
+
+```julia
+integrate(x^5 / sqrt(1 - x^6), x, RischMethod())  # -(1//3)*sqrt(1 - x^6)
+```
+
+The square-root example holds on `-1 < x < 1`. Supported cube-root powers
+use the real cube root on both signs of the radicand. The substitution
+declines positive cube-root powers whose antiderivative representation
+would give an undefined derivative at a zero of the radicand.
+
+Integer coefficients large enough that Symbolics' own derivative needs an
+`Int64` product beyond the machine range (for example `2*A` for `A = 2^62`)
+are differentiated by Symbolics in machine integers and overflow, as in other
+results of the package. Passing `big(A)` avoids this.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -197,6 +225,12 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+`RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
+which jumps at zero. Antiderivatives involving `acot` are valid on intervals
+where its argument does not cross zero; integration constants can be chosen
+independently on either side. For `acot(x)`, a continuous antiderivative is
+`x*acot(x) + log(1 + x^2)/2`, with unequal one-sided derivatives at zero.
+
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:
@@ -204,10 +238,19 @@ The Risch method, following Bronstein's book, does not handle:
 - **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
+- **Two-argument `atan(u, v)`**: Supported only when `v` is exactly one (`1` or
+  `1.0`), where it equals `atan(u)`. Any other second operand, as in
+  `atan(x, 2)`, is declined. This includes non-unit operands for which
+  `atan(u, v)` has the derivative of `atan(u)`, such as `atan(x, -x^2)`; see
+  [issue 276](https://github.com/JuliaSymbolics/SymbolicIntegration.jl/issues/276).
 
 For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`
 - Throw appropriate exceptions if `catch_errors=false`
+
+Closed forms with logarithms and arctangents can lose precision to cancellation
+when poles are very close together compared with the evaluation point, and
+evaluating with higher precision recovers it.
 
 ## Performance Considerations
 
