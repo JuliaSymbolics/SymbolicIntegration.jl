@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using SymbolicUtils: SymbolicUtils
 
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
@@ -99,12 +100,36 @@ using Symbolics
         end
 
         @testset "Non-elementary partial integral" begin
-            rv = integrate(exp(v) + exp(v^2), v, strict)
-            rx = integrate(exp(x) + exp(x^2), x, strict)
+            rv = integrate(exp(v)^2 + exp(v) / v, v, strict)
+            rx = integrate(exp(x)^2 + exp(x) / x, x, strict)
             @test rv isa Num
             @test SymbolicIntegration.contains_int(Symbolics.unwrap(rv))
             @test Symbolics.unwrap(v) in Symbolics.get_variables(rv)
             @test isequal(rv, Symbolics.substitute(rx, Dict(x => v); fold = Val(false)))
+        end
+
+        # The split between elementary and unevaluated parts follows the hash
+        # order of the two exponentials, so it differs between variable names.
+        @testset "Partial integral with independent exponentials" begin
+            result = integrate(exp(v) + exp(v^2), v, strict)
+            @test result isa Num
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            @test Symbolics.unwrap(v) in Symbolics.get_variables(result)
+
+            u_result = Symbolics.unwrap(result)
+            summands = SymbolicUtils.isadd(u_result) ? SymbolicUtils.arguments(u_result) : [u_result]
+            slope = sum(summands) do term
+                if SymbolicUtils.iscall(term) && SymbolicUtils.operation(term) === SymbolicIntegration.∫
+                    integrand, var = SymbolicUtils.arguments(term)
+                    @test isequal(var, Symbolics.unwrap(v))
+                    return Num(integrand)
+                end
+                return Symbolics.derivative(Num(term), v)
+            end
+            slope_eval = Symbolics.build_function(slope, v; expression = Val(false))
+            for point in (0.25, 0.75)
+                @test isapprox(slope_eval(point), exp(point) + exp(point^2); rtol = 1.0e-12)
+            end
         end
 
         @testset "Dispatch convenience overloads" begin
