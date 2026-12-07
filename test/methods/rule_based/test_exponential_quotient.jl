@@ -383,6 +383,52 @@ end
     end
 end
 
+@testset "Common constant denominator factoring" begin
+    @variables x a b k
+    ux = Symbolics.unwrap(x)
+    for (expr, expected_factor, expected_reduced) in (
+            (x / (a - a * exp(x)), 1 / a, x / (1 - exp(x))),
+            (x / (a - 2a * exp(k * x)), 1 / a, x / (1 - 2exp(k * x))),
+            (x / (a^2 - 2a^2 * exp(k * x)), 1 / a^2, x / (1 - 2exp(k * x))),
+            (x / (a * b - 2a * b * exp(k * x)), 1 / (a * b), x / (1 - 2exp(k * x))),
+            (x / (a * b * (1 - 2exp(k * x))), 1 / (a * b), x / (1 - 2exp(k * x))),
+            (1 / (a * x * (1 - exp(x))), 1 / a, 1 / (x * (1 - exp(x)))),
+        )
+        res = SymbolicIntegration.factor_constant_denominator(
+            SymbolicIntegration.∫(Symbolics.unwrap(expr), ux)
+        )
+        @test res !== nothing
+        factor, reduced = res
+        @test isequal(factor, Symbolics.unwrap(expected_factor))
+        @test isequal(reduced, SymbolicIntegration.∫(Symbolics.unwrap(expected_reduced), ux))
+    end
+
+    for expr in (x / (x - x * exp(x)), x / (2 - 4 * exp(x)), x / (a + b * exp(x)))
+        @test SymbolicIntegration.factor_constant_denominator(
+            SymbolicIntegration.∫(Symbolics.unwrap(expr), ux)
+        ) === nothing
+    end
+
+    h = 1.0e-6
+    coeff_a, coeff_b, rate = 3, 5, 2
+    for (name, integrand, reference) in (
+            ("product", x / (a * b - 2a * b * exp(k * x)), (t, ca, cb, r) -> t / (ca * cb * (1 - 2exp(r * t)))),
+            ("power", x / (a^2 - 2a^2 * exp(k * x)), (t, ca, cb, r) -> t / (ca^2 * (1 - 2exp(r * t)))),
+        )
+        for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+            @testset "$name, $method" begin
+                F = integrate(integrand, x, args...)
+                f = Symbolics.build_function(F, x, a, b, k; expression = Val(false))
+                for t in (-0.6, 0.65)
+                    @test isfinite(f(t, coeff_a, coeff_b, rate))
+                    derivative = (f(t + h, coeff_a, coeff_b, rate) - f(t - h, coeff_a, coeff_b, rate)) / (2h)
+                    @test derivative ≈ reference(t, coeff_a, coeff_b, rate) atol = 1.0e-8
+                end
+            end
+        end
+    end
+end
+
 @testset "Exponential quotients with independent symbolic coefficients" begin
     @variables x a b c d k
     h = 1.0e-6
