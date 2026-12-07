@@ -149,6 +149,49 @@ struct RuleBasedMethod <: AbstractIntegrationMethod
 end
 
 """
+    RischIntegrateMethod(; catch_errors=true)
+
+Integrate with [RischIntegrate.jl](https://github.com/jverzani/RischIntegrate.jl)
+(MIT, by jverzani and contributors), to compare it with [`RischMethod`](@ref) on
+the same inputs. The automatic method selection never uses it.
+
+The method is provided by a package extension: RischIntegrate.jl, which needs
+Julia 1.12 or later, must be installed and loaded with `import RischIntegrate`.
+RischIntegrate.jl also exports a function called `integrate`, so `using RischIntegrate`
+makes the unqualified name ambiguous.
+
+# Keyword Arguments
+
+- `catch_errors::Bool=true`: Whether to return an unevaluated integral for
+  exceptions defined by RischIntegrate.jl (including `NotElementary`,
+  `RischNotImplemented` and `TimedOut`) and for answers without a `Symbolics.Num`
+  representation, such as complex-valued symbolic terms and root sums.
+  When `false`, the backend exception propagates and an unrepresentable answer
+  raises an `ArgumentError`. Exceptions from other modules always propagate.
+
+# Fields
+
+- `catch_errors::Bool`: Value of `catch_errors`.
+
+# Examples
+
+```julia
+using SymbolicIntegration, Symbolics
+import RischIntegrate
+
+@variables x
+integrate(x / sqrt(x^2 + 1), x, RischIntegrateMethod())
+```
+"""
+struct RischIntegrateMethod <: AbstractIntegrationMethod
+    catch_errors::Bool
+
+    function RischIntegrateMethod(; catch_errors::Bool = true)
+        return new(catch_errors)
+    end
+end
+
+"""
     integrate(f, x; verbose=false, kwargs...)
 
 Compute the symbolic antiderivative of `f` with respect to `x`, trying the
@@ -328,4 +371,51 @@ integrate(1 / sqrt(1 + x), x, method)
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
     result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
     return wrap_scalar_result(result)
+end
+
+"""
+    integrate(f, x, method::RischIntegrateMethod; kwargs...)
+
+Compute the symbolic antiderivative of `f` with respect to `x` using
+RischIntegrate.jl, which must be loaded; see [`RischIntegrateMethod`](@ref).
+
+# Arguments
+
+- `f::Symbolics.Num`: Symbolic integrand.
+- `x::Symbolics.Num`: Symbolic integration variable.
+- `method::RischIntegrateMethod`: Backend configuration.
+
+# Keyword Arguments
+
+- `kwargs...`: Forwarded to `RischIntegrate.integrate`, for example `timeout`
+  or `signs`. Custom `build` and `lift` callbacks must produce a result that can
+  be represented as a `Symbolics.Num`. For other output formats, call
+  `RischIntegrate.integrate` directly on the unwrapped terms.
+
+# Returns
+
+A `Symbolics.Num` antiderivative or an unevaluated integral.
+
+# Examples
+
+```julia
+using SymbolicIntegration, Symbolics
+import RischIntegrate
+
+@variables x
+integrate(exp(x) / x, x, RischIntegrateMethod())
+```
+"""
+function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischIntegrateMethod; kwargs...)
+    return integrate_rischintegrate(f, x, method; kwargs...)
+end
+
+# The extension adds the more specific `::RischIntegrateMethod` method.
+function integrate_rischintegrate(f, x, ::AbstractIntegrationMethod; kwargs...)
+    throw(
+        ArgumentError(
+            "RischIntegrateMethod requires RischIntegrate.jl: add it to your environment " *
+                "and run `import RischIntegrate` (needs Julia 1.12 or later)."
+        )
+    )
 end

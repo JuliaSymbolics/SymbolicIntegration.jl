@@ -21,3 +21,6 @@ The [`SymbolicIntegrationMaxima.jl`](maxima.md) subpackage provides a
 `MaximaMethod` backend for users who want to delegate integrals to a local Maxima installation.
 It supports indefinite and definite integrals, plus Maxima assumptions such as
 `assumptions=(a > 0, maxima_notequal(n, -1))` for parameter-dependent integrals.
+
+The [RischIntegrate.jl](rischintegrate.md) extension provides `RischIntegrateMethod`, for
+comparing that engine with `RischMethod` on the same inputs.
