@@ -15,6 +15,218 @@ using Symbolics
     end
 end
 
+@testset "Removable exponential quotients at zero" begin
+    @variables x a k
+    cases = (
+        ("positive", x / (exp(x) - 1), 1, 1, false),
+        ("negative", x / (1 - exp(x)), -1, 1, false),
+        ("weighted", x * exp(x) / (exp(x) - 1), 1, 1, true),
+        ("symbolic coefficient and rate", x / (a * exp(k * x) - a), -3, -2, false),
+        ("weighted symbolic coefficient and rate", x * exp(k * x) / (a * exp(k * x) - a), 3, -2, true),
+        ("large symbolic rate", x / (a * exp(k * x) - a), 3, 10^10, false),
+    )
+    for (name, integrand, coefficient, rate, weighted) in cases
+        F = integrate(integrand, x, RuleBasedMethod())
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        if weighted && rate == 1
+            @test isfinite(f(4611686018427387905 // 9223372036854775783, coefficient, rate))
+        end
+        for T in (Float32, Float64, BigFloat)
+            @testset "$name, $T" begin
+                δ = (T === Float32 ? 1.0f-8 : eps(T) / 8) / abs(rate)
+                left, right = f(-δ, coefficient, rate), f(δ, coefficient, rate)
+                @test isfinite(left)
+                @test isfinite(right)
+                @test isfinite(f(zero(T), coefficient, rate))
+                @test (right - left) / (2δ) ≈ inv(T(coefficient * rate)) rtol = 8eps(T)
+
+                # A centered difference balances roundoff and truncation at this step.
+                step = cbrt(eps(T))
+                for (t, h, tolerance) in (
+                        (-δ, δ / 2, 8eps(T)),
+                        (δ, δ / 2, 8eps(T)),
+                        (T(-0.6) / abs(rate), step / abs(rate), 8step^2),
+                        (T(0.7) / abs(rate), step / abs(rate), 8step^2),
+                    )
+                    u = rate * t
+                    expected = t / (coefficient * expm1(u))
+                    weighted && (expected *= exp(u))
+                    derivative = (f(t + h, coefficient, rate) - f(t - h, coefficient, rate)) / (2h)
+                    @test derivative ≈ expected rtol = tolerance
+                end
+            end
+        end
+    end
+end
+
+@testset "Removable exponential quotient parameter types" begin
+    @variables x a k l
+    # ∫₀ᵛ w / expm1(w) dw by Simpson's rule; the weighted integral adds v²/2.
+    function reference(v, weighted)
+        g(w) = iszero(w) ? one(w) : w / expm1(w)
+        n, h = 256, v / 256
+        total = sum(i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(i * h), 0:n) * h / 3
+        return weighted ? total + v^2 / 2 : total
+    end
+
+    rates = Any[true, big(2), -big(10)^30]
+    for S in (UInt8, UInt16, UInt32, UInt64, UInt128)
+        append!(rates, (S(2), typemax(S)))
+    end
+    for S in (Int8, Int16, Int32, Int64, Int128)
+        append!(rates, (S(2), S(-2), typemax(S), typemin(S)))
+    end
+    append!(
+        rates,
+        (
+            3 // 7, -3 // 7, UInt(3) // UInt(2), typemax(Int) // 1, typemin(Int) // 1,
+            1 // typemax(Int), 2.5f0, -2.5f0, 2.5, -2.5, big"2.5", -big"2.5",
+        )
+    )
+
+    primitives = map((false, true)) do weighted
+        numerator = weighted ? x * exp(k * x) : x
+        compound = weighted ? x * exp((k + l) * x) : x
+        entry_points = map(((), (RuleBasedMethod(),))) do args
+            F = integrate(numerator / (a * exp(k * x) - a), x, args...)
+            G = integrate(compound / (a * exp((k + l) * x) - a), x, args...)
+            return (
+                Symbolics.build_function(F, x, a, k; expression = Val(false)),
+                Symbolics.build_function(G, x, a, k, l; expression = Val(false)),
+            )
+        end
+        return weighted, entry_points
+    end
+
+    function check(f, T, coefficient, rate, weighted)
+        for v in (-0.75, 0.75)
+            t = T(v / big(rate))
+            u = big(rate) * big(t)
+            value = reference(u, weighted) / (coefficient * big(rate)^2)
+            @test f(t) ≈ value rtol = max(32eps(T), 1.0e-12)
+
+            h = abs(t) * cbrt(eps(T))
+            slope = big(t) / (coefficient * expm1(u))
+            weighted && (slope *= exp(u))
+            @test (f(t + h) - f(t - h)) / ((t + h) - (t - h)) ≈ slope rtol = 8cbrt(eps(T))^2
+        end
+        return @test iszero(f(zero(T)))
+    end
+
+    for (weighted, functions) in primitives, (f, g) in functions, coefficient in (3, -3)
+        @testset "weighted=$weighted, coefficient=$coefficient, rate=$(typeof(rate)) $rate" for rate in rates
+            moderate = 1 // 1000 < abs(big(rate)) < 1000
+            for T in (moderate ? (Float32, Float64, BigFloat) : (Float64, BigFloat))
+                check(t -> f(t, coefficient, rate), T, coefficient, rate, weighted)
+            end
+        end
+        @testset "weighted=$weighted, coefficient=$coefficient, rate=$k₀+$l₀" for (k₀, l₀) in (
+                (2.5, UInt(3)), (UInt(3), 2.5), (-1.5f0, UInt8(4)), (UInt(2), UInt(3)),
+                (Int8(100), Int16(100)),
+            )
+            for T in (Float32, Float64, BigFloat)
+                check(t -> g(t, coefficient, k₀, l₀), T, coefficient, k₀ + l₀, weighted)
+            end
+        end
+    end
+
+    unsigned_coefficient = primitives[1][2][1][1]
+    @test unsigned_coefficient(1, UInt(3), UInt(2)) ≈
+        unsigned_coefficient(1.0, 3.0, 2.0) rtol = 4eps()
+
+    narrow = (
+        (Float16.((8.0e-5, 1.2e-4)), 1.0e-5, 10_000),
+        (Float16.((-5, -2)), Float16(1.0e-5), 1),
+        (Float32.((2, 5)), 1.0e-40, 1),
+    )
+    for weighted in (false, true), args in ((), (RuleBasedMethod(),))
+        numerator = weighted ? x * exp(k * x) : x
+        integrands = (
+            numerator / (a * exp(k * x) - a),
+            numerator / a / (exp(k * x) - 1),
+        )
+        for integrand in integrands
+            F = integrate(integrand, x, args...)
+            f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+            @testset "weighted=$weighted, $integrand, $(eltype(points)), a=$coefficient" for
+                (points, coefficient, rate) in narrow
+
+                lo, hi = (reference(big(rate) * big(t), weighted) for t in points)
+                expected = (hi - lo) / (big(coefficient) * big(rate)^2)
+                difference = f(points[2], coefficient, rate) - f(points[1], coefficient, rate)
+                @test difference ≈ expected rtol = 1.0e-8
+            end
+        end
+    end
+end
+
+@testset "Removable exponential quotients at tiny scales" begin
+    @variables x a k
+    # With x = s*z and a = s the integral over [-s, s] is ∫₋₁¹ s*z / expm1(2s*z) dz = 1 + O(s).
+    for weighted in (false, true), (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+        numerator = weighted ? x * exp(k * x) : x
+        F = integrate(numerator / (a * exp(k * x) - a), x, args...)
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        @testset "$method, weighted=$weighted, s=$s" for s in (1.0e-150, 1.0e-160, 1.0e-165)
+            @test f(s, s, 2) - f(-s, s, 2) ≈ 1 rtol = 4eps()
+        end
+    end
+end
+
+@testset "Literal coefficients keep their promoted ratio" begin
+    @variables x
+    entry_points = (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+
+    # The ratio 1e-50 is below the Float32 range but ordinary for the Float64 evaluation point.
+    @testset "Float32 ratio below the Float32 range, $name" for (name, args) in entry_points
+        d, b = 1.0f-20, 1.0f30
+        F = integrate(d * x / (b * exp(x) - b), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        t, h = 0.5, 1.0e-5
+        @test (f(t + h) - f(t - h)) / (2h) ≈ Float64(d) / Float64(b) * t / expm1(t) rtol = 1.0e-8
+    end
+
+    # The exact value of each literal is used, not a reciprocal rounded to the literal's type.
+    @testset "$T literal at zero, $name" for T in (Float16, Float32, Float64), (name, args) in entry_points
+        d, b = T(1) / 5, T(1) / 3
+        F = integrate(d * x / (b * exp(x) - b), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        δ = eps() / 8
+        @test (f(δ) - f(-δ)) / (2δ) ≈ Float64(d) / Float64(b) rtol = 8eps()
+    end
+
+    @testset "Integer literal $(typeof(b)), weighted=$weighted, $name" for b in (3, UInt(3)),
+            weighted in (false, true), (name, args) in entry_points
+
+        integrand = (weighted ? x * exp(x) : x) / (b * exp(x) - b)
+        F = integrate(integrand, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        for t in (log(2.0), -0.6)
+            h = 1.0e-6
+            expected = t / (3 * expm1(t)) * (weighted ? exp(t) : 1)
+            @test (f(t + h) - f(t - h)) / (2h) ≈ expected rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "Removable exponential quotient span across the origin" begin
+    @variables x a k
+    simpson(g, lo, hi, n = 2048) = sum(
+        i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(lo + i * (hi - lo) / n), 0:n
+    ) * (hi - lo) / n / 3
+    lo, hi, coefficient, rate = -0.5, 0.75, 3.0, 2.0
+    @testset "$method, weighted=$weighted" for (method, args) in (("default", ()), ("rule-based", (RuleBasedMethod(),))),
+            weighted in (false, true)
+
+        integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+        F = integrate(integrand, x, args...)
+        f = Symbolics.build_function(F, x, a, k; expression = Val(false))
+        analytic(t) = t / (coefficient * expm1(rate * t)) * (weighted ? exp(rate * t) : 1)
+        @test iszero(f(0.0, coefficient, rate))
+        @test f(hi, coefficient, rate) - f(lo, coefficient, rate) ≈ simpson(analytic, lo, hi) rtol = 1.0e-12
+    end
+end
+
 @testset "Rounded exponential bases" begin
     @variables x
     setprecision(BigFloat, 160) do
