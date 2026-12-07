@@ -200,7 +200,7 @@ function positive_constant_coefficient(f::PolyRingElem)
 end
 
 function rationalize_if_possible(x::QQBarFieldElem) #Nemo algebraic number type
-    if degree(x) == 1 && iszero(imag(x))
+    if degree(x) == 1
         # Convert to rational using direct conversion
         return Rational{BigInt}(x)
     else
@@ -221,7 +221,7 @@ function eval_paired_logs(t::SumOfLogTerms, as, QQBar, var, denominator_roots)
     for a in as
         u, v = real(a), imag(a)
         v < 0 && continue
-        p = polynomial(QQBar, [c(a) for c in coefficients(t.S)], var)
+        p = polynomial(QQBar, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
         if iszero(v)
             push!(result, FunctionTerm(log, u, positive_constant_coefficient(p)))
             continue
@@ -272,12 +272,16 @@ function Eval(
         return eval_paired_logs(t, as, algebraic_closure(Nemo.QQ), var, denominator_roots)
     end
 
-    as = roots(t.R)
+    as = if degree(t.R) == 1
+        [-constant_coefficient(t.R) / leading_coefficient(t.R)]
+    else
+        roots(t.R)
+    end
     if length(as) == degree(t.R)
         return [
             FunctionTerm(
                 log, a, positive_constant_coefficient(
-                    polynomial(F, [c(a) for c in coefficients(t.S)], var)
+                    polynomial(F, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
                 )
             ) for a in as
         ]
@@ -286,52 +290,50 @@ function Eval(
     # Find all roots including complex ones using the proper Nemo.jl API
     QQBar = algebraic_closure(Nemo.QQ)
     as = roots(QQBar, t.R)
-    us = real.(as)
-    vs = imag.(as)
-    if iszero(vs) || !real_output
+    if !real_output || all(isreal, as)
         return [
             FunctionTerm(
                 log, rationalize_if_possible(a), rationalize_if_possible(
                     positive_constant_coefficient(
-                        polynomial(QQBar, [c(a) for c in coefficients(t.S)], var)
+                        polynomial(QQBar, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
                     )
                 )
             ) for a in as
         ]
     end
-    r = LogToReal(t)
     result = Term[]
-    for i in 1:length(as)
-        a = as[i]
-        u, v = us[i], vs[i]
-        if iszero(v)
+    zero_root = zero(QQBar)
+    for a in as
+        if isreal(a)
             push!(
                 result, FunctionTerm(
-                    log, rationalize_if_possible(u), rationalize_if_possible(
+                    log, rationalize_if_possible(a), rationalize_if_possible(
                         positive_constant_coefficient(
-                            polynomial(QQBar, [c(u) for c in coefficients(r.S)], var)
+                            polynomial(QQBar, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
                         )
                     )
                 )
             )
-        elseif v > 0
-            if !iszero(u)
+        elseif Nemo.is_less_imag(zero_root, a)
+            v = imag(a)
+            # LogToAtan must run on the specialized polynomials: with (u, v) as
+            # indeterminates, its denominators can vanish at this residue.
+            Sa = [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)]
+            A = polynomial(QQBar, real.(Sa), var)
+            B = polynomial(QQBar, imag.(Sa), var)
+            if !Nemo.is_equal_real(zero_root, a)
                 push!(
                     result, FunctionTerm(
-                        log, rationalize_if_possible(r.LT.coeff * u), rationalize_if_possible(
-                            positive_constant_coefficient(
-                                polynomial(QQBar, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(r.LT.arg)], var)
-                            )
+                        log, rationalize_if_possible(real(a)), rationalize_if_possible(
+                            positive_constant_coefficient(A^2 + B^2)
                         )
                     )
                 )
             end
-            for AT in r.ATs
+            for AT in LogToAtan(A, B)
                 push!(
                     result, FunctionTerm(
-                        atan, rationalize_if_possible(AT.coeff * v), rationalize_if_possible(
-                            polynomial(QQBar, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(AT.arg)], var)
-                        )
+                        atan, rationalize_if_possible(AT.coeff * v), rationalize_if_possible(AT.arg)
                     )
                 )
             end
@@ -340,8 +342,6 @@ function Eval(
     return result
 end
 
-# Real forms of algebraic residues need exact arithmetic on their real and
-# imaginary parts, whose degrees can grow quadratically in the residue degree.
 residue_factors(R::PolyRingElem{QQFieldElem}) = factor(R)
 residue_factors(R::PolyRingElem{QQBarFieldElem}) = factor(rational_norm(R))
 
@@ -357,6 +357,44 @@ function check_residue_degree(SL::Vector{<:SumOfLogTerms}, max_degree::Integer)
         end
     end
     return nothing
+end
+
+function append_log_terms!(
+        result, log_terms, A::Nemo.QQPolyRingElem, D::Nemo.QQPolyRingElem
+    )
+    has_higher_degree = false
+    for t in log_terms
+        if degree(t.R) > 2
+            low_degree_factors = prod(
+                (p for (p, _) in factor(t.R) if degree(p) <= 2); init = one(t.R)
+            )
+            if degree(low_degree_factors) < degree(t.R)
+                has_higher_degree = true
+                isone(low_degree_factors) && continue
+                t = SumOfLogTerms(low_degree_factors, t.S)
+            end
+        end
+        append!(result, Eval(t))
+    end
+    has_higher_degree && append_pole_log_terms!(result, A, D)
+    return result
+end
+
+function append_pole_log_terms!(result, A::Nemo.QQPolyRingElem, D::Nemo.QQPolyRingElem)
+    # At a simple pole p, the residue is A(p)/D′(p). Reducing modulo D
+    # keeps its evaluation in the field generated by p.
+    residues = rem(A * invmod(derivative(D), D), D)
+    QQBar = algebraic_closure(Nemo.QQ)
+    zero_root = zero(QQBar)
+    for pole in roots(QQBar, D)
+        if isreal(pole) || Nemo.is_less_imag(zero_root, pole)
+            residue = AbstractAlgebra.evaluate(residues, pole)
+            if degree(residue) > 2
+                push!(result, FunctionTerm(pole_log_primitive, residue, pole))
+            end
+        end
+    end
+    return result
 end
 
 function IntegrateRationalFunction(
@@ -375,9 +413,22 @@ function IntegrateRationalFunction(
         push!(result, IdTerm(g))
     end
     if !iszero(R)
-        SL = IntRationalLogPart(R, denominator(h), make_monic = true, symbol = :α)
+        D = denominator(h)
+        if T === QQBarFieldElem && degree(D) > 2
+            rational_R, rational_D = rationalize_if_possible(R), rationalize_if_possible(D)
+            if rational_R isa Nemo.QQPolyRingElem && rational_D isa Nemo.QQPolyRingElem
+                R, D = rational_R, rational_D
+            end
+        end
+        SL = IntRationalLogPart(R, D, make_monic = true, symbol = :α)
         max_residue_degree === nothing || check_residue_degree(SL, max_residue_degree)
-        result = vcat(result, [Eval(h; denominator_roots) for h in SL]...)
+        if denominator_roots !== nothing
+            result = vcat(result, [Eval(t; denominator_roots) for t in SL]...)
+        elseif R isa Nemo.QQPolyRingElem && any(t -> degree(t.R) > 2, SL)
+            append_log_terms!(result, SL, R, D)
+        else
+            result = vcat(result, [Eval(t) for t in SL]...)
+        end
     end
     return result
 end

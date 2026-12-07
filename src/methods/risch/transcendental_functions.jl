@@ -376,9 +376,7 @@ function Integrate(f::F, D::Derivation) where
     g2, Dg2, ss1, Ss1 = ConstantPart(ss, Ss, D)
     if !isempty(ss1)
         throw(AlgebraicNumbersInvolved())
-        # From this point on all computations have to be performed in extension fields
-        # over field of algebraic (instead of merely rational) numbers, i.e., replace
-        # Nemo.QQ by Nemo.QQBar, see http://nemocas.github.io/Nemo.jl/latest/algebraic/
+        # The remaining computations require extension fields over the algebraic closure of the rationals.
         # For the time being, we start all over again, now with QQBar enabled
         # and discard all results that have been obtained until now.
         # TODO: transform the so far obtained results to fields over QQBar and proceed.

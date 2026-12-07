@@ -146,7 +146,8 @@ function convolution(a::Vector{T}, b::Vector{T}, s::Int; output_size::Int = 0) w
         return T[]
     end
     R = m != 0 ? parent(a[1]) : parent(b[1])
-    c = zeros(R, output_size <= 0 ? max(m, n) : output_size)
+    nout = output_size <= 0 ? max(m, n) : output_size
+    c = [zero(R) for _ in 1:nout]
     for t in (s == +1 ? 0 : 1):(m - 1)
         for k in 1:min(m - t, n)
             c[t + 1] += a[k + t] * b[k]
@@ -259,7 +260,40 @@ function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
 
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
+algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+
+function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
+    # The exact complex roots are constants in the symbolic expression.
+    # Project their components only when evaluating numerically.
+    shape = SymbolicUtils.shape(x)
+    residue_root, pole_root = AlgebraicRoot(residue), AlgebraicRoot(pole)
+    u = SymbolicUtils.term(algebraic_real, residue_root; type = Real, shape)
+    y = x - SymbolicUtils.term(algebraic_real, pole_root; type = Real, shape)
+    if isreal(pole)
+        return u * log(abs(y))
+    end
+    b = SymbolicUtils.term(algebraic_imag, pole_root; type = Real, shape)
+    logarithm = u * log(y^2 + b^2)
+    isreal(residue) && return logarithm
+    v = SymbolicUtils.term(algebraic_imag, residue_root; type = Real, shape)
+    return logarithm - 2v * atan(y / b)
+end
+
 function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
+    if t.op === pole_log_primitive
+        return pole_log_primitive(t.coeff, t.arg, first(subs))
+    end
     arg = subst_tower(t.arg, subs)
     real_logs && t.op === log && (arg = abs(arg))
     return subst_tower(t.coeff, subs) * t.op(arg)
@@ -273,6 +307,15 @@ function subst_tower(ts::Vector{Term}, subs::Vector; real_logs::Bool = false)
 end
 
 struct UpdatedArgList <: Exception end
+
+function exact_float_coefficient(node)
+    coefficient = SymbolicUtils.unwrap_const(node)
+    coefficient isa AbstractFloat || return nothing
+    if coefficient isa Union{Float16, Float32, Float64} && isfinite(coefficient)
+        return Rational{BigInt}(coefficient)
+    end
+    throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
+end
 
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
@@ -424,6 +467,11 @@ function analyze_expr(
     if i !== nothing
         return vars[i]
     end
+    if op == atan && length(arguments(f)) == 2
+        v = SymbolicUtils.unwrap_const(arguments(f)[2])
+        v isa Number && isone(v) ||
+            throw(NotImplementedError("integrand contains unsupported two-argument atan"))
+    end
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
@@ -527,7 +575,8 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     end
 end
 
-transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = f
+# Hash-consing can return a cached node with the float coefficient in place of a rebuilt exact one.
+transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = something(exact_float_coefficient(f), f)
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))
 Base.promote(x::QQFieldElem, y::MPolyRingElem{Nemo.QQBarFieldElem}) = promote(algebraic_closure(Nemo.QQ)(x), y)
@@ -693,7 +742,26 @@ function collect_radicals!(radicals, f, x)
     return true
 end
 
-function integrate_linear_radicals(f, x, radicals; max_residue_degree::Integer)
+# The integrand with integer powers normalized, and the radicals of `x` it contains.
+function find_radicals(f, x)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
+    return f, radicals
+end
+
+function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+    found = find_radicals(f, x)
+    found === nothing && return nothing
+    f, radicals = found
     radicand, _ = first(values(radicals))
     affine = Symbolics.linear_expansion(radicand, x)
     slope, intercept, linear = affine
@@ -866,7 +934,10 @@ function integrate_square_radicand(integrand, u, center, shifted, scale; max_res
     return ifelse(negative, lvalue, rvalue)
 end
 
-function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Integer)
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    found = find_radicals(f, x)
+    found === nothing && return nothing
+    f, radicals = found
     _, z = polynomial_ring(Nemo.QQ, :z)
     any(((base, _),) -> isempty(Symbolics.get_variables(base)), values(radicals)) && return nothing
     radicand, _ = first(values(radicals))
@@ -926,39 +997,29 @@ function integrate_quadratic_radicals(f, x, radicals; max_residue_degree::Intege
     return euler_primitive(rational, back; max_residue_degree)
 end
 
-function integrate_radicals(f, x; max_residue_degree::Integer)
-    SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
-        iscall(term) && operation(term) === (^) || return nothing
-        base, power = arguments(term)
-        exponent = unwrap_const(power)
-        exponent isa Rational && isone(denominator(exponent)) || return nothing
-        return base^numerator(exponent)
-    end
-    f = normalize_integer_powers(f)
-    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
-    collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
-    result = integrate_linear_radicals(f, x, radicals; max_residue_degree)
-    result === nothing || return result
-    return integrate_quadratic_radicals(f, x, radicals; max_residue_degree)
-end
-
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
     return try
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
-            analyze_expr(f, x)
+            analyze_expr(exact_f, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing && iscall(f) && operation(f) in (*, /)
+                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            end
+            if result === nothing
+                result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            end
             result === nothing && rethrow()
             return result
         end
         if useQQBar
-            F = Nemo.QQBar
+            F = algebraic_closure(Nemo.QQ)
         else
             F = Nemo.QQ
         end
