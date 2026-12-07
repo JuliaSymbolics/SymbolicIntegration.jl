@@ -13,6 +13,7 @@ end
 
 has_differential(expr) = any_call(op -> op isa Differential, expr)
 has_reli(expr) = any_call(op -> op === PolyLog.reli, expr)
+has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_primitive, expr)
 
 @testset "PolyLog.reli symbolic derivatives" begin
     @variables x a k
@@ -22,7 +23,7 @@ has_reli(expr) = any_call(op -> op === PolyLog.reli, expr)
         integrand = x * exp(x) / (exp(x) - 1)
         F = integrate(integrand, x, method)
         D = Symbolics.derivative(F, x)
-        @test has_reli(F)
+        @test has_euler(F)
         @test !has_differential(D)
         @test isequal(
             Symbolics.expand_derivatives(Differential(x)(F); throw_no_derivative = true),
@@ -34,16 +35,18 @@ has_reli(expr) = any_call(op -> op === PolyLog.reli, expr)
         end
     end
 
-    @testset "RuleBased integrals containing PolyLog.reli" begin
+    @testset "RuleBased integrals with dilogarithmic antiderivatives" begin
         cases = (
-            (log(x) / (1 + x), t -> log(t) / (1 + t), (0.3, 0.7, 2.5)),
-            (x / (exp(x) - 1), t -> t / expm1(t), (-0.6, 0.7)),
-            (atanh(x) / x, t -> atanh(t) / t, (-0.5, 0.5)),
+            (log(x) / (1 + x), has_reli, t -> log(t) / (1 + t), (0.3, 0.7, 2.5)),
+            (x / (exp(x) - 1), has_euler, t -> t / expm1(t), (-0.6, 0.7)),
+            (x / (exp(x) + 1), has_reli, t -> t / (exp(t) + 1), (-0.6, 0.7)),
+            (x * exp(x) / (2exp(x) - 1), has_reli, t -> t / (2 - exp(-t)), (-1.5, 0.7)),
+            (atanh(x) / x, has_reli, t -> atanh(t) / t, (-0.5, 0.5)),
         )
-        for (integrand, reference, points) in cases
+        for (integrand, has_head, reference, points) in cases
             F = integrate(integrand, x, method)
             D = Symbolics.derivative(F, x)
-            @test has_reli(F)
+            @test has_head(F)
             @test !has_differential(D)
             @test isequal(
                 Symbolics.expand_derivatives(Differential(x)(F); throw_no_derivative = true),
@@ -100,4 +103,36 @@ has_reli(expr) = any_call(op -> op === PolyLog.reli, expr)
             Differential(x)(PolyLog.reli(x, a)); throw_no_derivative = true
         )
     end
+end
+
+@testset "Removable exponential quotient derivatives" begin
+    @variables x a k
+    method = RuleBasedMethod()
+    h = 1.0e-5
+
+    @testset "weighted=$weighted" for weighted in (false, true)
+        F = integrate((weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a), x, method)
+        D = Symbolics.derivative(F, x)
+        D2 = Symbolics.derivative(D, x)
+        @test has_euler(F)
+        @test !has_differential(D)
+        @test !has_differential(D2)
+        @test !has_differential(Symbolics.derivative(D2, x))
+        dF, d2F = (Symbolics.build_function(e, x, a, k; expression = Val(false)) for e in (D, D2))
+        for rate in (2, -2, UInt(2), 3 // 7, 2.5f0)
+            r = Float64(rate)
+            integrand(t) = t / (3 * expm1(r * t)) * (weighted ? exp(r * t) : 1)
+            @test dF(0.0, 3, rate) ≈ inv(3r) rtol = 4eps()
+            for t in (-0.6, 0.7)
+                @test dF(t, 3, rate) ≈ integrand(t) rtol = 1.0e-12
+                @test d2F(t, 3, rate) ≈ (integrand(t + h) - integrand(t - h)) / (2h) rtol = 1.0e-8
+            end
+        end
+    end
+
+    # The ratio 1e-50 is below the Float32 range.
+    d, b = 1.0f-20, 1.0f30
+    D = Symbolics.derivative(integrate(d * x / (b * exp(x) - b), x, method), x)
+    dF = Symbolics.build_function(D, x; expression = Val(false))
+    @test dF(0.5) ≈ Float64(d) / Float64(b) * 0.5 / expm1(0.5) rtol = 1.0e-12
 end

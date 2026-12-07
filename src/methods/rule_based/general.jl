@@ -82,6 +82,24 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
 
+function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = (weighted ? -rate : rate) * x
+    iszero(u) && return scale / rate
+    return x / (weighted ? -expm1(u) : expm1(u)) * scale
+end
+@register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
+
+@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 begin
+    removable_euler_integrand(x, rate, SymbolicUtils.unwrap_const(weighted), d, b)
+end
+# Written with the integrand itself so that no parameter arithmetic happens symbolically.
+@register_derivative removable_euler_integrand(x, rate, weighted, d, b) 1 begin
+    w = SymbolicUtils.unwrap_const(weighted)
+    removable_euler_integrand(x, rate, w, d, b) *
+        (1 - removable_euler_integrand(x, rate, !w, rate, 1)) / x
+end
+
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
     eq(m, 1) && eq(n, 1) && eq(c, 0) && eq(e, 0) || return nothing
