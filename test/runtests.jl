@@ -1,4 +1,5 @@
 using Test
+using TOML
 using SymbolicIntegration
 using Symbolics
 using AbstractAlgebra
@@ -82,6 +83,33 @@ end
 
             include("precompile.jl")
 
+            @testset "RischIntegrateMethod without RischIntegrate" begin
+                @variables x
+                @test_throws ArgumentError integrate(x, x, RischIntegrateMethod())
+                @test_throws "import RischIntegrate" integrate(x, RischIntegrateMethod())
+            end
+
+            # RischIntegrate.jl needs Julia 1.12, so the extension is tested in its own environment
+            if VERSION >= v"1.12"
+                @testset "RischIntegrate extension" begin
+                    test_dir = joinpath(@__DIR__, "rischintegrate")
+                    script = joinpath(test_dir, "runtests.jl")
+                    source_files() = filter(!contains(r"^runtests\.jl\.[0-9]+\.cov$"), readdir(test_dir))
+                    files_before = source_files()
+                    mktempdir() do project
+                        project_toml = TOML.parsefile(joinpath(test_dir, "Project.toml"))
+                        project_toml["sources"]["SymbolicIntegration"]["path"] = dirname(@__DIR__)
+                        open(joinpath(project, "Project.toml"), "w") do io
+                            TOML.print(io, project_toml)
+                        end
+                        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
+                        cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
+                        @test success(pipeline(cmd; stdout, stderr))
+                    end
+                    @test source_files() == files_before
+                end
+            end
+
             @testset "[Both methods] Integration of simple functions" begin
                 @variables x
 
@@ -104,6 +132,7 @@ end
             include("methods/risch/test_algorithm_internals.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_atan2.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
