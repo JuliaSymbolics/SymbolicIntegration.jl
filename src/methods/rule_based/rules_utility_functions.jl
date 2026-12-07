@@ -4,7 +4,7 @@
 # it's a infix operator with the same precedence of /
 function ⨸(x::Union{Rational, Integer}, y::Union{Rational, Integer})
     res = x // y
-    return ext_isinteger(res) ? Int(res) : res
+    return ext_isinteger(res) ? (typemin(Int) <= res <= typemax(Int) ? Int(res) : numerator(res)) : res
 end
 ⨸(x, y) = x / y
 
@@ -57,6 +57,34 @@ end
 
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
+
+function negative_definite_quadratic(a, b, c)
+    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
+    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
+    a, b, c = map(Rational{BigInt}, (a, b, c))
+    return c < 0 && b^2 < 4 * a * c
+end
+
+function negative_definite_binomial(a, b, n)
+    eq(n, 2) && return negative_definite_quadratic(a, 0, b)
+    a, b, n = map(SymbolicUtils.unwrap_const, (a, b, n))
+    n isa Integer && !(n isa Bool) && n > 2 && iseven(n) || return false
+    all(v -> v isa Union{Integer, Rational}, (a, b)) || return false
+    negative_definite_quadratic(a, 0, b) || return false
+    # `-a`, `-b` and the rule's divisor `b * n` wrap for some machine types
+    return all(v -> -numerator(v) > 0, (a, b)) && b * n == Rational{BigInt}(b) * n
+end
+
+function negative_definite_composed_quadratic(q, x)
+    degree = poly_degree(q, x)
+    degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false
+    n = div(degree, 2)
+    coeffs, residual = Symbolics.polynomial_coeffs(q, [x])
+    symbolic_iszero(residual) || return false
+    terms = (x^0, x^n, x^degree)
+    all(term -> any(t -> isequal(term, t), terms), keys(coeffs)) || return false
+    return negative_definite_quadratic((get(coeffs, term, 0) for term in terms)...)
+end
 
 function eq(a, b)
     a = SymbolicUtils.unwrap_const(a)
