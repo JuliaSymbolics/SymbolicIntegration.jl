@@ -382,3 +382,79 @@ end
         end
     end
 end
+
+@testset "Exponential quotients with a quadratic numerator" begin
+    @variables x a b c k p
+    entry_points = (("default", ()), ("rule-based", (RuleBasedMethod(),)))
+    primitive(integrand, args, vars...) = begin
+        F = integrate(integrand, x, args...)
+        @test !SymbolicIntegration.contains_int(F)
+        Symbolics.build_function(F, x, vars...; expression = Val(false))
+    end
+
+    cases = (
+        ("issue", x^2 / (2exp(x) - 1), t -> t^2 / (2exp(t) - 1)),
+        ("negated", x^2 / (1 - 2exp(x)), t -> t^2 / (1 - 2exp(t))),
+        ("weighted", x^2 * exp(x) / (2exp(x) - 1), t -> t^2 * exp(t) / (2exp(t) - 1)),
+        ("shifted and scaled", (1 + 2x)^2 / (3 - 5exp(1 - 2x)), t -> (1 + 2t)^2 / (3 - 5exp(1 - 2t))),
+        ("base 2", x^2 / (3 * 2^x - 1), t -> t^2 / (3 * 2^t - 1)),
+    )
+    @testset "$name, $method" for (name, integrand, reference) in cases, (method, args) in entry_points
+        f = primitive(integrand, args)
+        for t in (-2.0, 1.0)
+            h = 1.0e-6
+            @test isfinite(f(t))
+            @test (f(t + h) - f(t - h)) / (2h) ≈ reference(t) atol = 1.0e-8
+            setprecision(BigFloat, 256) do
+                s, δ = big(t), big"1e-25"
+                @test (f(s + δ) - f(s - δ)) / (2δ) ≈ reference(s) rtol = 1.0e-40
+            end
+        end
+    end
+
+    @testset "Symbolic coefficients and rate, $method" for (method, args) in entry_points
+        f = primitive((1 // 2 + x)^2 / (a - 2a * exp(k * x + p)), args, a, k, p)
+        shifted = primitive((c + x)^2 / (1 - 2exp(k * x + p)), args, c, k, p)
+        g = primitive(x^2 * exp(k * x) / (a - a * exp(k * x)), args, a, k)
+        for rate in (2, -2, Int8(100)), t in (-2.0, 1.0)
+            h = 1.0e-6 / abs(rate)
+            s = t / abs(rate)
+            slope(F) = (F(s + h) - F(s - h)) / (2h)
+            @test slope(u -> f(u, 3, rate, 0.25)) ≈
+                (0.5 + s)^2 / (3 - 6exp(rate * s + 0.25)) rtol = 1.0e-7
+            @test slope(u -> shifted(u, 1.5, rate, 0.25)) ≈
+                (1.5 + s)^2 / (1 - 2exp(rate * s + 0.25)) rtol = 1.0e-7
+            @test slope(u -> g(u, 3, rate)) ≈ s^2 * exp(rate * s) / (3 - 3exp(rate * s)) rtol = 1.0e-7
+        end
+    end
+
+    simpson(g, lo, hi, n = 4096) = sum(
+        i -> (i in (0, n) ? 1 : iseven(i) ? 2 : 4) * g(lo + i * (hi - lo) / n), 0:n
+    ) * (hi - lo) / n / 3
+    ζ3 = 1.2020569031595942854  # OEIS A002117
+
+    @testset "Removable singularity at zero, $method" for (method, args) in entry_points
+        f = primitive(x^2 / (exp(x) - 1), args)
+        integrand(t) = iszero(t) ? zero(t) : t^2 / expm1(t)
+        @test isfinite(f(0.0))
+        @test f(0.75) - f(-0.5) ≈ simpson(integrand, -0.5, 0.75) rtol = 1.0e-12
+        # ∫₀^∞ x² / (eˣ - 1) dx = 2ζ(3)
+        @test f(800.0) - f(0.0) ≈ 2ζ3 rtol = 8eps()
+    end
+
+    @testset "Large arguments, $method" for (method, args) in entry_points
+        f = primitive(x^2 / (2exp(x) - 1), args)
+        g = primitive(x^2 * exp(x) / (2exp(x) - 1), args)
+        # ∫₀^∞ x² / (2eˣ - 1) dx = 2Li₃(1/2) = 2Σ 2⁻ʲ/j³. The pole at -log(2) is left of the interval.
+        @test f(800.0) - f(0.0) ≈ 2 * sum(j -> 0.5^j / j^3, 60:-1:1) rtol = 8eps()
+        @test f(40.0) - f(1.0) ≈ simpson(t -> t^2 / (2exp(t) - 1), 1.0, 40.0) rtol = 1.0e-9
+        for t in (710.0, 1.0e4, 1.0e200)
+            @test isfinite(f(t))
+            @test f(t) == f(800.0)
+        end
+        # Far right the weighted integrand is x²/2, far left the unweighted one is -x².
+        @test g(800.0) - g(710.0) ≈ (800.0^3 - 710.0^3) / 6 rtol = 1.0e-12
+        @test f(-710.0) - f(-800.0) ≈ -(800.0^3 - 710.0^3) / 3 rtol = 1.0e-12
+        @test iszero(g(-800.0))
+    end
+end
