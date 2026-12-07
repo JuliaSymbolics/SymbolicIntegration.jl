@@ -317,17 +317,21 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
-function collect_symbol_names!(names::Set{Symbol}, expr)
+function collect_symbol_names!(
+        names::Set{Symbol}, expr, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}()
+    )
     expr = SymbolicUtils.unwrap_const(expr)
     if SymbolicUtils.issym(expr)
         push!(names, Symbol(expr))
     elseif SymbolicUtils.iscall(expr)
+        haskey(seen, expr) && return names
+        seen[expr] = nothing
         op = operation(expr)
         if SymbolicUtils.issym(op)
             push!(names, Symbol(op))
         end
         for arg in arguments(expr)
-            collect_symbol_names!(names, arg)
+            collect_symbol_names!(names, arg, seen)
         end
     end
     return names
@@ -335,10 +339,11 @@ end
 
 function reserved_symbol_names(f, vars)
     names = Set{Symbol}()
+    seen = IdDict{Any, Nothing}()
     for v in vars
-        collect_symbol_names!(names, v)
+        collect_symbol_names!(names, v, seen)
     end
-    collect_symbol_names!(names, f)
+    collect_symbol_names!(names, f, seen)
     return names
 end
 

@@ -81,6 +81,11 @@
             @test :t2 in used
             @test SymbolicIntegration.fresh_tower_symbol!(used, 1) === :t3
             @test SymbolicIntegration.fresh_tower_symbol!(used, 1) === :t4
+            dag = foldl((g, _) -> atan(g, -g^2), 1:25; init = t1)
+            dag_used = SymbolicIntegration.reserved_symbol_names(
+                Symbolics.unwrap(dag), (Symbolics.unwrap(t1),)
+            )
+            @test dag_used == Set([:t1])
         end
     end
 end
