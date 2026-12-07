@@ -251,9 +251,10 @@ The antiderivative `e / (2c) * log(abs(q))` of `p / q` for a quadratic
 `dq/dx`. The coefficients are the exact rational values of the expanded
 polynomials with `π` and `ℯ` kept formal, so every written form of `q` is
 handled alike and a numerator that is proportional only after rounding is
-declined. A fractional coefficient of the logarithm argument is the literal
-written in `q` when one has exactly that value, else the `Float64` it equals
-exactly; the result is `nothing` when it is neither.
+declined. A fractional coefficient of the logarithm argument is the `Float64` it
+equals exactly, else an exact `BigFloat` literal from `q` if present, else a
+widened exact rational (`Rational{Int128}` when numerator and denominator fit in
+`Int64`, otherwise `Rational{BigInt}`).
 """
 function named_quadratic_log_integral(p, q, x)
     contains_named_constant(q) && poly_degree(q, x) == 2 || return nothing
@@ -264,7 +265,6 @@ function named_quadratic_log_integral(p, q, x)
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
     written = fractional_literals(q)
     terms = map(v -> argument_coefficient(v, written), (a, b, c))
-    any(isnothing, terms) && return nothing
     argument = terms[1] + terms[2] * x + terms[3] * x^2
     return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(argument))
 end
@@ -280,20 +280,26 @@ function fractional_literals(u, found = Union{AbstractFloat, Rational}[])
     return found
 end
 
-# A coefficient from `exact_constant_value` as an expression for the logarithm
-# argument, or `nothing` when no exact value of a fixed width is available: an
-# integer or `π` or `ℯ` as is; a fraction as the literal of `written` that equals
-# it, else as the `Float64` that equals it. Neither a narrow rational, whose
-# numerator overflows once multiplied by the integer point, nor a `BigInt`
-# rational, which makes every evaluation a `BigFloat`, is used.
+# Exact coefficient for the logarithm argument: dyadic fractions use `Float64`,
+# non-dyadic fractions preserve a matching `BigFloat` literal or widen to
+# `Rational{Int128}` (or `Rational{BigInt}`) to avoid integer-point overflow.
 function argument_coefficient(v::Rational, written)
     isinteger(v) && return exact_coefficient_expression(v)
-    i = findfirst(l -> l == v, written)
-    isnothing(i) || return Symbolics.Num(written[i])
     f = Float64(v)
-    return isfinite(f) && f == v ? Symbolics.Num(f) : nothing
+    isfinite(f) && f == v && return Symbolics.Num(f)
+    i = findfirst(l -> l isa BigFloat && l == v, written)
+    isnothing(i) || return Symbolics.Num(written[i])
+    return wide_rational_expression(v)
 end
 argument_coefficient(v, _) = Symbolics.Num(v)
+
+function wide_rational_expression(v::Rational)
+    n, d = numerator(v), denominator(v)
+    if typemin(Int64) <= n <= typemax(Int64) && d <= typemax(Int64)
+        return Symbolics.Num(Rational{Int128}(Int128(n), Int128(d)))
+    end
+    return Symbolics.Num(v)
+end
 
 # A coefficient from `exact_constant_value` as a symbolic expression: a rational stays
 # exact and `π` or `ℯ` stays symbolic.

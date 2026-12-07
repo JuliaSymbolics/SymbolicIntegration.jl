@@ -353,22 +353,28 @@ end
 @testset "Logarithm argument evaluates at integer points" begin
     @variables x
     noise = π * x * (1 + x) - π * x^2 - π * x
+    r = 4728779608739021 // 2251799813685248
+    a = -19674011002723404 // 10^16
     for (p, q) in (
             (π - 4.2x, -3 + x * (π - 2.1x)),
             (1 - 4.2x, -3 + x - 2.1x^2 + noise),
             (π - 0.625x, -8.5 + x + π * x + 0.1875x^2 - 0.5 * (1 + x)^2),
             (π - (2 // 3) * x, -(17 // 2) + x + π * x + (1 // 6) * x^2 - (1 // 2) * (1 + x)^2),
+            (π - 5x, -3 + x * (π - Float16(2.5) * x)),
+            (π - 2r * x, -3 + x * (π - r * x)),
+            (π - 2x, a + x + π * x - (1 // 2) * x^2 - (1 // 2) * (1 + x)^2),
         )
         reference = Symbolics.build_function(q, x; expression = Val(false))
         for args in ((), (RuleBasedMethod(),))
             result = integrate(p / q, x, args...)
             for nanmath in (true, false)
                 f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
-                for point in (49, 101)
+                for point in (49, 101, 200)
                     expected = setprecision(BigFloat, 256) do
                         Float64(log(abs(reference(BigFloat(point)))))
                     end
                     value = f(point)
+                    @test isfinite(value)
                     @test value isa Float64
                     @test isapprox(value, expected; rtol = 8eps())
                     @test isapprox(value, f(Float64(point)); rtol = 8eps())
@@ -395,11 +401,46 @@ end
 
     q = -(17 // 2) + x + π * x + (1 // 6) * x^2 - (1 // 2) * (1 + x)^2
     p = π - (2 // 3) * x
-    @test isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
+    @test !isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
     for args in ((), (RuleBasedMethod(),))
-        f = Symbolics.build_function(integrate(p / q, x, args...), x; expression = Val(false))
-        @test f(49) isa Float64
-        @test isapprox(f(49), log(abs(-9 + 49π - 49^2 / 3)); rtol = 8eps())
+        result = integrate(p / q, x, args...)
+        @test contains_abs(result)
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+            @test f(49) isa Float64
+            @test isapprox(f(49), log(abs(-9 + 49π - 49^2 / 3)); rtol = 8eps())
+            setprecision(BigFloat, 256) do
+                t = big"1.0"
+                h = big"1e-36"
+                qt = -9 + BigFloat(π) * t - (BigFloat(1) / 3) * t^2
+                expected_slope = (BigFloat(π) - (BigFloat(2) / 3) * t) / qt
+                @test isapprox(f(t), log(-qt); rtol = big"1e-55")
+                @test isapprox(df(t), expected_slope; rtol = big"1e-55")
+                @test isapprox((f(t + h) - f(t - h)) / (2h), expected_slope; rtol = big"1e-20")
+            end
+        end
+    end
+
+    a = -19674011002723404 // 10^16
+    q = a + x + π * x - (1 // 2) * x^2 - (1 // 2) * (1 + x)^2
+    p = π - 2x
+    @test !isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
+    for args in ((), (RuleBasedMethod(),))
+        result = integrate(p / q, x, args...)
+        @test contains_abs(result)
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+            setprecision(BigFloat, 256) do
+                t = BigFloat(π) / 2 + big"1e-17"
+                h = big"1e-36"
+                slope = (f(t + h) - f(t - h)) / (2h)
+                reference = (BigFloat(π) - 2t) / (BigFloat(a) - BigFloat(1) / 2 + BigFloat(π) * t - t^2)
+                @test isfinite(slope)
+                @test isapprox(slope, reference; rtol = big"1e-20")
+            end
+        end
     end
 end
 
