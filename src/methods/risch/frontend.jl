@@ -472,9 +472,12 @@ function analyze_expr(
         v isa Number && isone(v) ||
             throw(NotImplementedError("integrand contains unsupported two-argument atan"))
     end
-    op in [exp, log, atan, acot, tan] ||
+    # A tuple, because `in(::BasicSymbolic, ::Vector)` builds a symbolic expression.
+    op in (exp, log, atan, acot, tan) ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
+    SymbolicUtils.isconst(a) &&
+        throw(NotImplementedError("integrand contains unsupported $op of a constant"))
     p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
     tname = Symbol(:t, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)

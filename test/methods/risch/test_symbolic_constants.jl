@@ -108,6 +108,10 @@ end
         for f in held_with_symbols
             assert_unevaluated_and_strict(f)
         end
+
+        for op in (sin, cos, sinh, exp, log, tan, atan, acot)
+            assert_unevaluated_and_strict(Num(term(op, 1; type = Real)))
+        end
     end
 
     @testset "Opaque, stateful, and capturing calls remain on normal Risch path" begin
@@ -121,6 +125,8 @@ end
             Differential(a)(sin(a)),
             Num(term(_CapturingOp(Symbolics.unwrap(x)), Symbolics.unwrap(a); type = Real)),
             Num(term(_StatefulOp(0), Symbolics.unwrap(a); type = Real)),
+            u,
+            v,
             a + u,
             a + v,
             A[1],
