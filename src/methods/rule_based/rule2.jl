@@ -43,6 +43,17 @@ const MatchDict = Base.ImmutableDict{Symbol, SymsType}
 const FAIL_DICT = MatchDict(:_fail, 0)
 const op_map = Dict{Symbol, SymsType}(:+ => 0, :* => 1, :^ => 1)
 
+const SPECIAL_RULE_OPERATIONS = Dict(nameof(op) => op for op in SPECIAL_FUNCTION_OPERATIONS)
+
+function matches_rule_operation(op, name)
+    name isa Symbol || return false
+    if isdefined(@__MODULE__, name)
+        return op === getglobal(@__MODULE__, name)
+    end
+    expected = get(SPECIAL_RULE_OPERATIONS, name, nothing)
+    return expected !== nothing && op === expected
+end
+
 function match_isequal(a::MatchDict, b::MatchDict)
     length(a) != length(b) && return false
     for (k, v) in a
@@ -163,7 +174,7 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
     elseif length(rule.args) == 2 && isa(rule.args[2], Expr) && rule.args[2].args[1] == :~ && isa(rule.args[2].args[2], Expr) && rule.args[2].args[2].args[1] == :~
         # check operations
         !iscall(data) && return FAIL_DICT::MatchDict
-        (Symbol(operation(data)) !== rule.args[1]) && return FAIL_DICT::MatchDict
+        matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
         # return the whole data (not only vector of arguments as in rule1)
         return MatchDict(matches, rule.args[2].args[2].args[2], data)::MatchDict
     end
@@ -273,8 +284,8 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
 
     if rule.args[1] === :atanh && operation(data) === real_atanh
         matches = MatchDict(matches, :_real_atanh, data)
-    elseif (Symbol(operation(data)) !== rule.args[1]) && !neim_pass
-        return FAIL_DICT::MatchDict # :):):)
+    elseif !neim_pass && !matches_rule_operation(operation(data), rule.args[1])
+        return FAIL_DICT::MatchDict
     end
     (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
 

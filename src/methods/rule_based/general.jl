@@ -60,6 +60,46 @@ using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
 
+# `d / b` times an antiderivative of `x / expm1(rate * x)` (times `exp(rate * x)` when
+# `weighted`) vanishing at the origin. The arguments are converted to a common floating-point
+# type of at least `Float64` before any arithmetic, since integers wrap and narrow literals
+# overflow or underflow in their own type.
+function removable_euler_arguments(x, rate, d, b)
+    W = float(promote_type(typeof(x), typeof(rate), typeof(d), typeof(b), Float64))
+    return convert(W, x), convert(W, rate), convert(W, d) / convert(W, b)
+end
+
+function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = (weighted ? rate : -rate) * x
+    iszero(u) && return x / rate * scale
+    u < 0 && return -x / rate * (PolyLog.reli(2, -expm1(u)) / u) * scale
+    # Li₂(1 - exp(u)) + Li₂(1 - exp(-u)) = -u²/2.
+    # The quadratic term is free of `rate` so that an overflowing `u` leaves it finite.
+    quadratic = (weighted ? x^2 : -x^2) / 2
+    return (x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic) * scale
+end
+@register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
+
+function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+    SymbolicUtils.unwrap_const(base) === ℯ || return nothing
+    eq(m, 1) && eq(n, 1) && eq(c, 0) && eq(e, 0) || return nothing
+    constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
+    if constant isa Real && exponential isa Real
+        constant != exponential && constant == -exponential || return nothing
+    else
+        eq(a, -b) || return nothing
+    end
+    rate = f * g
+    all((d, b, rate)) do parameter
+        value = SymbolicUtils.unwrap_const(parameter)
+        return value isa Real ? isfinite(value) && !iszero(value) :
+            SymbolicUtils.symtype(parameter) <: Real
+    end || return nothing
+
+    return removable_euler_primitive(x, rate, weighted, d, b)
+end
+
 using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
 @register_symbolic FresnelIntegrals.fresnels(z)
