@@ -81,9 +81,9 @@ integrate(1 / (x^2 + 1), x, method)
 struct RischMethod <: AbstractIntegrationMethod
     use_algebraic_closure::Bool
     catch_errors::Bool
-    
-    function RischMethod(; use_algebraic_closure::Bool=false, catch_errors::Bool=true)
-        new(use_algebraic_closure, catch_errors)
+
+    function RischMethod(; use_algebraic_closure::Bool = false, catch_errors::Bool = true)
+        return new(use_algebraic_closure, catch_errors)
     end
 end
 
@@ -112,9 +112,52 @@ integrate(sqrt(1 + x), x, method)
 struct RuleBasedMethod <: AbstractIntegrationMethod
     use_gamma::Bool
     verbose::Bool
-    
-    function RuleBasedMethod(; use_gamma::Bool=false, verbose::Bool=false)
-        new(use_gamma, verbose)
+
+    function RuleBasedMethod(; use_gamma::Bool = false, verbose::Bool = false)
+        return new(use_gamma, verbose)
+    end
+end
+
+"""
+    RischIntegrateMethod(; catch_errors=true)
+
+Integrate with [RischIntegrate.jl](https://github.com/jverzani/RischIntegrate.jl)
+(MIT, by jverzani and contributors), to compare it with [`RischMethod`](@ref) on
+the same inputs. The automatic method selection never uses it.
+
+The method is provided by a package extension: RischIntegrate.jl, which needs
+Julia 1.12 or later, must be installed and loaded with `import RischIntegrate`.
+RischIntegrate.jl also exports a function called `integrate`, so `using RischIntegrate`
+makes the unqualified name ambiguous.
+
+# Keyword Arguments
+
+- `catch_errors::Bool=true`: Whether to return an unevaluated integral for
+  exceptions defined by RischIntegrate.jl (including `NotElementary`,
+  `RischNotImplemented` and `TimedOut`) and for answers without a `Symbolics.Num`
+  representation, such as complex-valued symbolic terms and root sums.
+  When `false`, the backend exception propagates and an unrepresentable answer
+  raises an `ArgumentError`. Exceptions from other modules always propagate.
+
+# Fields
+
+- `catch_errors::Bool`: Value of `catch_errors`.
+
+# Examples
+
+```julia
+using SymbolicIntegration, Symbolics
+import RischIntegrate
+
+@variables x
+integrate(x / sqrt(x^2 + 1), x, RischIntegrateMethod())
+```
+"""
+struct RischIntegrateMethod <: AbstractIntegrationMethod
+    catch_errors::Bool
+
+    function RischIntegrateMethod(; catch_errors::Bool = true)
+        return new(catch_errors)
     end
 end
 
@@ -148,20 +191,20 @@ integrate(2x, x)
 integrate(exp(x), x)
 ```
 """
-function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose=false, kwargs...)
-    result = integrate_rule_based(f.val, x.val; verbose=verbose, kwargs...)
-    !contains_int(result) && return Symbolics.wrap(result)
+function integrate(f::Symbolics.Num, x::Symbolics.Num; verbose = false, kwargs...)
+    result = integrate_rule_based(f.val, x.val; verbose = verbose, kwargs...)
+    !contains_int(result) && return wrap_scalar_result(result)
 
-    verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n";color=:red)
-    verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color=:red)
-    
+    verbose && printstyled(" > RuleBasedMethod(use_gamma=false, verbose=$verbose) failed, returning $result \n"; color = :red)
+    verbose && printstyled(" > Trying with RischMethod(use_algebraic_closure=false, catch_errors=true)...\n\n"; color = :red)
+
     result = integrate_risch(f.val, x.val; kwargs...)
-    !contains_int(result) && return result
-    
-    verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n";color=:red)
-    verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n";color=:red)
-    
-    return ∫(f,x)
+    !contains_int(result) && return wrap_scalar_result(result)
+
+    verbose && printstyled("\n > RischMethod(use_algebraic_closure=false, catch_errors=true) failed, returning $result \n"; color = :red)
+    verbose && printstyled(" > Sorry we cannot integrate this expression :(\n\n"; color = :red)
+
+    return Symbolics.Num(∫(f, x))
 end
 
 """
@@ -196,7 +239,7 @@ a warning when it has zero or multiple variables.
 integrate(exp(x))
 ```
 """
-function integrate(f::Symbolics.Num, method::M=nothing; kwargs...) where M<:Union{AbstractIntegrationMethod,Nothing}
+function integrate(f::Symbolics.Num, method::M = nothing; kwargs...) where {M <: Union{AbstractIntegrationMethod, Nothing}}
     vars = Symbolics.get_variables(f)
     if length(vars) > 1
         @warn "Multiple symbolic variables detect. Please pass the integration variable to the `integrate` function as second argument."
@@ -208,7 +251,7 @@ function integrate(f::Symbolics.Num, method::M=nothing; kwargs...) where M<:Unio
         return nothing
     end
 
-    method===nothing && return integrate(f, Num(integration_variable); kwargs...)
+    method === nothing && return integrate(f, Num(integration_variable); kwargs...)
     return integrate(f, Num(integration_variable), method; kwargs...)
 end
 
@@ -226,6 +269,11 @@ algorithm and the configuration in `method`.
 
 # Keyword Arguments
 
+- `max_radical_residue_degree::Integer=4`: For radicals of one linear radicand,
+  the largest degree of an irreducible polynomial defining the residues of the
+  transformed rational function. Larger residue degrees raise
+  `NotImplementedError`, which `catch_errors=true` turns into an unevaluated
+  integral.
 - `kwargs...`: Additional backend options forwarded to the Risch implementation.
 
 # Returns
@@ -243,11 +291,22 @@ integrate(1 / (x^2 + 1), x, method)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischMethod; kwargs...)
     # Call renamed Risch function with method options
-    return integrate_risch(f, x;
-        useQQBar=method.use_algebraic_closure,
-        catchNotImplementedError=method.catch_errors,
-        catchAlgorithmFailedError=method.catch_errors,
-        kwargs...)
+    return integrate_risch(
+        f, x;
+        useQQBar = method.use_algebraic_closure,
+        catchNotImplementedError = method.catch_errors,
+        catchAlgorithmFailedError = method.catch_errors,
+        kwargs...
+    )
+end
+
+# Symbolics.wrap leaves values of symtype Number unwrapped: unevaluated integrals and
+# results built from `Number`-typed parameters.
+function wrap_scalar_result(result)
+    wrapped = Symbolics.wrap(result)
+    wrapped isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(wrapped) <: Number &&
+        return Symbolics.Num(wrapped)
+    return wrapped
 end
 
 """
@@ -280,5 +339,53 @@ integrate(1 / sqrt(1 + x), x, method)
 ```
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
-    return Symbolics.wrap(integrate_rule_based(f.val, x.val; verbose=method.verbose, use_gamma=method.use_gamma, kwargs...))
+    result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
+    return wrap_scalar_result(result)
+end
+
+"""
+    integrate(f, x, method::RischIntegrateMethod; kwargs...)
+
+Compute the symbolic antiderivative of `f` with respect to `x` using
+RischIntegrate.jl, which must be loaded; see [`RischIntegrateMethod`](@ref).
+
+# Arguments
+
+- `f::Symbolics.Num`: Symbolic integrand.
+- `x::Symbolics.Num`: Symbolic integration variable.
+- `method::RischIntegrateMethod`: Backend configuration.
+
+# Keyword Arguments
+
+- `kwargs...`: Forwarded to `RischIntegrate.integrate`, for example `timeout`
+  or `signs`. Custom `build` and `lift` callbacks must produce a result that can
+  be represented as a `Symbolics.Num`. For other output formats, call
+  `RischIntegrate.integrate` directly on the unwrapped terms.
+
+# Returns
+
+A `Symbolics.Num` antiderivative or an unevaluated integral.
+
+# Examples
+
+```julia
+using SymbolicIntegration, Symbolics
+import RischIntegrate
+
+@variables x
+integrate(exp(x) / x, x, RischIntegrateMethod())
+```
+"""
+function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RischIntegrateMethod; kwargs...)
+    return integrate_rischintegrate(f, x, method; kwargs...)
+end
+
+# The extension adds the more specific `::RischIntegrateMethod` method.
+function integrate_rischintegrate(f, x, ::AbstractIntegrationMethod; kwargs...)
+    throw(
+        ArgumentError(
+            "RischIntegrateMethod requires RischIntegrate.jl: add it to your environment " *
+                "and run `import RischIntegrate` (needs Julia 1.12 or later)."
+        )
+    )
 end

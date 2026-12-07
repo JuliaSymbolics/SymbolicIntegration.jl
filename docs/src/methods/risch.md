@@ -13,6 +13,7 @@
   - [Function Classes Supported](#function-classes-supported)
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
+    - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -54,6 +55,14 @@ integrate(1/(x^2 + 1), x, RischMethod())  # atan(x)
 risch = RischMethod(catch_errors=false)
 integrate(f, x, risch)
 ```
+
+Risch converts finite `Float16`, `Float32`, and `Float64` coefficients to
+their exact rational values before transforming the integrand. This keeps
+argument scaling exact when reconstructing exponentials and trigonometric
+functions. Computed coefficients can have large numerators and denominators.
+Other floating-point types, including `BigFloat`, are unsupported.
+Integrands with [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
+need exact rational coefficients and exponents.
 
 ## Configuration Options
 
@@ -137,6 +146,64 @@ integrate(1/(x^2 + 1), x)       # atan(x)
 integrate((x+1)/(x+2), x)       # x - log(2 + x)
 ```
 
+### Radicals of One Linear Radicand
+
+`RischMethod` integrates rational expressions in `x` and radicals of one
+radicand `a*x + b` with rational coefficients and `a ≠ 0`. The radicals
+can be written using `sqrt`, `cbrt`, or exact rational exponents such as
+`(a*x + b)^(2//3)`. The method chooses `q` as the least common multiple of
+the exponents' denominators, integrates in `u` with `u^q = a*x + b`, and
+substitutes the real root back into the result.
+
+An exact rational exponent with denominator one is an integer power. The
+transformed rational function is integrated over the rationals with either
+setting of `use_algebraic_closure`.
+
+```julia
+integrate(x * sqrt(1 + 3x), x, RischMethod())
+```
+
+When any denominator is even, use the antiderivative on real intervals with
+`a*x + b > 0`. With only odd denominators, powers are interpreted using the
+real odd root, including where `a*x + b < 0`. These formulas are valid on
+open intervals away from the radicand's zero and poles, where the integrand
+and antiderivative are defined. Each interval can have its own integration
+constant.
+
+Real forms of logarithmic terms need exact arithmetic on the real and
+imaginary parts of the residues, which are algebraic numbers. Their cost
+grows quickly with the degree of the irreducible polynomials that define the
+residues, so this path declines residues of degree above
+`max_radical_residue_degree` (default `4`). A declined integrand raises
+`NotImplementedError` with `catch_errors=false` and is returned unevaluated
+otherwise. The keyword raises or lowers the limit:
+
+```julia
+f = ((2x - 1)^(1//5) + (2x - 1)^(-1//3)) / (1 + x^2)  # residues of degree 30
+integrate(f, x, RischMethod())                          # returns ∫(f, x)
+integrate(x^(1//5) / (1 + x), x, RischMethod(); max_radical_residue_degree = 3)  # ∫(…, x)
+```
+
+### Substitution by a Derivative Factor
+
+For an integrand consisting of an exact multiple of `g'(x)` times a square-
+or cube-root power of `g(x)`, `RischMethod` can use `u = g(x)`. It matches
+the factors symbolically and uses the linear-radicand method in `u`.
+
+```julia
+integrate(x^5 / sqrt(1 - x^6), x, RischMethod())  # -(1//3)*sqrt(1 - x^6)
+```
+
+The square-root example holds on `-1 < x < 1`. Supported cube-root powers
+use the real cube root on both signs of the radicand. The substitution
+declines positive cube-root powers whose antiderivative representation
+would give an undefined derivative at a zero of the radicand.
+
+Integer coefficients large enough that Symbolics' own derivative needs an
+`Int64` product beyond the machine range (for example `2*A` for `A = 2^62`)
+are differentiated by Symbolics in machine integers and overflow, as in other
+results of the package. Passing `big(A)` avoids this.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -158,17 +225,32 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+`RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
+which jumps at zero. Antiderivatives involving `acot` are valid on intervals
+where its argument does not cross zero; integration constants can be chosen
+independently on either side. For `acot(x)`, a continuous antiderivative is
+`x*acot(x) + log(1 + x^2)/2`, with unequal one-sided derivatives at zero.
+
 ## Limitations
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **Algebraic functions**: `√x`, `x^(1/3)`, etc.
+- **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
+- **Two-argument `atan(u, v)`**: Supported only when `v` is exactly one (`1` or
+  `1.0`), where it equals `atan(u)`. Any other second operand, as in
+  `atan(x, 2)`, is declined. This includes non-unit operands for which
+  `atan(u, v)` has the derivative of `atan(u)`, such as `atan(x, -x^2)`; see
+  [issue 276](https://github.com/JuliaSymbolics/SymbolicIntegration.jl/issues/276).
 
 For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`
 - Throw appropriate exceptions if `catch_errors=false`
+
+Closed forms with logarithms and arctangents can lose precision to cancellation
+when poles are very close together compared with the evaluation point, and
+evaluating with higher precision recovers it.
 
 ## Performance Considerations
 
@@ -309,7 +391,7 @@ log_terms = IntRationalLogPart(A, D)
 
 ## Limitations
 
-- Only rational functions are supported (no algebraic functions like √x)
+- The rational function algorithm takes a rational integrand in its integration variable
 - Results are exact symbolic expressions
 - Performance may vary for very large polynomials
 
@@ -420,7 +502,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- No algebraic functions (√x, x^(1/3), etc.)
+- No general algebraic functions beyond radicals of one linear radicand
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms
-- 

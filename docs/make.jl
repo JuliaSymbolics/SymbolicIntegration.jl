@@ -1,18 +1,18 @@
 using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, Symbolics
 
 makedocs(
-    sitename="SymbolicIntegration.jl",
-    modules=[SymbolicIntegration, SymbolicIntegrationMaxima],
-    clean=true,
-    doctest=true,
-    linkcheck=false,
-    checkdocs=:exports,
-    format=Documenter.HTML(
-        assets=String[],
-        canonical="https://symbolicintegration.juliasymbolics.org/stable/",
+    sitename = "SymbolicIntegration.jl",
+    modules = [SymbolicIntegration, SymbolicIntegrationMaxima],
+    clean = true,
+    doctest = true,
+    linkcheck = false,
+    checkdocs = :exports,
+    format = Documenter.HTML(
+        assets = String[],
+        canonical = "https://symbolicintegration.juliasymbolics.org/stable/",
         analytics = "G-6NLF2W4VR1",
     ),
-    pages=[
+    pages = [
         "Home" => "index.md",
         "Manual" => [
             "manual/contributing.md",
@@ -22,14 +22,15 @@ makedocs(
             "methods/rulebased.md",
             "methods/risch.md",
             "methods/maxima.md",
+            "methods/rischintegrate.md",
         ],
         "API Reference" => "api.md",
     ],
 )
 
 deploydocs(
-    repo="github.com/JuliaSymbolics/SymbolicIntegration.jl.git",
-    target="build",
-    devbranch="main",
-    push_preview=true,
+    repo = "github.com/JuliaSymbolics/SymbolicIntegration.jl.git",
+    target = "build",
+    devbranch = "main",
+    push_preview = true,
 )

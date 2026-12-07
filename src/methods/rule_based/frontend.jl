@@ -12,30 +12,44 @@ include("string_manipulation_helpers.jl")
 # end
 
 """
+    DECLINED
+
+Returned by a rule whose condition holds but which cannot rewrite the integral.
+`apply_rule` then stops without trying the remaining rules and reports the
+integral as unmatched.
+"""
+struct Declined end
+const DECLINED = Declined()
+
+"""
 Applies iteratively rules from the RULES array until a result is found.
 returns a tuple:
 if found a rule to apply, (solution, true)
-if not, (original problem, false)
+if not, or if a rule declined, (original problem, false)
 """
 function apply_rule(problem)
     result = nothing
-    a = arguments(problem); integrand = a[1]; integration_var = a[2];
+    a = arguments(problem); integrand = a[1]; integration_var = a[2]
     for (i, rule) in enumerate(RULES)
         result = rule3(rule, integrand, integration_var)
+        if result === DECLINED
+            VERBOSE[] && println("Rule $(IDENTIFIERS[i]) declined ", problem)
+            return (problem, false)
+        end
         if result !== nothing
-            if result===problem
+            if result === problem
                 VERBOSE[] && println("Infinite cycle created by rule $(IDENTIFIERS[i]) applied on ", problem)
                 continue
             end
             # add_statistics(IDENTIFIERS[i], "$problem")
             if VERBOSE[] && !in(IDENTIFIERS[i], SILENCE[])
                 s = pretty_print_rule(rule, IDENTIFIERS[i])
-                printstyled("┌-------Applied rule $(IDENTIFIERS[i]) on ";);
+                printstyled("┌-------Applied rule $(IDENTIFIERS[i]) on ")
                 printstyled(string(problem); color = :light_red)
                 for ss in split(s, '\n')
-                    printstyled("\n| ";); printstyled(ss;bold=true)
+                    printstyled("\n| "); printstyled(ss; bold = true)
                 end
-                printstyled("\n└-------with result: ";)
+                printstyled("\n└-------with result: ")
                 printstyled(string(result), "\n"; color = :light_blue)
             end
             in(IDENTIFIERS[i], SILENCE[]) && pop!(SILENCE[])
@@ -49,13 +63,13 @@ end
 
 # """
 # ins = inverse not simplified
-# 
+#
 # This function creates a term with negative power that doesnt simplify
 # automatically to a division, like would happen with the ^ function
 # ```
 # julia> SymbolicIntegration.ins(Symbolics.unwrap(x))
 # x^-1
-# 
+#
 # julia> SymbolicIntegration.ins(Symbolics.unwrap(x^3))
 # x^-3
 # ```
@@ -79,18 +93,20 @@ if it finds another operation continue the recursion in the arguments. (for case
 
 `visited` accumulates integrals already rewritten on the *current* linear
 chain so multi-rule cycles (which `apply_rule`'s single-step identity
-check cannot detect) terminate. Sibling subtrees start with a fresh set.
+check cannot detect) terminate. Each sibling subtree gets a copy of the
+ancestor set, so an integral reappearing among its own descendants is
+caught while identical integrals in sibling positions stay independent.
 """
 # TODO add threaded for speed?
-function repeated_prewalk(expr; visited::Set=Set())
+function repeated_prewalk(expr; visited::Set = Set())
     !iscall(expr) && return expr # termination condition
 
-    if operation(expr)===∫
+    if operation(expr) === ∫
         if expr in visited
             return expr
         end
         push!(visited, expr)
-        (new_expr,success) = apply_rule(expr)
+        (new_expr, success) = apply_rule(expr)
         # # r1 and r2 are needed bc of neim problem
         # if !success
         #     r2 = @rule ∫((~n)/*(~~d),~x) => ∫(~n*prod([ins(el) for el in ~~d]),~x)
@@ -119,15 +135,15 @@ function repeated_prewalk(expr; visited::Set=Set())
         if success
             # cannot directly return new_expr because even if a rule
             # is applied the result could still contain integrals
-            return repeated_prewalk(new_expr; visited=visited)
+            return repeated_prewalk(new_expr; visited = visited)
         else
             # TODO Can this be a bad idea sometimes?
-            simplified_expr = simplify(expr, expand=true)
+            simplified_expr = simplify(expr, expand = true)
             if simplified_expr !== expr
                 VERBOSE[] && println("integration of ", expr, " failed, trying with the expanded version:\n", simplified_expr)
-                (new_expr,success) = apply_rule(simplified_expr)
-                if !success
-                    return new_expr
+                (new_expr, success) = apply_rule(simplified_expr)
+                if success
+                    return repeated_prewalk(new_expr; visited = visited)
                 end
             end
             return new_expr
@@ -135,17 +151,17 @@ function repeated_prewalk(expr; visited::Set=Set())
     end
 
     expr = maketerm(
-        typeof(expr), 
-        operation(expr), 
-        map(repeated_prewalk, arguments(expr)), 
+        typeof(expr),
+        operation(expr),
+        map(arg -> repeated_prewalk(arg; visited = copy(visited)), arguments(expr)),
         metadata(expr)
     )
 
     return expr
 end
 
-function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool=false, verbose::Bool=false, kwargs...)
+function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     return ScopedValues.with(VERBOSE => verbose, USE_GAMMA => use_gamma, SILENCE => String[]) do
-        repeated_prewalk(∫(integrand,int_var))
+        repeated_prewalk(∫(integrand, int_var))
     end
 end
