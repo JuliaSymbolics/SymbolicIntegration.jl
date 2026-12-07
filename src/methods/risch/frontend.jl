@@ -386,9 +386,11 @@ function subst_tangent_primitive(terms, subs, D)
     BD = BaseDerivation(D)
     isconst_coefficient(c) = isconstant(c, BD)
     rational(c) = c isa Nemo.QQFieldElem ? c : constantize(c, BD)
-    function log_abs_cos(k)
+    # Twice the logarithm: halving it in floating point would round a subnormal tan^2,
+    # so the half goes into the exact coefficient.
+    function twice_log_abs_cos(k)
         u = tan(k * angle)
-        return ifelse(abs(u) < 1, -log1p(u^2) / 2, log(abs(cos(k * angle))))
+        return ifelse(abs(u) < 1, -log1p(u^2), 2 * log(abs(cos(k * angle))))
     end
     # Taylor coefficients at θ = 0 of θ and of θ^2.
     first_order = Nemo.QQFieldElem[]
@@ -414,8 +416,8 @@ function subst_tangent_primitive(terms, subs, D)
                 throw(NotImplementedError("commensurate tangent logarithm has variable coefficients"))
             k = tangent_log_multiple(p)
             if k !== nothing
-                c = subst_tower(term.coeff, subs)
-                result += c * log_abs_cos(k)
+                c = subst_tower(term.coeff, subs) * (1 // 2)
+                result += c * twice_log_abs_cos(k)
                 push!(second_order, -k^2 * rational(term.coeff) // 2)
             end
             chart_residue += degree(p) * term.coeff
@@ -450,7 +452,7 @@ function subst_tangent_primitive(terms, subs, D)
     end
     # Cancelling the common cosine powers before substitution removes chart poles.
     if !iszero(chart_residue)
-        result -= subst_tower(chart_residue, subs) * log_abs_cos(1)
+        result -= subst_tower(chart_residue, subs) * (1 // 2) * twice_log_abs_cos(1)
         push!(second_order, rational(chart_residue) // 2)
     end
     # Terms that cancel at θ = 0 or θ = π / 2period lose the primitive's digits there.

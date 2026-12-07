@@ -260,9 +260,10 @@ The evaluated primitive has these floating-point limits:
 - cancellation between terms at angles other than the two above is not detected,
   and with large coefficients it can lose every digit of an increment, as for
   `10^16 * (cos(x) + 3cos(3x))` near `x = π / 2`;
-- a squared sine or tangent below the range of the float type evaluates to zero
-  before the coefficient scales it. In `Float16`, the primitive of
-  `10000 * (sin(x) + sin(2x))` is zero at `x = Float16(1e-4)`.
+- a squared sine or tangent in the subnormal range of the float type keeps fewer
+  digits, and below that range evaluates to zero, before the coefficient scales
+  it. In `Float16`, the primitive of `10000 * (sin(x) + sin(2x))` is zero at
+  `x = Float16(1e-4)`.
 
 Arguments are not combined when the integrand also contains exponential or
 hyperbolic functions, and exponentials with related arguments, such as

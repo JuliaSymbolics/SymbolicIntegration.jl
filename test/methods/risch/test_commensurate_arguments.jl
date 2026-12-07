@@ -269,6 +269,24 @@ end
     @test abs(at(b) - at(a) - increment) <= 2 * eps(Float16(max(abs(at(a)), abs(at(b)))))
 end
 
+# The squared sines and tangents at these points are subnormal in Float16.
+@testset "[Risch] Commensurate primitives with subnormal Float16 squares" begin
+    @variables x
+    lc(t) = log(abs(cos(t)))
+    cases = (
+        (100 * cos(x) * tan(-x / 2), t -> 100 * (cos(t) - 1 - 2lc(t / 2)), Float16(0.0017604827880859375)),
+        (100 * (tan(x) + tan(2x)), t -> -100lc(t) - 50lc(2t), Float16(0.001220703125)),
+    )
+    for (integrand, reference, point) in cases
+        @testset "$integrand" begin
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            at = Symbolics.build_function(result, x; expression = Val(false))
+            expected = setprecision(() -> reference(big(point)), BigFloat, 512)
+            @test abs(at(point) - at(zero(point)) - expected) <= 2 * eps(Float16(expected))
+        end
+    end
+end
+
 @testset "[Risch] Commensurate exponentials stay unsupported" begin
     @variables x
     integrands = (
