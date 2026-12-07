@@ -467,16 +467,16 @@ function analyze_expr(
     if i !== nothing
         return vars[i]
     end
+    if op == atan && length(arguments(f)) == 2
+        u, v = arguments(f)
+        v = SymbolicUtils.unwrap_const(v)
+        v isa Number && isone(v) || has_unary_atan_derivative(u, v, funs[1]) ||
+            throw(NotImplementedError("integrand contains unsupported two-argument atan"))
+    end
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
-    # `atan(u, 1)` is `atan(u)`; any other second operand needs a proof.
-    v = op == atan && length(arguments(f)) == 2 ? SymbolicUtils.unwrap_const(arguments(f)[2]) : 1
-    needs_proof = !(v isa Number && isone(v))
-    unsupported_atan() = throw(NotImplementedError("integrand contains unsupported two-argument atan"))
-    needs_proof && SymbolicUtils.unwrap_const(a) isa Number && unsupported_atan()
     p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
-    needs_proof && !has_unary_atan_derivative(a, v, funs[1]) && unsupported_atan()
     tname = Symbol(:t, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
@@ -574,6 +574,7 @@ end
 # difference of the two angles, is free of `x`. Nothing is differentiated and
 # nested operands are not analyzed again.
 function has_unary_atan_derivative(u, v, x)
+    SymbolicUtils.unwrap_const(u) isa Number && return false
     atoms = Dict{Any, Int}()
     operand_u, operand_v = map(f -> exact_operand(f, atoms), (u, v))
     _, gs = polynomial_ring(Nemo.QQ, [Symbol(:z, i) for i in 1:length(atoms)])
