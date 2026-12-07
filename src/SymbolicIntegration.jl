@@ -78,10 +78,15 @@ module SymbolicIntegration
             integrate(x, x)
             integrate(exp(x), x, RuleBasedMethod())
             integrate(1 / (x^2 + 1), x, RischMethod())
+            integrate(1 / (1 + 2cos(x)), x, RischMethod())
+            integrate(x * exp(x), x, RischMethod())
+            integrate(log(x)^2, x, RischMethod())
+            integrate(1 / (x^2 + 2), x, RischMethod())
         end
     end
 
     # Export method interface and integrate function
-    export AbstractIntegrationMethod, RischMethod, RuleBasedMethod, integrate, reload_rules
+    export AbstractIntegrationMethod, RischIntegrateMethod, RischMethod, RuleBasedMethod, integrate,
+        reload_rules
 
 end # module
