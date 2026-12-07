@@ -1,5 +1,6 @@
 using Test
 using SymbolicIntegration
+using SymbolicUtils
 using Symbolics
 
 @testset "Exponential quotient on the real line" begin
@@ -390,6 +391,16 @@ end
         F = integrate(integrand, x, args...)
         @test !SymbolicIntegration.contains_int(F)
         Symbolics.build_function(F, x, vars...; expression = Val(false))
+    end
+
+    @testset "Result composes with other expressions, $method" for (method, args) in entry_points
+        F = integrate(x^2 / (2exp(x) - 1), x, args...)
+        @test F isa Num
+        @test SymbolicUtils.symtype(Symbolics.unwrap(F)) === Real
+        G = Symbolics.build_function(F + x, x; expression = Val(false))
+        @test G(1.0) - 1 == Symbolics.build_function(F, x; expression = Val(false))(1.0)
+        # No derivative rule is registered; this must not be mistaken for an array expression.
+        @test Symbolics.derivative(F, x) isa Num
     end
 
     cases = (

@@ -145,6 +145,13 @@ function quadratic_euler_primitive(
     return ((u > 0 ? integral(x) - unweighted : zero(W)) + tail) / b
 end
 
+# Not `@register_symbolic`, which would define a method for every mix of symbolic and
+# numeric arguments. The rule-based frontend rebuilds terms, so these must be defined.
+SymbolicUtils.promote_symtype(::typeof(quadratic_euler_primitive), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_euler_primitive), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+
 function quadratic_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     eq(m, 2) && eq(n, 1) || return nothing
     value = SymbolicUtils.unwrap_const(base)
@@ -163,9 +170,7 @@ function quadratic_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
         ratio isa Real && isfinite(ratio) && ratio < 0 || return nothing
     end
 
-    return SymbolicUtils.term(
-        quadratic_euler_primitive, x, weighted, base, a, b, c, d, e, f, g; type = Real
-    )
+    return SymbolicUtils.term(quadratic_euler_primitive, x, weighted, base, a, b, c, d, e, f, g)
 end
 
 using FresnelIntegrals: FresnelIntegrals
