@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using SymbolicUtils: @syms
 
 @testset "Quadratic logarithm domain" begin
     @variables x a
@@ -154,5 +155,47 @@ end
                 @test isequal(result, log(q) / (b * n))
             end
         end
+    end
+end
+
+@testset "Affine reciprocal logarithm domain" begin
+    @variables x a b
+    # (integrand, parameter values, pole, primitive `log(abs(affine)) * scale`)
+    cases = (
+        (1 / (x + 1), (0, 1), -1, v -> log(abs(v + 1))),
+        (1 / (1 - x), (0, 1), 1, v -> -log(abs(1 - v))),
+        (3 / (2x + 3), (0, 1), -3 // 2, v -> 3 * log(abs(2v + 3)) / 2),
+        (1 / (a + b * x), (2, 5), -2 // 5, v -> log(abs(2 + 5v)) / 5),
+        (1 / (a + b * x), (-2, -5), -2 // 5, v -> -log(abs(-2 - 5v)) / 5),
+        (1 / (x + a / b), (2, 1), -2, v -> log(abs(v + 2))),
+        (1 / (a * (x + b)), (2, 5), -5, v -> log(abs(v + 5)) / 2),
+    )
+    for (integrand, parameters, pole, primitive) in cases, method in (nothing, RuleBasedMethod())
+        result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x, a, b; expression = Val(false), nanmath)
+            df = Symbolics.build_function(derivative, x, a, b; expression = Val(false), nanmath)
+            expected = Symbolics.build_function(integrand, x, a, b; expression = Val(false))
+            for T in (Float64, BigFloat), offset in (-3, -1 // 2, 1 // 2, 3)
+                point = (T(pole + offset), T.(parameters)...)
+                @test f(point...) ≈ primitive(point[1])
+                @test df(point...) ≈ expected(point...)
+            end
+        end
+    end
+end
+
+@testset "Complex affine reciprocal keeps the complex logarithm" begin
+    @syms z::Complex{Real} w::Number t::Real
+    for (integrand, variable) in (
+            (1 / (1 + z), z),
+            (1 / (1 + w), w),
+            (1 / (t + im), t),
+            (1 / (1 + im * t), t),
+        )
+        result = SymbolicIntegration.integrate_rule_based(integrand, variable)
+        @test !SymbolicIntegration.contains_op(abs, result)
+        @test SymbolicIntegration.contains_op(log, result)
     end
 end
