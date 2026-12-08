@@ -39,7 +39,7 @@ end
 function contains_op(op, expr)
     expr = SymbolicUtils.unwrap(expr)
     if iscall(expr)
-        if nameof(operation(expr)) === nameof(op)
+        if operation(expr) === op
             return true
         end
         return any(contains_op(op, a) for a in arguments(expr))
