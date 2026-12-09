@@ -164,6 +164,49 @@ setting of `use_algebraic_closure`.
 integrate(x * sqrt(1 + 3x), x, RischMethod())
 ```
 
+For a cosine of a single square root with rational affine coefficients,
+`RischMethod` sends the transformed integrand to the full Risch solver.
+For products using the powers `1//2` and `3//2` of the same affine
+radicand, the slope and intercept may be rational numbers or individual
+symbols. The transformed integrand must be a polynomial in the new
+variable of degree at most six. In the symbolic-coefficient fallback,
+explicit integer powers in the input must have exponents between zero and
+six, including powers of coefficient symbols. A symbolic slope that is
+zero at evaluation gives a constant radicand and an ordinary polynomial
+integral in `x`. For radicals times a polynomial cofactor, evaluating at
+a negative radicand throws a `DomainError`, including a negative
+intercept at zero slope.
+
+A literal zero slope is unsupported because Symbolics reduces the
+radicand to a constant. With a zero intercept, write the radicals as
+`sqrt(b*x)` or `sqrt(b*x)^3`: Symbolics can distribute a power such as
+`(b*x)^(3//2)` over the product, and that form is declined.
+
+```julia
+@variables x a b A B
+integrate(cos(sqrt(x)), x, RischMethod())
+integrate((a + b*x)^(3//2) * (A + B*x), x, RischMethod())
+```
+
+These results retain their exact formulas for evaluation with extra
+precision at numeric arguments. This keeps the trigonometric phase
+accurate at large arguments and avoids intermediate overflow in the
+polynomial case. Irrational arguments such as `π` are enclosed at the
+working precision, so a radicand that is negative at that precision
+raises a `DomainError`. Only when the enclosure cannot decide the sign of
+a radicand or cancel a result are irrational arguments rounded to the
+result type, `BigFloat` if any argument is one and `Float64` otherwise.
+Symbolics can differentiate the result with respect to the integration
+variable.
+
+Evaluation happens in the working precision of the supplied values, and the
+domain check refuses a negative radicand only when it can decide the sign
+there. It does not certify cancellation among Float64-rounded copies of an
+irrational constant, such as `A = -Float64(π)` with `B = π`, which evaluates as
+`-Float64(π) + π == 0.0`. It also does not detect a radicand that is negative
+only below the working precision, such as an exact rational that approximates
+`π` from below to 128 bits, with `x = π`.
+
 When any denominator is even, use the antiderivative on real intervals with
 `a*x + b > 0`. With only odd denominators, powers are interpreted using the
 real odd root, including where `a*x + b < 0`. These formulas are valid on

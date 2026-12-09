@@ -714,18 +714,25 @@ end
 
 struct AlgebraicNumbersInvolved <: Exception end
 
-function collect_radicals!(radicals, f, x)
+function collect_radicals!(radicals, f, x, extended::Bool = false)
     f = unwrap_const(f)
     f isa Union{Integer, Rational} && return isfinite(f)
     isequal(f, x) && return true
+    extended && f isa typeof(x) && SymbolicUtils.issym(f) && return true
     iscall(f) || return false
     op, args = operation(f), arguments(f)
+    if extended && op === cos
+        return collect_radicals!(radicals, only(args), x, extended)
+    end
     if op in (+, *, /)
-        return all(arg -> collect_radicals!(radicals, arg, x), args)
+        return all(arg -> collect_radicals!(radicals, arg, x, extended), args)
     end
     exponent = if op === (^)
         value = unwrap_const(args[2])
-        value isa Integer && return collect_radicals!(radicals, args[1], x)
+        if value isa Integer
+            extended && !(0 <= value <= 6) && return false
+            return collect_radicals!(radicals, args[1], x, extended)
+        end
         value
     elseif op === sqrt
         1 // 2
@@ -737,7 +744,7 @@ function collect_radicals!(radicals, f, x)
     radicals === nothing && return false
     exponent isa Rational && isfinite(exponent) || return false
     base = args[1]
-    collect_radicals!(nothing, base, x) || return false
+    collect_radicals!(nothing, base, x, extended) || return false
     radicals[f] = (base, exponent)
     return true
 end
@@ -758,21 +765,31 @@ function find_radicals(f, x)
     return f, radicals
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer)
-    found = find_radicals(f, x)
-    found === nothing && return nothing
-    f, radicals = found
+function linear_radical_change(f, x, extended::Bool = false)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x, extended) && !isempty(radicals) || return nothing
     radicand, _ = first(values(radicals))
     affine = Symbolics.linear_expansion(radicand, x)
     slope, intercept, linear = affine
     a, b = unwrap_const(slope), unwrap_const(intercept)
-    linear && a isa Union{Integer, Rational} && b isa Union{Integer, Rational} || return nothing
-    isfinite(a) && isfinite(b) && !iszero(a) || return nothing
+    linear && is_affine_coefficient(a, extended) && is_affine_coefficient(b, extended) || return nothing
+    a isa Union{Integer, Rational} && iszero(a) && return nothing
 
     q = foldl(lcm, (denominator(exponent) for (_, exponent) in values(radicals)))
     q <= typemax(Int) || return nothing
+    extended && q != 2 && return nothing
     q = Int(q)
-    a, b = Rational{BigInt}(a), Rational{BigInt}(b)
+    a = a isa Union{Integer, Rational} ? Rational{BigInt}(a) : a
+    b = b isa Union{Integer, Rational} ? Rational{BigInt}(b) : b
     # The substitution is simultaneous, so x can also name the new variable.
     replacements = Dict(x => (x^q - b) / a)
     for (radical, (base, exponent)) in radicals
@@ -784,8 +801,6 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
         replacements[radical] = x^Int(power)
     end
     transformed = substitute(f, replacements; fold = Val(true)) * (q / a) * x^(q - 1)
-    _, u = polynomial_ring(Nemo.QQ, :u)
-    rational = transform_symtree_to_mpoly(unwrap_const(transformed), [x], [u]) // one(u)
 
     root = if q == 2
         sqrt(radicand)
@@ -796,8 +811,174 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
     else
         radicand^(1 // q)
     end
+    return (; original = f, transformed, radicand, root, slope = a, intercept = b, radicals)
+end
+
+function is_affine_coefficient(coefficient, extended)
+    return coefficient isa Union{Integer, Rational} ? isfinite(coefficient) :
+        extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
+end
+
+function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+    change = linear_radical_change(f, x)
+    change === nothing && return nothing
+    _, u = polynomial_ring(Nemo.QQ, :u)
+    rational = transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
     integral = IntegrateRationalFunction(rational; max_residue_degree)
-    return subst_tower(integral, [root]; real_logs = true)
+    return subst_tower(integral, [change.root]; real_logs = true)
+end
+
+function integrate_radical_polynomial(f, x)
+    monomials, constant = Symbolics.polynomial_coeffs(f, [x])
+    any(isequal(x), Symbolics.get_variables(constant)) && return nothing
+    result = unwrap_const(constant) * x
+    for (monomial, coefficient) in monomials
+        degree = if isequal(unwrap_const(monomial), 1)
+            0
+        elseif isequal(monomial, x)
+            1
+        else
+            iscall(monomial) && operation(monomial) === (^) || return nothing
+            unwrap_const(arguments(monomial)[2])
+        end
+        degree isa Integer && 0 <= degree <= 6 || return nothing
+        result += coefficient * x^(degree + 1) / (degree + 1)
+    end
+    return result
+end
+
+function integrate_full_linear_radicals(f, x; useQQBar)
+    change = linear_radical_change(f, x, true)
+    change === nothing && return nothing
+    (; original, transformed, radicand, root, slope, intercept, radicals) = change
+    variables = [x; [v for v in Symbolics.get_variables(original) if !isequal(v, x)]]
+    trigonometric = operation(original) === cos
+    zero_slope = nothing
+    slope_index = findfirst(isequal(slope), variables)
+
+    result = if trigonometric
+        length(variables) == 1 && haskey(radicals, only(arguments(original))) || return nothing
+        only(values(radicals))[2] == 1 // 2 || return nothing
+        integral = integrate_risch(transformed, x; useQQBar)
+        contains_int(integral) && return nothing
+        AffineRadicalResult(variables, integral, nothing, nothing, radicand, root, true, operation(original)(x))
+    else
+        length(variables) > 1 || return nothing
+        all(((_, p),) -> p in (1 // 2, 3 // 2), values(radicals)) || return nothing
+        contains_op(cos, original) && return nothing
+        if slope_index !== nothing
+            # Keep a constant root symbolic until numeric evaluation chooses the precision.
+            constant_root = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:radical); type = Real)
+            replacements = Dict(radical => constant_root^Int(2p) for (radical, (_, p)) in radicals)
+            replacements[slope] = zero(x)
+            zero_slope = integrate_radical_polynomial(
+                substitute(original, replacements; fold = Val(false)), x
+            )
+            zero_slope === nothing && return nothing
+            constant_base = isequal(intercept, slope) ? 0 : intercept
+            constant_root_value = SymbolicUtils.term(sqrt, constant_base; type = Real, shape = SymbolicUtils.shape(x))
+            zero_slope = substitute(zero_slope, Dict(constant_root => constant_root_value); fold = Val(false))
+        end
+        integral = integrate_radical_polynomial(transformed, x)
+        integral === nothing && return nothing
+        formula = substitute(integral, Dict(x => root); fold = Val(false))
+        AffineRadicalResult(variables, formula, zero_slope, slope_index, radicand, root, false, original)
+    end
+    return SymbolicUtils.term(result, variables...; type = Real, shape = SymbolicUtils.shape(x))
+end
+
+struct AffineRadicalResult{S} <: Function
+    variables::Vector{S}
+    formula::S
+    zero_slope::Union{Nothing, S}
+    slope_index::Union{Nothing, Int}
+    radicand::S
+    # Simplification can remove every radical from a formula, so the domain check needs its own root.
+    root::S
+    formula_in_root::Bool
+    integrand::Union{Nothing, S}
+end
+
+SymbolicUtils.promote_symtype(::AffineRadicalResult, Ts...) = Real
+SymbolicUtils.promote_shape(::AffineRadicalResult, ::SymbolicUtils.ShapeT...) = SymbolicUtils.ShapeVecT()
+
+Base.show(io::IO, p::AffineRadicalResult) = print(io, "AffineRadicalResult")
+
+function evaluate_radical_result(expr, values, field)
+    expr = unwrap_const(expr)
+    expr isa Real && return field(expr)
+    SymbolicUtils.issym(expr) && return values[expr]
+    op, args = operation(expr), arguments(expr)
+    if op === (^)
+        base = evaluate_radical_result(args[1], values, field)
+        exponent = unwrap_const(args[2])
+        return exponent isa Integer ? base^exponent : radical_sqrt(base)^numerator(exponent)
+    end
+    inputs = map(arg -> evaluate_radical_result(arg, values, field), args)
+    return op === sqrt ? radical_sqrt(only(inputs)) : op(inputs...)
+end
+
+function radical_sqrt(value::Nemo.ArbFieldElem)
+    Nemo.is_negative(value) && throw(DomainError(value))
+    return sqrt(value; check = false)
+end
+
+function radical_sqrt(value::Nemo.QQBarFieldElem)
+    value < 0 && throw(DomainError(value))
+    return sqrt(value)
+end
+
+function (p::AffineRadicalResult)(args::Real...)
+    T = any(x -> x isa BigFloat, args) ? BigFloat : Float64
+    formula = p.slope_index !== nothing && iszero(args[p.slope_index]) ? p.zero_slope : p.formula
+    all(isfinite, args) || return T(NaN)
+    bits = precision(T)
+    work_bits = bits + 32
+    exact_field = algebraic_closure(Nemo.QQ)
+    # Irrationals have no exact form; when an exact result is needed, evaluate them as rounded `T` values.
+    rounded() = p(map(x -> x isa AbstractIrrational ? T(x) : x, args)...)
+    function exact_values(expr)
+        names = Symbolics.get_variables(expr)
+        pairs = [(v, x) for (v, x) in zip(p.variables, args) if any(isequal(v), names)]
+        any(((_, x),) -> x isa AbstractIrrational, pairs) && return nothing
+        return Dict(v => exact_field(Rational{BigInt}(x)) for (v, x) in pairs)
+    end
+    while true
+        field = Nemo.ArbField(work_bits)
+        values = Dict(zip(p.variables, field.(args)))
+        root = evaluate_radical_result(p.root, values, field)
+        if !isfinite(root)
+            exact_root = exact_values(p.root)
+            exact_root === nothing && return rounded()
+            root = field(evaluate_radical_result(p.root, exact_root, exact_field))
+        end
+        # Keep the root in the enclosure so rounding cannot lose the trigonometric phase.
+        p.formula_in_root && (values[first(p.variables)] = root)
+        value = evaluate_radical_result(formula, values, field)
+        if isfinite(value) && (iszero(value) || Nemo.accuracy_bits(value) >= bits + 8)
+            return T(value)
+        end
+        if !p.formula_in_root
+            # Exact algebraic evaluation also resolves cancellation to zero.
+            exact_formula = exact_values(formula)
+            if exact_formula === nothing
+                # A certified but imprecise radicand improves with working precision; anything else is rounded.
+                radicand = evaluate_radical_result(p.radicand, values, field)
+                Nemo.is_positive(radicand) && Nemo.accuracy_bits(radicand) < bits + 8 || return rounded()
+                work_bits *= 2
+                continue
+            end
+            return T(field(evaluate_radical_result(formula, exact_formula, exact_field)))
+        end
+        work_bits *= 2
+    end
+    return
+end
+
+Symbolics.@register_derivative (p::AffineRadicalResult)(args...) i begin
+    i == 1 && p.integrand !== nothing || return nothing
+    derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, p.radicand, p.root, p.formula_in_root, nothing)
+    return SymbolicUtils.term(derivative, args...; type = Real, shape = SymbolicUtils.shape(first(p.variables)))
 end
 
 algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
@@ -1057,6 +1238,9 @@ function integrate_risch(
             result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             if result === nothing && iscall(f) && operation(f) in (*, /)
                 result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            end
+            if result === nothing
+                result = integrate_full_linear_radicals(f, x; useQQBar)
             end
             if result === nothing
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
