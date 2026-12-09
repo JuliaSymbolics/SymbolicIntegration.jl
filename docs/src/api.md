@@ -16,6 +16,7 @@ integrate
 unevaluated_integral
 RischMethod
 RuleBasedMethod
+RischIntegrateMethod
 reload_rules
 ```
 

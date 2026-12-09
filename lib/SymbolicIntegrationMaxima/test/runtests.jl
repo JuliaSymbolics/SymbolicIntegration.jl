@@ -198,9 +198,9 @@ end
 
 @variables x a b c d e f g h k m n p t z A B C D I L
 
-include("extract_result.jl")
-
 @testset "SymbolicIntegrationMaxima.jl" begin
+    include("extract_result.jl")
+
     if TEST_GROUP == "all" || TEST_GROUP == "basic"
         @testset "Maxima availability" begin
             @test maxima_available()
@@ -216,6 +216,18 @@ include("extract_result.jl")
             status_output = IOBuffer()
             @test maxima_status(MaximaMethod(); io = status_output)
             @test occursin("Maxima", String(take!(status_output)))
+        end
+
+        @testset "Maxima batch errors" begin
+            for (expr, kind) in (("1/0", :evaluation), ("1 + * 2", :syntax))
+                err = try
+                    maxima_call(expr)
+                catch caught
+                    caught
+                end
+                @test err isa MaximaError
+                @test err.kind === kind
+            end
         end
 
         @testset "Symbolics to Maxima serialization" begin
@@ -241,6 +253,17 @@ include("extract_result.jl")
             radical_text = to_maxima(z * ((z - 1)^(1 // 3)))
             @test occursin("z", radical_text)
             @test occursin("((-1+z)^(1/3))", radical_text)
+        end
+
+        @testset "Complex coefficient roundtrip" begin
+            expr = from_maxima("%i * expintegral_ei(%i * x)", [x])
+            @test !occursin("im", to_maxima(expr))
+
+            constant_source = "%i * expintegral_ei(%i)"
+            constant_expr = from_maxima(constant_source, [])
+            @test isequal(maxima_simplify(constant_expr), constant_expr)
+            @test maxima_call("ratsimp(($(to_maxima(constant_expr))) - ($constant_source))") == "0"
+            @test maxima_call("ratsimp(($(to_maxima(im))) - %i)") == "0"
         end
 
         @testset "Maxima parser errors" begin

@@ -50,6 +50,8 @@ const RESULT_END = "__SYMBOLIC_INTEGRATION_MAXIMA_RESULT_END__"
 const QUESTION_START = "__SYMBOLIC_INTEGRATION_MAXIMA_QUESTION_START__"
 const QUESTION_END = "__SYMBOLIC_INTEGRATION_MAXIMA_QUESTION_END__"
 const ASSUMPTION_ABORT = "__SYMBOLIC_INTEGRATION_MAXIMA_ASSUMPTION_REQUIRED__"
+const MAXIMA_INPUT_PROMPTS = raw"(?:\(%i[0-9]+\)[ \t]*)*"
+const MAXIMA_DIAGNOSTIC_PREFIX = raw"^[ \t]*" * MAXIMA_INPUT_PROMPTS
 
 const MAXIMA_PLACEHOLDER_FUNCTIONS = (
     :gamma_incomplete, :gamma_incomplete_lower, :gamma_incomplete_regularized,
@@ -357,7 +359,9 @@ The extracted one-line Maxima result as a `String`.
 # Throws
 
 `MaximaError` when Maxima cannot be started, times out, requests an unsupported
-assumption, or reports an evaluation/protocol error.
+assumption, or reports a syntax, evaluation, or protocol error. When result
+extraction fails, recognized diagnostics on stdout take precedence over stderr.
+Syntax, evaluation, and protocol error messages include both streams.
 
 # Examples
 
@@ -427,30 +431,36 @@ function maxima_call(expr::AbstractString; command::AbstractString = "maxima", t
         throw(MaximaError(message, :process))
     end
 
-    return extract_result(stdout_text, expr)
+    return extract_result(stdout_text, expr, stderr_text)
 end
 
-function extract_result(output::AbstractString, expr::AbstractString)
-    pattern = Regex("^(?:\\(%i[0-9]+\\)[ \\t]*)*$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
+function extract_result(output::AbstractString, expr::AbstractString, stderr_text::AbstractString = "")
+    pattern = Regex("^$(MAXIMA_INPUT_PROMPTS)$(RESULT_START)\\s*\\n(.*?)\\n$(RESULT_END)\\s*\$", "ms")
     matches = collect(eachmatch(pattern, output))
     if isempty(matches)
-        maxima_requested_assumption(output) && throw_assumption_error(output, expr)
-        if occursin("incorrect syntax", output)
-            message = "Maxima rejected the generated syntax for: $(expr)\n$(output)"
-            throw(MaximaError(message, :syntax))
+        diagnostics = isempty(stderr_text) ? output : string(output, '\n', stderr_text)
+        for (stream, fallback) in ((output, stderr_text), (stderr_text, output))
+            maxima_requested_assumption(stream) && throw_assumption_error(stream, expr, fallback)
+            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(?:(?:/[^\r\n]*|(?:[A-Za-z]:)?[^:\r\n]+):[0-9]+:[0-9]+:)?incorrect syntax:", "m"), stream)
+                message = "Maxima rejected the generated syntax for: $(expr)\n$(diagnostics)"
+                throw(MaximaError(message, :syntax))
+            end
+            if occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"-- an error\.", "m"), stream)
+                throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(diagnostics)", :evaluation))
+            end
         end
-        if occursin(" -- an error", output)
-            throw(MaximaError("Maxima failed while evaluating: $(expr)\n$(output)", :evaluation))
-        end
-        message = "Could not find the result marker in Maxima output for: $(expr)\n$(output)"
+        message = "Could not find the result marker in Maxima output for: $(expr)\n$(diagnostics)"
         throw(MaximaError(message, :protocol))
     end
     match_result = last(matches)
     return strip(match_result.captures[1])
 end
 
-function throw_assumption_error(output::AbstractString, expr::AbstractString)
+function throw_assumption_error(output::AbstractString, expr::AbstractString, fallback::AbstractString = "")
     questions = maxima_questions(output)
+    if isempty(questions) && !isempty(fallback)
+        questions = maxima_questions(fallback)
+    end
     detail = isempty(questions) ? "" : "\nMaxima asked:\n  " * join(questions, "\n  ")
     message = "Maxima requires additional assumptions while evaluating: $(expr)$(detail)"
     throw(MaximaError(message, :assumption))
@@ -458,30 +468,26 @@ end
 
 function maxima_questions(output::AbstractString)
     questions = String[]
-    pattern = Regex("$(QUESTION_START)\\s*\\n(.*?)\\n$(QUESTION_END)", "ms")
+    start = MAXIMA_DIAGNOSTIC_PREFIX * QUESTION_START * raw"[ \t]*\r?\n"
+    stop = MAXIMA_DIAGNOSTIC_PREFIX * QUESTION_END * raw"[ \t]*\r?$"
+    pattern = Regex(start * raw"(.*?)\r?\n" * stop, "ms")
     for match_result in eachmatch(pattern, output)
         text = join(split(strip(match_result.captures[1])), " ")
         isempty(text) || push!(questions, text)
     end
 
     isempty(questions) || return unique(questions)
-    for line in eachline(IOBuffer(output))
-        text = strip(line)
-        startswith(text, "Is ") && endswith(text, "?") && push!(questions, text)
+    pattern = Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(Is [^\r\n]*\?)[ \t]*\r?$", "m")
+    for match_result in eachmatch(pattern, output)
+        push!(questions, match_result.captures[1])
     end
     return unique(questions)
 end
 
 function maxima_requested_assumption(output::AbstractString)
-    return maxima_intercepted_assumption(output) ||
-        occursin("Acceptable answers are", output) ||
-        occursin("RETRIEVE: End of file encountered", output) ||
-        (
-        occursin("printf(true", output) &&
-            occursin(RESULT_START, output) &&
-            !occursin("incorrect syntax", output) &&
-            !occursin(" -- an error", output)
-    )
+    marker_line = Regex("$(MAXIMA_DIAGNOSTIC_PREFIX)(?:$(QUESTION_START)|$(ASSUMPTION_ABORT))" * raw"[ \t]*\r?$", "m")
+    return occursin(marker_line, output) ||
+        occursin(Regex(MAXIMA_DIAGNOSTIC_PREFIX * raw"(?:Acceptable answers are|RETRIEVE: End of file encountered)\b", "m"), output)
 end
 
 function maxima_intercepted_assumption(output::AbstractString)
@@ -527,6 +533,7 @@ to_maxima(expr::Irrational{:γ}) = "%gamma"
 to_maxima(expr::Irrational{:φ}) = "%phi"
 to_maxima(expr::Irrational{:catalan}) = "%catalan"
 to_maxima(expr::Complex) = "($(to_maxima(real(expr)))+$(to_maxima(imag(expr)))*%i)"
+to_maxima(expr::Complex{Bool}) = to_maxima(Complex{Int}(expr))
 
 function to_maxima(expr)
     if SymbolicUtils.iscall(expr)
@@ -534,6 +541,9 @@ function to_maxima(expr)
         args = SymbolicUtils.arguments(expr)
         return maxima_call_syntax(op, args)
     end
+
+    constant = SymbolicUtils.unwrap_const(expr)
+    constant isa Complex && return to_maxima(constant)
 
     try
         literal = Symbolics.value(Symbolics.wrap(expr))

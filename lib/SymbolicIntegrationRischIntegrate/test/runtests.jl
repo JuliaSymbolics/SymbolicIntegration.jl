@@ -1,9 +1,13 @@
 using Test
 import SpecialFunctions
-using SymbolicIntegration
-using SymbolicIntegrationRischIntegrate
+using SymbolicIntegration: AbstractIntegrationMethod, integrate, unevaluated_integral
+import SymbolicIntegrationRischIntegrate
 using SymbolicUtils
 using Symbolics
+
+# The parent package also exports RischIntegrateMethod, for the RischIntegrate.jl
+# extension. These tests exercise the vendored backend.
+const RischIntegrateMethod = SymbolicIntegrationRischIntegrate.RischIntegrateMethod
 
 # Numeric evaluation of a SymbolicUtils term by walking the term tree and
 # calling each operation as the Julia function it is. This is independent

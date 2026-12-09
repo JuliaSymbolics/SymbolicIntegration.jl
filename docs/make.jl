@@ -1,4 +1,5 @@
-using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, SymbolicIntegrationRischIntegrate, Symbolics
+using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, Symbolics
+import SymbolicIntegrationRischIntegrate
 
 makedocs(
     sitename = "SymbolicIntegration.jl",
@@ -23,6 +24,7 @@ makedocs(
             "methods/rulebased.md",
             "methods/risch.md",
             "methods/maxima.md",
+            "methods/rischintegrate.md",
         ],
         "API Reference" => "api.md",
     ],
