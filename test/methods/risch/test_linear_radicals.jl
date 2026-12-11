@@ -44,7 +44,7 @@
         ((name, integrand, expected_power, (0.0, 1.0, 4.0), -1.25) for (name, integrand) in power_cases)...,
     )
     unsupported = (
-        sqrt(1 + x^2), sqrt(1 + x) + cbrt(2 + x), exp(sqrt(x)), sqrt(exp(x)), sqrt(1 + x + y),
+        sqrt(1 + x) + cbrt(2 + x), exp(sqrt(x)), sqrt(exp(x)), sqrt(1 + x + y),
         sqrt(x) * (1 + x)^π,
         sqrt(x) * (1 + x)^y, sqrt(x) * (1 + x)^(1 // 0),
     )

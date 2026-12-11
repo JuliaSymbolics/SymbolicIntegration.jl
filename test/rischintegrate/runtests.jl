@@ -62,7 +62,7 @@ end
     end
 
     @testset "Beyond RischMethod" begin
-        f = 1 / sqrt(x^2 + 1)
+        f = 1 / (x * sqrt(x^2 + 1))
         @test isequal(integrate(f, x, RischMethod()), unevaluated(f))
         @test is_antiderivative(integrate(f, x, method), f)
     end
