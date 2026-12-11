@@ -216,9 +216,62 @@ function rationalize_if_possible(f::PolyRingElem{QQBarFieldElem})
     end
 end
 
-function Eval(t::SumOfLogTerms; real_output::Bool = true)
+function eval_paired_logs(t::SumOfLogTerms, as, QQBar, var, denominator_roots)
+    result = Term[]
+    for a in as
+        u, v = real(a), imag(a)
+        v < 0 && continue
+        p = polynomial(QQBar, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
+        if iszero(v)
+            push!(result, FunctionTerm(log, u, positive_constant_coefficient(p)))
+            continue
+        end
+        A, B = map_coefficients(real, p), map_coefficients(imag, p)
+        iszero(u) || push!(result, FunctionTerm(log, u, A^2 + B^2))
+        # The poles r = c + i*h with residue a are the roots of the squarefree p,
+        # and 2*Re(a*log(x - r)) has the imaginary part -2v*atan((x - c)/h).
+        poles = filter(r -> iszero(p(r)), denominator_roots())
+        length(poles) == degree(p) || throw(AlgorithmFailedError("poles of a residue are incomplete"))
+        for r in poles
+            c, h = real(r), imag(r)
+            push!(result, FunctionTerm(atan, -2v, polynomial(QQBar, [-c / h, inv(h)], var)))
+        end
+    end
+    return result
+end
+
+function distinct_euler_roots(p::PolyRingElem{QQFieldElem})
+    return unique!(roots(algebraic_closure(Nemo.QQ), p))
+end
+
+function rational_norm(p::PolyRingElem{QQBarFieldElem})
+    # The Euler coefficients belong to a single field of degree at most two.
+    conjugate = map_coefficients(p) do c
+        degree(c) == 1 && return c
+        degree(c) == 2 || throw(AlgorithmFailedError("Euler polynomial has a nonquadratic coefficient"))
+        return sum(conjugates(c)) - c
+    end
+    norm = p == conjugate ? p : p * conjugate
+    all(c -> degree(c) == 1, coefficients(norm)) ||
+        throw(AlgorithmFailedError("Euler polynomial has no rational norm"))
+    return map_coefficients(c -> Nemo.QQ(Rational{BigInt}(c)), norm)
+end
+
+function distinct_euler_roots(p::PolyRingElem{QQBarFieldElem})
+    return filter!(r -> iszero(p(r)), distinct_euler_roots(rational_norm(p)))
+end
+
+function Eval(
+        t::SumOfLogTerms; real_output::Bool = true, denominator_roots = nothing
+    )
     var = string(symbols(parent(t.S))[1])
     F = base_ring(t.R)
+    if real_output && denominator_roots !== nothing
+        as = distinct_euler_roots(t.R)
+        length(as) == degree(t.R) || throw(AlgorithmFailedError("Euler residue roots are incomplete"))
+        return eval_paired_logs(t, as, algebraic_closure(Nemo.QQ), var, denominator_roots)
+    end
+
     as = if degree(t.R) == 1
         [-constant_coefficient(t.R) / leading_coefficient(t.R)]
     else
@@ -289,8 +342,11 @@ function Eval(t::SumOfLogTerms; real_output::Bool = true)
     return result
 end
 
+residue_factors(R::PolyRingElem{QQFieldElem}) = factor(R)
+residue_factors(R::PolyRingElem{QQBarFieldElem}) = factor(rational_norm(R))
+
 function check_residue_degree(SL::Vector{<:SumOfLogTerms}, max_degree::Integer)
-    for t in SL, (p, _) in factor(t.R)
+    for t in SL, (p, _) in residue_factors(t.R)
         if degree(p) > max_degree
             throw(
                 NotImplementedError(
@@ -342,7 +398,8 @@ function append_pole_log_terms!(result, A::Nemo.QQPolyRingElem, D::Nemo.QQPolyRi
 end
 
 function IntegrateRationalFunction(
-        f::FracElem{P}; max_residue_degree::Union{Nothing, Integer} = nothing
+        f::FracElem{P}; max_residue_degree::Union{Nothing, Integer} = nothing,
+        denominator_roots = nothing
     ) where {T <: FieldElement, P <: PolyRingElem{T}}
     # See Bronstein's book, Section 2.5, p. 52
     g, h = HermiteReduce(numerator(f), denominator(f))
@@ -365,7 +422,9 @@ function IntegrateRationalFunction(
         end
         SL = IntRationalLogPart(R, D, make_monic = true, symbol = :α)
         max_residue_degree === nothing || check_residue_degree(SL, max_residue_degree)
-        if R isa Nemo.QQPolyRingElem && any(t -> degree(t.R) > 2, SL)
+        if denominator_roots !== nothing
+            result = vcat(result, [Eval(t; denominator_roots) for t in SL]...)
+        elseif R isa Nemo.QQPolyRingElem && any(t -> degree(t.R) > 2, SL)
             append_log_terms!(result, SL, R, D)
         else
             result = vcat(result, [Eval(t) for t in SL]...)

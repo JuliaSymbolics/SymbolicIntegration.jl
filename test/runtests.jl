@@ -127,6 +127,7 @@ end
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_full_linear_radicals.jl")
             include("methods/risch/test_factor_substitution.jl")
+            include("methods/risch/test_paired_residues.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
