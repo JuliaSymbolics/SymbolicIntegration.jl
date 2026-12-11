@@ -65,6 +65,51 @@ function negative_definite_quadratic(a, b, c)
     return c < 0 && b^2 < 4 * a * c
 end
 
+function unwrap_named_constant(v)
+    v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(v))
+    # SymbolicUtils can represent named irrational constants as identity calls.
+    if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+        inner = SymbolicUtils.unwrap_const(only(arguments(v)))
+        (inner === π || inner === ℯ) && return inner
+    end
+    return v
+end
+
+# `(r, k)` with `v == r * prod(k)` exactly, `r` rational and `k` a tuple of π and ℯ.
+function rational_monomial(v)
+    v = unwrap_named_constant(v)
+    (v === π || v === ℯ) && return (one(Rational{BigInt}), (v,))
+    v isa Union{Integer, Rational, AbstractFloat} && isfinite(v) || return nothing
+    return (Rational{BigInt}(v), ())
+end
+
+"""
+    exact_quadratic_log_match(a, b, c, d, e)
+
+Whether `d + e*x` is proven exactly proportional to the derivative of
+`a + b*x + c*x^2`, i.e. `2*c*d == b*e`, when `a`, `b` or `c` is `π` or `ℯ`.
+Each coefficient must be a finite real number or a named constant, and the
+products are compared as a rational multiplier times named constants, so a float
+approximating a named constant never matches it. Returns `true` when `a`, `b` and
+`c` contain no named constant.
+"""
+function exact_quadratic_log_match(a, b, c, d, e)
+    coeffs = map(unwrap_named_constant, (a, b, c, d, e))
+    any(v -> v === π || v === ℯ, coeffs[1:3]) || return true
+    return exact_derivative_proportion(coeffs[2:5]...)
+end
+
+# Whether `2*c*d == b*e` exactly, each a rational multiplier times named constants.
+function exact_derivative_proportion(b, c, d, e)
+    monomials = map(rational_monomial, (b, c, d, e))
+    any(isnothing, monomials) && return false
+    (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
+    left, right = 2 * rc * rd, rb * re
+    iszero(left) && iszero(right) && return true
+    order(k) = sort!(collect(Int, map(v -> v === π ? 1 : 2, k)))
+    return left == right && order((kc..., kd...)) == order((kb..., ke...))
+end
+
 function negative_definite_binomial(a, b, n)
     eq(n, 2) && return negative_definite_quadratic(a, 0, b)
     a, b, n = map(SymbolicUtils.unwrap_const, (a, b, n))
