@@ -27,7 +27,7 @@ file_rules = [
         "1_1_1_1_3",
         :(1 / ((~a) + (~!b) * (~x))) => :(
             !contains_var((~a), (~b), (~x)) ?
-                log((~a) + (~b) * (~x)) ⨸ (~b) : nothing
+                reciprocal_log((~a) + (~b) * (~x)) ⨸ (~b) : nothing
         ),
     )
 

@@ -123,7 +123,9 @@ end
 
 # test all tests in the testfile path. expects it to be
 # an array called `data` of tuples of the form:
-# (integrand, result, integration_var, number)
+# (integrand, result, integration_var, number[, rule_based_result])
+# `rule_based_result` replaces `result` for RuleBasedMethod, which returns
+# `log(abs(u))` for the reciprocal of a real affine `u`.
 function test_from_file(path)
     println("Testing from file: ", relpath(path))
     !isfile(path) && error("Test set file not found: ", relpath(path))
@@ -143,7 +145,8 @@ function test_from_file(path)
 
     for tuple in file_tests
         push!(input_exprs, string(tuple[1]))
-        elapsed_time, result_code = tests_single_integral(tuple[1], tuple[3], tuple[2], RuleBasedMethod())
+        rule_based_result = length(tuple) >= 5 ? tuple[5] : tuple[2]
+        elapsed_time, result_code = tests_single_integral(tuple[1], tuple[3], rule_based_result, RuleBasedMethod())
         push!(result_codes_rb, result_code)
         push!(times_rb, elapsed_time >= 0 ? elapsed_time : 0.0)
         elapsed_time, result_code = tests_single_integral(tuple[1], tuple[3], tuple[2], RischMethod())

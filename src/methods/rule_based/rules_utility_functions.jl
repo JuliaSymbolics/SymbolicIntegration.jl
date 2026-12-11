@@ -58,6 +58,11 @@ end
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
+# Logarithm in the antiderivative of `1 / u` for `u` affine in the integration variable.
+# `log(abs(u))` is real on both sides of the pole but is not an antiderivative for complex
+# `u`, so it requires `u` to be declared real.
+reciprocal_log(u) = SymbolicUtils.symtype(u) <: Real ? log(abs(u)) : log(u)
+
 function negative_definite_quadratic(a, b, c)
     a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
     all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
