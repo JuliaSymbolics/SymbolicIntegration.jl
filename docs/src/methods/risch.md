@@ -256,43 +256,49 @@ powers of the same radicand are also supported. Exact rational exponents
 with denominator one count as integer powers. The substitution determines
 the coefficient field independently of `use_algebraic_closure`.
 
-The radicand must have a positive leading coefficient and no real zero. Its
-center `x₀ = -b/(2a)` must be a `Float64` value, or its vertex height
-`c/a - x₀²` must be at least `x₀²/2^40`, so that rounding the center at 64 bits
-or more stays far below the vertex half-width.
+The radicand must have a positive leading coefficient and no two distinct
+real zeros. Its center `x₀ = -b/(2a)` must be a `Float64` value, or the
+radicand must have no real zero and a vertex height `c/a - x₀²` of at least
+`x₀²/2^40`, so that rounding the center at 64 bits or more stays far below
+the vertex half-width.
 
 The integrand must be finite on the whole real line. The substitution turns
 it into a rational function of the Euler parameter `u`, which ranges over
-`u > 0`. Real poles are located with exact algebraic arithmetic, and the other
-limits are proved from certified enclosures of the poles. The integrand is
-declined when
+`u > 0` for a radicand without real zeros and over each side of `u = 0` for
+`u = x - x₀` at a repeated zero. Real poles are located with exact algebraic
+arithmetic, and the other limits are proved from certified enclosures of the
+poles. The integrand is declined when
 
 - a real pole lies in the range of `u`, which is a singularity of the
   integrand;
 - two poles lie within `2^-19` of their modulus of each other, such as a
   conjugate pair `c ± ih` with `h ≤ 2^-20 |c|`, whose terms cancel in
   floating point;
-- a nonzero pole lies more than `2^10` times nearer to `u = 0` or farther from
-  it than the vertex half-width `sqrt(c/a - x₀²)`;
+- for a radicand without real zeros, a nonzero pole lies more than `2^10`
+  times nearer to `u = 0` or farther from it than the vertex half-width
+  `sqrt(c/a - x₀²)`;
 - the product of the following cancellation factors exceeds `2^128`:
   `(2|r|/|Im r|)^(m - 1)` for each nonreal pole `r` of multiplicity `m`, from
   the numerator of the rational part in powers of `u`; and
   `(max(|r|, |s|, h)/|r - s|)^(m + n - 1)`, when that ratio exceeds one, for
   each two poles `r`, `s` of multiplicities `m`, `n` with `m + n > 2`, other than
   a conjugate pair, of which at least one has a logarithm in the antiderivative.
-  Here `h` is the vertex half-width.
+  Here `h` is the vertex half-width, or zero at a repeated zero of the radicand.
 
-Other radicands, including those with a real zero, and other integrands raise
-`NotImplementedError`, which `catch_errors=true` turns into an unevaluated
-integral.
+Other radicands and integrands raise `NotImplementedError`, which
+`catch_errors=true` turns into an unevaluated integral.
 
 ```julia
 integrate(1 / sqrt(x^2 + 1), x, RischMethod())
-integrate(sqrt(x^2 + 2x + 5), x, RischMethod())
+integrate(sqrt(x^2 - 2x + 1), x, RischMethod())
 integrate(1 / sqrt(x^2 - 1), x, RischMethod())              # returns ∫(1 / sqrt(x^2 - 1), x)
 integrate(1 / (x + sqrt(x^2 + 1) - 2), x, RischMethod())    # pole at x = 3/4, returns ∫(…, x)
 integrate(1 / (1 + sqrt(x^2 + 1 // big(10)^30)), x, RischMethod())  # pole at u ≈ -5e-31, returns ∫(…, x)
 ```
+
+A radicand without real zeros applies the substitution on the whole real
+line. A radicand with a repeated zero uses the absolute value of a linear
+factor, with the integration constants matched at the zero.
 
 The antiderivative evaluates the square root from the exact center `x₀` and
 vertex value `v` of the radicand, as `sqrt(a) * hypot(x - x₀, sqrt(v/a))`,
@@ -305,7 +311,8 @@ Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
 to the transformed rational function as for linear radicands. Definite
 quadratic logarithm arguments are kept in completed-square form. Irrational
-coefficients are evaluated at the active `BigFloat` precision.
+coefficients, and the constants that match the branches at a
+repeated root, are evaluated at the active `BigFloat` precision.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.
