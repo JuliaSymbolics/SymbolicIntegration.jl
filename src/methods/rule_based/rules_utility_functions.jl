@@ -1062,3 +1062,91 @@ function nonfree_addends(u, x)
 end
 
 # TODO are all this unwrap needed?
+
+const QuadraticExactReal = Union{Integer, Rational, Float16, Float32, Float64, BigFloat}
+
+function unwrap_quadratic_irrational(v)
+    v = unwrap_const(v)
+    if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+        inner = unwrap_const(only(arguments(v)))
+        (inner === π || inner === ℯ) && return inner
+    end
+    return v
+end
+
+quadratic_exact_ball(R, v) = R(v)
+quadratic_exact_ball(R, v::Union{Float16, Float32}) = R(Float64(v))
+quadratic_irrational_ball(R, b) = b === π ? Nemo.const_pi(R) : Nemo.const_e(R)
+
+function trinomial_log_primitive(a, b, c, d, e, x)
+    A, B, C, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(e)
+    if (B === π || B === ℯ) &&
+            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C, E)) && C < 0
+        R = Nemo.ArbField(256; cached = false)
+        if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
+            return log_negative_quadratic(A, B, C, E, x)
+        end
+    end
+    q = a + b * x + c * x^2
+    return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
+end
+
+function quadratic_log_value(order, a, b, c, e, x)
+    s = (c * x + b) * x
+    q = a + s
+    scale = e / (2 * c)
+    if order == 0
+        value = !(q isa Union{Complex, Nemo.AcbFieldElem}) && -3 // 2 < q < -1 // 2 ?
+            log1p(-(a + 1 + s)) : log(-q)
+        return scale * value
+    end
+    ratio = (b + 2 * c * x) / q
+    slope = scale * ratio
+    order == 1 && return slope
+    previous, current = slope, e / q - ratio * slope
+    c_over_q = c / q
+    # Differentiate q * F′ = scale * q′ and use q″ = 2c.
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return current
+end
+
+function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
+    isfinite(x) || return quadratic_log_value(order, a, b, c, e, x)
+    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
+    target = precision(T)
+    p = target + 32
+    while true
+        R = Nemo.ArbField(p; cached = false)
+        point = if x isa Complex
+            C = Nemo.AcbField(p; cached = false)
+            C(quadratic_exact_ball(R, real(x)), quadratic_exact_ball(R, imag(x)))
+        else
+            quadratic_exact_ball(R, x)
+        end
+        value = quadratic_log_value(
+            order,
+            quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, e), point
+        )
+        parts = value isa Nemo.AcbFieldElem ? (real(value), imag(value)) : (value,)
+        if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, parts)
+            rounded = map(v -> T === BigFloat ? BigFloat(v) : T(Float64(v)), parts)
+            return x isa Complex ? complex(rounded...) : only(rounded)
+        end
+        p *= 2
+    end
+    return
+end
+
+evaluate_quadratic_log(order, a, b, c, e, x) = quadratic_log_value(order, a, b, c, e, x)
+
+log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(0, a, b, c, e, x)
+quadratic_log_derivative(a, b, c, e, x, order) = evaluate_quadratic_log(order, a, b, c, e, x)
+@register_symbolic log_negative_quadratic(a, b, c, e, x)
+@register_symbolic quadratic_log_derivative(a, b, c, e, x, order)
+Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 quadratic_log_derivative(a, b, c, e, x, 1)
+Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order) 5 begin
+    quadratic_log_derivative(a, b, c, e, x, order + 1)
+end
