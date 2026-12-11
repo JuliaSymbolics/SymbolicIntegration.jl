@@ -1144,6 +1144,23 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
     return cancellation2 <= RR(big(2)^256)
 end
 
+function integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
+    left = integrand(center + u, -scale * u)
+    right = integrand(center + u, scale * u)
+    (left === nothing || right === nothing) && return nothing
+    (has_unstable_pole(left, <=(0)) || has_unstable_pole(right, >=(0))) && return nothing
+    negative = Symbolics.unwrap(Num(shifted) < 0)
+    parameter = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real)
+    lprimitive = euler_primitive(left, parameter; max_residue_degree)
+    rprimitive = euler_primitive(right, parameter; max_residue_degree)
+    origin = Dict(parameter => 0)
+    lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, 0))) -
+        substitute(lprimitive, origin; fold = Val(false))
+    rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, 0, shifted))) -
+        substitute(rprimitive, origin; fold = Val(false))
+    return ifelse(negative, lvalue, rvalue)
+end
+
 function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     found = find_radicals(f, x)
     found === nothing && return nothing
@@ -1170,12 +1187,12 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     center = -b / (2a)
     shifted = x - center
     vertex = c + b * center / 2
-    # Radicands with a real zero or without a real domain are not supported.
-    a > 0 && vertex > 0 || return nothing
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
     # The primitive is accurate next to the center when x - center is exact there, or when
     # rounding the center stays far below the vertex half-width.
     binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
-    binary_center || vertex / a >= center^2 / 2^40 || return nothing
+    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
 
     algebraic = algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a)))
@@ -1188,6 +1205,8 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
         iszero(den) && return nothing
         return numerator(expression)(xparam, yparam) // den
     end
+    iszero(vertex) && return integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
+
     # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
     # u*(root/scale - shifted) = d.
     d = vertex / a
