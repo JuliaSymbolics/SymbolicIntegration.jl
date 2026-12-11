@@ -342,7 +342,7 @@ end
         F = integrate((b + 2c * x) / q, x, RuleBasedMethod())
         @test !SI.contains_op(SI.log_negative_quadratic, F)
         expected = if isequal((a, b, c), (-1, 2, -1))
-            2.0 * log(1 - x)
+            2.0 * log(abs(1 - x))
         else
             SI.negative_definite_quadratic(Symbolics.value(a), Symbolics.value(b), Symbolics.value(c)) ? log(-q) : log(q)
         end
