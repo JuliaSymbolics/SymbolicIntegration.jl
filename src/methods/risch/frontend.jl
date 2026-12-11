@@ -1077,6 +1077,57 @@ function euler_primitive(rational, u; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
+# Poles of the rational function in u whose terms cannot be evaluated accurately: a real pole in
+# the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
+# 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
+# a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
+# The product of the cancellation factors must stay below 2^128, so the default 256-bit evaluation
+# keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
+# nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
+# r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
+function has_unstable_pole(rational, in_range, d = nothing)
+    q = denominator(rational)
+    poles = distinct_euler_roots(q)
+    any(r -> isreal(r) && in_range(real(r)), poles) && return true
+    squarefree_parts = Squarefree(q)
+    multiplicities = [findfirst(part -> iszero(part(r)), squarefree_parts) for r in poles]
+    # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
+    # from enclosures; a comparison still undecided at the last precision declines.
+    proved(has_residue) =
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+    proved(trues(length(poles))) && return false
+    # Hermite reduction leaves exactly the poles with a nonzero residue.
+    _, h = HermiteReduce(numerator(rational), q)
+    return !proved([iszero(denominator(h)(r)) for r in poles])
+end
+
+function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+    RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
+    enclosures = [CC(r) for r in poles]
+    modulus2(z) = real(z)^2 + imag(z)^2
+    cancellation2 = one(RR)
+    half_width2 = d === nothing ? zero(RR) : RR(Nemo.QQ(d))
+    for (i, r) in enumerate(poles)
+        z = enclosures[i]
+        m = modulus2(z)
+        if d !== nothing && !iszero(r)
+            half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
+        end
+        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        for j in (i + 1):length(poles)
+            size2 = max(m, modulus2(enclosures[j]))
+            gap2 = modulus2(z - enclosures[j])
+            size2 < 2^38 * gap2 || return false
+            order = multiplicities[i] + multiplicities[j]
+            # A conjugate pair is covered by its nonreal factor.
+            if order > 2 && (has_residue[i] || has_residue[j]) && poles[j] != Nemo.conj(r)
+                cancellation2 *= max(one(RR), size2 / gap2, half_width2 / gap2)^(order - 1)
+            end
+        end
+    end
+    return cancellation2 <= RR(big(2)^256)
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
