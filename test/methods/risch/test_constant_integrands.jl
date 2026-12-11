@@ -3,9 +3,16 @@ using SymbolicIntegration
 using Symbolics
 using SymbolicUtils: term
 
-@testset "[Risch] Constant integrands" begin
+@testset "[Risch] Bare numeric constants" begin
     @variables x
     evaluate(expr, point) = Symbolics.value(substitute(expr, Dict(x => point); fold = Val(true)))
+
+    @testset "Issue #201, catch_errors = $catch_errors" for catch_errors in (true, false)
+        method = RischMethod(; catch_errors)
+        @test isequal(integrate(Num(2), x, method), 2x)
+        @test isequal(integrate(Num(0), x, method), 0)
+        @test isequal(integrate(sin(x), x, method), -cos(x))
+    end
 
     constants = (
         Int8(-100), Int16(300), Int32(-7), 2, 0, Int128(5), big(10)^30,
@@ -43,9 +50,12 @@ using SymbolicUtils: term
 
         @test_throws exception integrate(f, x, RischMethod(); kwargs...)
     end
+end
 
-    @variables a
-    @testset "symbolic constant: $f" for f in (a, 2a, sin(a) + a^2)
+@testset "[Risch] Symbolic parameters use the existing fallback" begin
+    # Issue #240 tracks integrating these expressions as coefficients of x.
+    @variables x a
+    @testset "$f" for f in (a, 2a, sin(a) + a^2)
         unevaluated = SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x))
         F = integrate(f, x, RischMethod(catch_errors = true))
         @test isequal(Symbolics.unwrap(F), unevaluated)
