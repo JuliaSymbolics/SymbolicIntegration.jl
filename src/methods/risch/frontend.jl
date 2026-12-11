@@ -749,6 +749,22 @@ function collect_radicals!(radicals, f, x, extended::Bool = false)
     return true
 end
 
+# The integrand with integer powers normalized, and the radicals of `x` it contains.
+function find_radicals(f, x)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
+    return f, radicals
+end
+
 function linear_radical_change(f, x, extended::Bool = false)
     SymbolicUtils.issym(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
@@ -1128,6 +1144,67 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
     return cancellation2 <= RR(big(2)^256)
 end
 
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    found = find_radicals(f, x)
+    found === nothing && return nothing
+    f, radicals = found
+    _, z = polynomial_ring(Nemo.QQ, :z)
+    any(((base, _),) -> isempty(Symbolics.get_variables(base)), values(radicals)) && return nothing
+    radicand, _ = first(values(radicals))
+    quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
+    isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
+
+    y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
+    replacements = Dict{typeof(x), typeof(x)}()
+    for (radical, (base, exponent)) in radicals
+        denominator(exponent) == 2 || return nothing
+        power = numerator(exponent)
+        -typemax(Int) <= power <= typemax(Int) || return nothing
+        isequal(base, radicand) ||
+            transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
+        replacements[radical] = y^Int(power)
+    end
+    rational_expression = substitute(f, replacements; fold = Val(true))
+
+    c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
+    center = -b / (2a)
+    shifted = x - center
+    vertex = c + b * center / 2
+    # Radicands with a real zero or without a real domain are not supported.
+    a > 0 && vertex > 0 || return nothing
+    # The primitive is accurate next to the center when x - center is exact there, or when
+    # rounding the center stays far below the vertex half-width.
+    binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
+    binary_center || vertex / a >= center^2 / 2^40 || return nothing
+
+    algebraic = algebraic_closure(Nemo.QQ)
+    scale = rationalize_if_possible(sqrt(algebraic(a)))
+    field = scale isa QQBarFieldElem ? algebraic : Nemo.QQ
+    _, u = polynomial_ring(field, :u)
+    _, xy = polynomial_ring(field, [:x, :y])
+    expression = transform_symtree_to_mpoly(unwrap_const(rational_expression), [x, y], xy) // one(first(xy))
+    function integrand(xparam, yparam)
+        den = denominator(expression)(xparam, yparam)
+        iszero(den) && return nothing
+        return numerator(expression)(xparam, yparam) // den
+    end
+    # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
+    # u*(root/scale - shifted) = d.
+    d = vertex / a
+    xparam = center + (1 // 2) * (u - d // u)
+    yparam = (scale * (1 // 2)) * (u + d // u)
+    jacobian = (1 // 2) * (1 + d // u^2)
+    rational = integrand(xparam, yparam)
+    rational === nothing && return nothing
+    rational *= jacobian
+    has_unstable_pole(rational, >(0), d) && return nothing
+    negative = Symbolics.unwrap(Num(shifted) < 0)
+    half_width = euler_coefficient(rationalize_if_possible(sqrt(algebraic(d))))
+    magnitude = hypot(shifted, half_width) + ifelse(negative, -shifted, shifted)
+    back = ifelse(negative, d / magnitude, magnitude)
+    return euler_primitive(rational, back; max_residue_degree)
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
@@ -1145,6 +1222,9 @@ function integrate_risch(
             end
             if result === nothing
                 result = integrate_full_linear_radicals(f, x; useQQBar)
+            end
+            if result === nothing
+                result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
             return result

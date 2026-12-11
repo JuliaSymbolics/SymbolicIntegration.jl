@@ -14,6 +14,7 @@
     - [Polynomial Functions](#polynomial-functions)
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
+    - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -247,6 +248,68 @@ Integer coefficients large enough that Symbolics' own derivative needs an
 are differentiated by Symbolics in machine integers and overflow, as in other
 results of the package. Passing `big(A)` avoids this.
 
+### Square Roots of One Quadratic Radicand
+
+`RischMethod` uses Euler substitutions for rational expressions in `x` and
+`sqrt(a*x^2 + b*x + c)` with rational coefficients. Exact half-integer
+powers of the same radicand are also supported. Exact rational exponents
+with denominator one count as integer powers. The substitution determines
+the coefficient field independently of `use_algebraic_closure`.
+
+The radicand must have a positive leading coefficient and no real zero. Its
+center `x₀ = -b/(2a)` must be a `Float64` value, or its vertex height
+`c/a - x₀²` must be at least `x₀²/2^40`, so that rounding the center at 64 bits
+or more stays far below the vertex half-width.
+
+The integrand must be finite on the whole real line. The substitution turns
+it into a rational function of the Euler parameter `u`, which ranges over
+`u > 0`. Real poles are located with exact algebraic arithmetic, and the other
+limits are proved from certified enclosures of the poles. The integrand is
+declined when
+
+- a real pole lies in the range of `u`, which is a singularity of the
+  integrand;
+- two poles lie within `2^-19` of their modulus of each other, such as a
+  conjugate pair `c ± ih` with `h ≤ 2^-20 |c|`, whose terms cancel in
+  floating point;
+- a nonzero pole lies more than `2^10` times nearer to `u = 0` or farther from
+  it than the vertex half-width `sqrt(c/a - x₀²)`;
+- the product of the following cancellation factors exceeds `2^128`:
+  `(2|r|/|Im r|)^(m - 1)` for each nonreal pole `r` of multiplicity `m`, from
+  the numerator of the rational part in powers of `u`; and
+  `(max(|r|, |s|, h)/|r - s|)^(m + n - 1)`, when that ratio exceeds one, for
+  each two poles `r`, `s` of multiplicities `m`, `n` with `m + n > 2`, other than
+  a conjugate pair, of which at least one has a logarithm in the antiderivative.
+  Here `h` is the vertex half-width.
+
+Other radicands, including those with a real zero, and other integrands raise
+`NotImplementedError`, which `catch_errors=true` turns into an unevaluated
+integral.
+
+```julia
+integrate(1 / sqrt(x^2 + 1), x, RischMethod())
+integrate(sqrt(x^2 + 2x + 5), x, RischMethod())
+integrate(1 / sqrt(x^2 - 1), x, RischMethod())              # returns ∫(1 / sqrt(x^2 - 1), x)
+integrate(1 / (x + sqrt(x^2 + 1) - 2), x, RischMethod())    # pole at x = 3/4, returns ∫(…, x)
+integrate(1 / (1 + sqrt(x^2 + 1 // big(10)^30)), x, RischMethod())  # pole at u ≈ -5e-31, returns ∫(…, x)
+```
+
+The antiderivative evaluates the square root from the exact center `x₀` and
+vertex value `v` of the radicand, as `sqrt(a) * hypot(x - x₀, sqrt(v/a))`,
+which neither overflows for large arguments nor underflows for small vertex
+values. On the side of the center where the Euler parameter would cancel, it
+is written in its rationalized form. A narrow radicand far from the origin
+therefore keeps its accuracy at floating-point inputs.
+
+Conjugate residues are combined into real logarithms and one arctangent per
+pole, centered at that pole. The `max_radical_residue_degree` limit applies
+to the transformed rational function as for linear radicands. Definite
+quadratic logarithm arguments are kept in completed-square form. Irrational
+coefficients are evaluated at the active `BigFloat` precision.
+
+Distinct radicands and powers with denominators other than two are outside
+these substitutions.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -278,7 +341,7 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
+- **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 - **Two-argument `atan(u, v)`**: Supported only when `v` is exactly one (`1` or
@@ -545,6 +608,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- No general algebraic functions beyond radicals of one linear radicand
+- Algebraic coverage is limited to the linear and quadratic substitutions described above
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms
