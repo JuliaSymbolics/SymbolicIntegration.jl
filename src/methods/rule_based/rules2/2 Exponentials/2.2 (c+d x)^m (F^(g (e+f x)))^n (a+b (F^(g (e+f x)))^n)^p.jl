@@ -16,8 +16,8 @@ file_rules = [
                         u = SymbolicUtils.unwrap_const(v)
                         u isa Real || SymbolicUtils.symtype(u) <: Real
                     end
-                    use_real_log = eq((~m), 1) && eq((~n), 1) && base isa Real && base > 0 &&
-                    all(is_real_param, ((~e), (~f), (~g))) &&
+                    use_real_log = eq((~m), 1) && base isa Real && base > 0 &&
+                    all(is_real_param, ((~e), (~f), (~g), (~n))) &&
                     if a isa Real && b isa Real
                         a < 0 < b || b < 0 < a
                 elseif eq((~a) + (~b), 0)
