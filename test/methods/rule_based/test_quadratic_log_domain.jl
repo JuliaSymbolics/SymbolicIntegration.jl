@@ -84,6 +84,31 @@ end
                     @test abs(value - expected) <= 2eps(expected)
                 end
             end
+            @testset "Derived BigFloat coefficients" begin
+                point = 0.75
+                for (c, term) in ((-3, -1), (-10 // 3, -4 // 3))
+                    q = -3 + x * (π - BigFloat(2) * x) + term * x^2
+                    p = π + 2c * x
+                    expected = log(BigFloat(3))
+                    slope = setprecision(BigFloat, 512) do
+                        B, C, X = BigFloat.((π, c, point))
+                        (B + 2C * X) / (-3 + X * (B + C * X))
+                    end
+                    for args in ((), (RuleBasedMethod(),))
+                        F = integrate(p / q, x, args...)
+                        dF = Symbolics.expand_derivatives(Differential(x)(F))
+                        for nanmath in (true, false)
+                            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+                            value, derivative = f(0.0), df(point)
+                            @test value isa BigFloat
+                            @test abs(value - expected) <= 2eps(expected)
+                            @test derivative isa BigFloat
+                            @test abs(derivative - slope) <= 2eps(BigFloat(slope))
+                        end
+                    end
+                end
+            end
         end
     end
     @testset "Complex evaluation" begin
@@ -583,7 +608,7 @@ end
 end
 
 @testset "Named-constant check precedes denominator expansion" begin
-    @variables x
+    @variables x a[1:12]
     index = findfirst(==("1_1_1_7_6"), SymbolicIntegration.IDENTIFIERS)
     rule = f -> SymbolicIntegration.rule3(SymbolicIntegration.RULES[index], Symbolics.value(f), Symbolics.value(x))
     f = sin(x) / (1 + x + x^2)^40
@@ -592,6 +617,10 @@ end
     @test isnothing(SymbolicIntegration.named_quadratic_log_integral(p, q, X))
     @test SymbolicIntegration.exact_quadratic_log_match(p, q, X)
     rule(f)
+    @test @allocated(rule(f)) < 500_000
+
+    f = sin(x) / ((1 + π * x) * prod(x + ai for ai in a))
+    @test isnothing(rule(f))
     @test @allocated(rule(f)) < 500_000
 end
 

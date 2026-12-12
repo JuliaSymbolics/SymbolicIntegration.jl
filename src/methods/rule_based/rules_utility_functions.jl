@@ -226,14 +226,15 @@ end
 # `(a, b, c, d, e)` of `q = a + b x + c x^2` and `p = d + e x`, with named constants
 # kept formal, or `nothing` unless `p` and `q` are exactly such polynomials.
 function exact_quadratic_coefficients(p, q, x)
-    P, Q = exact_polynomial(p, x), exact_polynomial(q, x)
-    (isnothing(P) || isnothing(Q)) && return nothing
-    all(<=(2), keys(Q)) && all(<=(1), keys(P)) || return nothing
-    coeffs = (
-        (exact_constant_value(get(Q, k, ExactConstant())) for k in 0:2)...,
-        (exact_constant_value(get(P, k, ExactConstant())) for k in 0:1)...,
-    )
-    return any(isnothing, coeffs) ? nothing : coeffs
+    P = exact_polynomial(p, x)
+    !isnothing(P) && all(<=(1), keys(P)) || return nothing
+    d, e = (exact_constant_value(get(P, k, ExactConstant())) for k in 0:1)
+    (isnothing(d) || isnothing(e)) && return nothing
+
+    Q = exact_polynomial(q, x)
+    !isnothing(Q) && all(<=(2), keys(Q)) || return nothing
+    a, b, c = (exact_constant_value(get(Q, k, ExactConstant())) for k in 0:2)
+    return any(isnothing, (a, b, c)) ? nothing : (a, b, c, d, e)
 end
 
 function contains_named_constant(u)
@@ -250,22 +251,25 @@ The antiderivative `e / (2c) * log(-q)` of `p / q` for a quadratic
 `nothing` unless `q` is proven negative-definite and `p` exactly proportional to
 `dq/dx`. The coefficients are the exact rational values of the expanded
 polynomials with `π` and `ℯ` kept formal. A linear coefficient of `π` or `ℯ`
-uses `log_negative_quadratic`, which evaluates `-q` before taking the real or
-complex logarithm. If the named constants cancel, the argument is rebuilt
-from the exact rational coefficients.
+uses `log_negative_quadratic` to evaluate the real or complex logarithm of `-q`.
+Its output uses `BigFloat` precision if either input polynomial has a `BigFloat`
+literal. If the named constants cancel, the argument is rebuilt from the exact
+rational coefficients.
 """
 function named_quadratic_log_integral(p, q, x)
-    contains_named_constant(q) && poly_degree(q, x) == 2 || return nothing
+    contains_named_constant(q) || return nothing
     coeffs = exact_quadratic_coefficients(p, q, x)
     isnothing(coeffs) && return nothing
     a, b, c, d, e = coeffs
-    iszero(e) && return nothing
+    (iszero(c) || iszero(e)) && return nothing
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
     written = coefficient_literals(q)
     A, B, C = map(v -> argument_coefficient(v, written), (a, b, c))
     if b === π || b === ℯ
-        E = argument_coefficient(e, coefficient_literals(p))
-        return log_negative_quadratic(unwrap_named_constant(A), b, unwrap_named_constant(C), unwrap_named_constant(E), x)
+        numerator_literals = coefficient_literals(p)
+        use_bigfloat = any(v -> v isa BigFloat, written) || any(v -> v isa BigFloat, numerator_literals)
+        E = argument_coefficient(e, numerator_literals)
+        return log_negative_quadratic(unwrap_named_constant(A), b, unwrap_named_constant(C), unwrap_named_constant(E), x, use_bigfloat)
     end
     return exact_quotient_multiplier(e, c) * log(-(A + B * x + C * x^2))
 end
@@ -1361,9 +1365,9 @@ function quadratic_log_value(order, a, b, c, e, x)
     return current
 end
 
-function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
-    isfinite(x) || return quadratic_log_value(order, a, b, c, e, x)
-    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
+function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, use_bigfloat)
+    isfinite(x) || return quadratic_log_value(order, a, b, c, e, use_bigfloat ? big(x) : x)
+    T = use_bigfloat ? BigFloat : promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
     target = precision(T)
     p = target + 32
     while true
@@ -1389,13 +1393,14 @@ function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, 
     return
 end
 
-evaluate_quadratic_log(order, a, b, c, e, x) = quadratic_log_value(order, a, b, c, e, x)
+evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat) =
+    quadratic_log_value(order, a, b, c, e, use_bigfloat ? big(x) : x)
 
-log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(0, a, b, c, e, x)
-quadratic_log_derivative(a, b, c, e, x, order) = evaluate_quadratic_log(order, a, b, c, e, x)
-@register_symbolic log_negative_quadratic(a, b, c, e, x)
-@register_symbolic quadratic_log_derivative(a, b, c, e, x, order)
-Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 quadratic_log_derivative(a, b, c, e, x, 1)
-Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order) 5 begin
-    quadratic_log_derivative(a, b, c, e, x, order + 1)
+log_negative_quadratic(a, b, c, e, x, use_bigfloat::Bool = false) = evaluate_quadratic_log(0, a, b, c, e, x, use_bigfloat)
+quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat::Bool) = evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat)
+@register_symbolic log_negative_quadratic(a, b, c, e, x, use_bigfloat::Bool)
+@register_symbolic quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat::Bool)
+Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x, use_bigfloat) 5 quadratic_log_derivative(a, b, c, e, x, 1, use_bigfloat)
+Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat) 5 begin
+    quadratic_log_derivative(a, b, c, e, x, order + 1, use_bigfloat)
 end
