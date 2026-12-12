@@ -152,6 +152,7 @@ end
             include("methods/rule_based/test_repeated_prewalk_cycle.jl")
             include("methods/rule_based/test_rule_cache_invalidation.jl")
             include("methods/rule_based/test_rule_bindings.jl")
+            include("methods/rule_based/test_polylog_derivative.jl")
 
         end
     end

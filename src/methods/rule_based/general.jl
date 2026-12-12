@@ -59,6 +59,7 @@ appell_f1(a, b, c, d, e, z) = println("AppellF1 function is not implemented yet"
 using PolyLog: PolyLog
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
+@register_derivative PolyLog.reli(n, z) 2 PolyLog.reli(n - 1, z) / z
 
 # `d / b` times an antiderivative of `x / expm1(rate * x)` (times `exp(rate * x)` when
 # `weighted`) vanishing at the origin. The arguments are converted to a common floating-point
@@ -80,6 +81,24 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
     return (x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic) * scale
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
+
+function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = (weighted ? -rate : rate) * x
+    iszero(u) && return scale / rate
+    return x / (weighted ? -expm1(u) : expm1(u)) * scale
+end
+@register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
+
+@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 begin
+    removable_euler_integrand(x, rate, SymbolicUtils.unwrap_const(weighted), d, b)
+end
+# Written with the integrand itself so that no parameter arithmetic happens symbolically.
+@register_derivative removable_euler_integrand(x, rate, weighted, d, b) 1 begin
+    w = SymbolicUtils.unwrap_const(weighted)
+    removable_euler_integrand(x, rate, w, d, b) *
+        (1 - removable_euler_integrand(x, rate, !w, rate, 1)) / x
+end
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
