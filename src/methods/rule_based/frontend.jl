@@ -97,6 +97,131 @@ check cannot detect) terminate. Each sibling subtree gets a copy of the
 ancestor set, so an integral reappearing among its own descendants is
 caught while identical integrals in sibling positions stay independent.
 """
+function _term_symbolic_factors(term)
+    raw_factors = isprod(term) ? arguments(term) : (term,)
+    numeric_factors = Any[]
+    counts = Dict{Any, Int}()
+    order = Any[]
+    for f in raw_factors
+        c = SymbolicUtils.unwrap_const(f)
+        if c isa Number && !(c isa AbstractIrrational)
+            push!(numeric_factors, f)
+        elseif ispow(f)
+            base, exp = arguments(f)
+            e = SymbolicUtils.unwrap_const(exp)
+            if e isa Integer && !(e isa Bool) && 1 <= e <= typemax(Int)
+                mult = Int(e)
+            else
+                base = f
+                mult = 1
+            end
+            haskey(counts, base) || push!(order, base)
+            counts[base] = get(counts, base, 0) + mult
+        else
+            haskey(counts, f) || push!(order, f)
+            counts[f] = get(counts, f, 0) + 1
+        end
+    end
+    return (numeric_factors, counts, order)
+end
+
+function _factor_sum_constants(den, int_var)
+    terms = arguments(den)
+    length(terms) >= 2 || return nothing
+
+    decomposed = map(_term_symbolic_factors, terms)
+    (_, first_counts, first_order) = decomposed[1]
+    common_order = Any[]
+    common_counts = Dict{Any, Int}()
+    for base in first_order
+        contains_var(base, int_var) && continue
+        push!(common_order, base)
+        common_counts[base] = first_counts[base]
+    end
+    isempty(common_counts) && return nothing
+
+    for (_, counts, _) in decomposed[2:end]
+        for base in common_order
+            haskey(common_counts, base) || continue
+            m = get(counts, base, 0)
+            if m == 0
+                delete!(common_counts, base)
+            else
+                common_counts[base] = min(common_counts[base], m)
+            end
+        end
+        isempty(common_counts) && return nothing
+    end
+
+    common_parts = Any[]
+    for base in common_order
+        haskey(common_counts, base) || continue
+        mult = common_counts[base]
+        push!(common_parts, mult == 1 ? base : base^mult)
+    end
+    common_factor = prod(common_parts)
+
+    reduced_terms = map(decomposed) do (numeric_factors, counts, order)
+        parts = copy(numeric_factors)
+        for base in order
+            rem_mult = counts[base] - get(common_counts, base, 0)
+            rem_mult > 0 || continue
+            push!(parts, rem_mult == 1 ? base : base^rem_mult)
+        end
+        isempty(parts) ? 1 : prod(parts)
+    end
+    reduced_den = sum(reduced_terms)
+    symbolic_iszero(reduced_den) && return nothing
+
+    return (common_factor, reduced_den)
+end
+
+"""
+    factor_constant_denominator(expr)
+
+Factor constant factors independent of the integration variable out of an
+additive or multiplicative denominator of `∫(num / den, x)`, returning
+`(1 / common_factor, ∫(num / reduced_den, x))` or `nothing` when no such
+factor exists.
+"""
+function factor_constant_denominator(expr)
+    iscall(expr) && operation(expr) === ∫ || return nothing
+    integrand, int_var = arguments(expr)
+    isdiv(integrand) || return nothing
+    num, den = arguments(integrand)
+    if issum(den)
+        res = _factor_sum_constants(den, int_var)
+        res === nothing && return nothing
+        common_factor, reduced_den = res
+        return (1 ⨸ common_factor, ∫(num / reduced_den, int_var))
+    elseif isprod(den)
+        const_factors = Any[]
+        var_factors = Any[]
+        for f in arguments(den)
+            if contains_var(f, int_var)
+                push!(var_factors, f)
+            else
+                push!(const_factors, f)
+            end
+        end
+        (isempty(const_factors) || isempty(var_factors)) && return nothing
+        common_factor = prod(const_factors)
+        symbolic_iszero(common_factor) && return nothing
+        c = SymbolicUtils.unwrap_const(common_factor)
+        c isa Number && !(c isa AbstractIrrational) && isone(c) && return nothing
+        reduced_den = prod(var_factors)
+        if issum(reduced_den)
+            sub = _factor_sum_constants(reduced_den, int_var)
+            if sub !== nothing
+                sub_common, reduced_den = sub
+                common_factor = common_factor * sub_common
+            end
+        end
+        return (1 ⨸ common_factor, ∫(num / reduced_den, int_var))
+    end
+    return nothing
+end
+
 # TODO add threaded for speed?
 function repeated_prewalk(expr; visited::Set = Set())
     !iscall(expr) && return expr # termination condition
@@ -144,6 +269,18 @@ function repeated_prewalk(expr; visited::Set = Set())
                 (new_expr, success) = apply_rule(simplified_expr)
                 if success
                     return repeated_prewalk(new_expr; visited = visited)
+                end
+            end
+            factored = factor_constant_denominator(simplified_expr)
+            if factored !== nothing
+                factor, reduced_expr = factored
+                if !(reduced_expr in visited)
+                    VERBOSE[] && println("integration of ", expr, " failed, trying with constant denominator factored:\n", factor, " * ", reduced_expr)
+                    (factored_expr, factored_success) = apply_rule(reduced_expr)
+                    if factored_success
+                        push!(visited, reduced_expr)
+                        return factor * repeated_prewalk(factored_expr; visited = visited)
+                    end
                 end
             end
             return new_expr
