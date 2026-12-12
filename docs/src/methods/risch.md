@@ -284,6 +284,13 @@ poles. The integrand is declined when
   each two poles `r`, `s` of multiplicities `m`, `n` with `m + n > 2`, other than
   a conjugate pair, of which at least one has a logarithm in the antiderivative.
   Here `h` is the vertex half-width, or zero at a repeated zero of the radicand.
+  At a repeated zero, the product also includes `(max(1, |r|)/|r|)^(m - 1)`
+  for each real pole `r` of multiplicity `m > 1` outside the branch's range.
+  This accounts for subtracting the primitive's value at `u = 0` to match
+  the branches.
+
+At a repeated zero, the exact one-sided limits of the integrand must agree
+even when neither reduced branch has a pole there.
 
 Other radicands and integrands raise `NotImplementedError`, which
 `catch_errors=true` turns into an unevaluated integral.

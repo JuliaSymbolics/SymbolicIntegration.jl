@@ -69,6 +69,16 @@ import Nemo
         step = 1 // 10_000
         @test (evaluate(result, 1) - evaluate(result, 1 - step)) / step ≈ 1
     end
+
+    s = sqrt(x^2 - 2x + 1)
+    @testset "$reason" for (reason, integrand) in (
+            ("Large branch-matching offset", 1 / (x + s) + (s + 1 // 10^6)^(-16)),
+            ("Unequal one-sided limits at the vertex", 1 / (x + s) + s / (x - 1)),
+        )
+        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, RischMethod())))
+        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x)))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
+    end
 end
 
 @testset "Quadratic radicand classes" begin
@@ -425,7 +435,12 @@ end
     derivative_in_x(P, qx) = substitute(Symbolics.derivative(P, s), Dict(s => qx)) * Symbolics.derivative(qx, x)
     # Integrates the derivative of P(q(x)) and returns whether it was accepted; an accepted
     # primitive must match the increment of P and the integrand at Float64 points.
-    function accurate_or_declined(P, qx, a, b)
+    function accurate_or_declined(P, qx, a, b; vertex_parameter = nothing)
+        if vertex_parameter !== nothing
+            # Remove the slope at the vertex while preserving the poles.
+            slope = Symbolics.value(substitute(Symbolics.derivative(P, s), Dict(s => big(vertex_parameter)); fold = Val(true)))
+            P -= slope * (s - vertex_parameter)
+        end
         integrand = derivative_in_x(P, qx)
         F = try
             integrate(integrand, x, RischMethod(catch_errors = false))
@@ -446,16 +461,16 @@ end
         return true
     end
 
-    # q(x), the point where q = 0, and the side of it to step to.
+    # q(x), the point where q = 0, the side to step to, and q at the vertex if present.
     branches = (
-        ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1),
-        ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1),
-        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1),
+        ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1, -3),
+        ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1, -3),
+        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1, nothing),
     )
-    @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side) in branches,
+    @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side, vertex_parameter) in branches,
             k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
         # The numerator s^j vanishes to order j at the peak of width sqrt(w).
-        accepted = accurate_or_declined(s^j / ((s^2 + w)^k * (s^2 + 1)), qx, minmax(x0, x0 + side * 1.0e-6)...)
+        accepted = accurate_or_declined(s^j / ((s^2 + w)^k * (s^2 + 1)), qx, minmax(x0, x0 + side * 1.0e-6)...; vertex_parameter)
         w == 1 // 2 && @test accepted
         w == 1 // 10^10 && k >= 4 && @test !accepted
     end
@@ -463,8 +478,8 @@ end
     @testset "inactive real poles, k=$k" for k in (7, 9)
         P = 1 / ((s + 1)^k * (s + 1 + 1 // 2^17)^k)
         @test accurate_or_declined(P, x + sqrt(1 + x^2), -0.25, 0.5)
-        @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25)
-        @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125)
+        @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25; vertex_parameter = 0)
+        @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125; vertex_parameter = 0)
     end
 end
 
