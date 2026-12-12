@@ -114,6 +114,35 @@ arguments. Rule-based integration results use it for Γ(a, x).
 incomplete_gamma(a, x) = SpecialFunctions.gamma(a, x)
 @register_symbolic incomplete_gamma(a, x)
 
+"""
+    scaled_incomplete_gamma(a, z)
+
+Evaluate the scaled upper incomplete gamma function `exp(z) * Γ(a, z)` for
+positive integer shape `a` and keep it unevaluated on symbolic arguments.
+"""
+function scaled_incomplete_gamma(a, z)
+    z = float(z)
+    iszero(z) && return SpecialFunctions.gamma(one(z) * a)
+
+    if a <= 51 && (z isa Real || real(z) > 0)
+        shape = Int(a)
+        power = z^shape
+        if isfinite(power) && !iszero(power)
+            scaled = power * SpecialFunctions.expintx(1 - shape, z)
+            isfinite(scaled) && return scaled
+        end
+    end
+
+    # The integer-shape polynomial avoids overflow and expintx's order and branch limits.
+    value = coefficient = one(z)
+    for k in (a - 1):-1:1
+        coefficient *= k
+        value = muladd(value, z, coefficient)
+    end
+    return value
+end
+@register_symbolic scaled_incomplete_gamma(a, z)
+
 sinhintegral(x::Any) = println("hyperbolic sine integral Shi(z) function (https://en.wikipedia.org/wiki/Trigonometric_integral#Hyperbolic_sine_integral) is not implemented yet")
 @register_symbolic sinhintegral(x)
 coshintegral(x::Any) = println("hyperbolic cosine integral Chi(z) function (https://en.wikipedia.org/wiki/Trigonometric_integral#Hyperbolic_cosine_integral) is not implemented yet")

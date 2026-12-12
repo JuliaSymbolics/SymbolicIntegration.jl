@@ -35,9 +35,19 @@ file_rules = [
     (
         "2_1_4",
         :(((~!c) + (~!d) * (~x))^(~!m) * (~F)^((~!g) * ((~!e) + (~!f) * (~x)))) => :(
-            !contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) &&
-                ext_isinteger((~m)) ?
-                (-(~d))^(~m) * (~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d))) ⨸ ((~f)^((~m) + 1) * (~g)^((~m) + 1) * log((~F))^((~m) + 1)) * incomplete_gamma((~m) + 1, -(~f) * (~g) * log((~F)) ⨸ (~d) * ((~c) + (~d) * (~x))) : nothing
+            let
+                if contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) || !ext_isinteger((~m))
+                    return nothing
+                end
+                shape = (~m) + 1
+                z = -(~f) * (~g) * log((~F)) ⨸ (~d) * ((~c) + (~d) * (~x))
+                numerator = (-(~d))^(~m)
+                denominator = (~f)^shape * (~g)^shape * log((~F))^shape
+                scaled = USE_GAMMA[] && ge((~m), 0)
+                exponent = scaled ? (~e) + (~f) * (~x) : (~e) - (~c) * (~f) ⨸ (~d)
+                gamma_term = scaled ? scaled_incomplete_gamma(shape, z) : incomplete_gamma(shape, z)
+                numerator * (~F)^((~g) * exponent) ⨸ denominator * gamma_term
+            end
         ),
     )
 

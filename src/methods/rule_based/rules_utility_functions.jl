@@ -586,6 +586,7 @@ const SPECIAL_FUNCTION_OPERATIONS = (
     SpecialFunctions.expint,
     SpecialFunctions.gamma,
     incomplete_gamma,
+    scaled_incomplete_gamma,
     SpecialFunctions.sinint,
     SpecialFunctions.cosint,
     SpecialFunctions.loggamma,
