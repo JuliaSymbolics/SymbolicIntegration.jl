@@ -1202,13 +1202,42 @@ function euler_near_vertex(p::QuadraticEulerSlope, u, reference, delta)
     return delta^(p.order + 1) / (p.order + 1) * quotient
 end
 
-euler_exact_zero(p::QuadraticEulerSlope, u, _) = iszero(evaluate_euler(numerator(p.ratio), u))
+euler_exact_zero(p::QuadraticEulerSlope, u, _, _) = iszero(evaluate_euler(numerator(p.ratio), u))
 
-function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference)
+function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
     value = evaluate_euler(p.rational_part, u)
     isempty(p.functions) && return iszero(value)
-    return value == evaluate_euler(p.rational_part, reference) &&
-        all(t -> evaluate_euler(t.arg, u) == evaluate_euler(t.arg, reference), p.functions)
+    value == evaluate_euler(p.rational_part, reference) || return false
+
+    logarithms = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    scale = zero(u)
+    common_denominator = big(1)
+    for t in p.functions
+        iszero(t.coeff) && continue
+        argument = evaluate_euler(t.arg, u)
+        baseline = evaluate_euler(t.arg, reference)
+        argument == baseline && continue
+        t.op === log || return false
+        ratio = abs(argument / baseline)
+        isone(ratio) && continue
+
+        coefficient = parent(u)(t.coeff)
+        iszero(scale) && (scale = coefficient)
+        weight = rationalize_if_possible(coefficient / scale)
+        weight isa Rational || return false
+        common_denominator = lcm(common_denominator, denominator(weight))
+        push!(logarithms, (ratio, weight))
+    end
+
+    product = one(u)
+    for (ratio, weight) in logarithms
+        power = numerator(weight * common_denominator)
+        # Bound the size of the exact powers by the working precision budget.
+        budget -= abs(power) * Nemo.height_bits(ratio)
+        budget >= 0 || return false
+        product *= ratio^Int(power)
+    end
+    return isone(product)
 end
 
 function (p::QuadraticEulerResult)(x::Real)
@@ -1241,7 +1270,7 @@ function (p::QuadraticEulerResult)(x::Real)
                 s = algebraic(Rational{BigInt}(x) - p.center)
                 h = algebraic(p.reference)
                 parameter = s + sqrt(s^2 + h^2)
-                euler_exact_zero(p, parameter, h) && return BigFloat(0)
+                euler_exact_zero(p, parameter, h, limit) && return BigFloat(0)
             end
             throw(AlgorithmFailedError("Could not certify quadratic Euler evaluation at the requested precision"))
         end
