@@ -1,12 +1,14 @@
 using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, Symbolics
+import SymbolicIntegrationRischIntegrate
 
 makedocs(
     sitename = "SymbolicIntegration.jl",
-    modules = [SymbolicIntegration, SymbolicIntegrationMaxima],
+    modules = [SymbolicIntegration, SymbolicIntegrationMaxima, SymbolicIntegrationRischIntegrate],
     clean = true,
     doctest = true,
     linkcheck = false,
     checkdocs = :exports,
+    checkdocs_ignored_modules = [SymbolicIntegrationRischIntegrate.RischIntegrate],
     format = Documenter.HTML(
         assets = String[],
         canonical = "https://symbolicintegration.juliasymbolics.org/stable/",

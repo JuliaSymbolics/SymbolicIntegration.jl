@@ -1,2 +1,9 @@
 [default.extend-words]
 numer = "numer"
+
+[files]
+extend-exclude = [
+    # Vendored from jverzani/RischIntegrate.jl (MIT); upstream spellings are kept. See
+    # lib/SymbolicIntegrationRischIntegrate/src/VENDORING.md.
+    "lib/SymbolicIntegrationRischIntegrate/src/vendor/",
+]
