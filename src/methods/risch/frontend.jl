@@ -317,6 +317,16 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function exact_integer_exponent(value)
+    if value isa Integer
+        return -typemax(Int) <= value <= typemax(Int) ? Int(value) : nothing
+    elseif value isa Rational && isone(denominator(value))
+        n = numerator(value)
+        return -typemax(Int) <= n <= typemax(Int) ? Int(n) : nothing
+    end
+    return nothing
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -368,10 +378,9 @@ function analyze_expr(
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs)
         p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs)
-        if isa(p2, Integer)
-            return p1^p2
-        elseif isa(p2, Number)
-            throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
+        exponent = exact_integer_exponent(something(exact_float_coefficient(p2), p2))
+        if exponent !== nothing
+            return p1 isa Integer && exponent < 0 ? (1 // p1)^(-exponent) : p1^exponent
         end
         throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
     elseif op == exp
@@ -564,11 +573,12 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        @assert isa(as[2], Integer)
-        if as[2] >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^as[2]
+        exponent = exact_integer_exponent(something(exact_float_coefficient(as[2]), as[2]))
+        @assert exponent !== nothing
+        if exponent >= 0
+            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^exponent
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-as[2])
+            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-exponent)
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
@@ -729,8 +739,9 @@ function collect_radicals!(radicals, f, x, extended::Bool = false)
     end
     exponent = if op === (^)
         value = unwrap_const(args[2])
-        if value isa Integer
-            extended && !(0 <= value <= 6) && return false
+        degree = exact_integer_exponent(value)
+        if degree !== nothing
+            extended && !(0 <= degree <= 6) && return false
             return collect_radicals!(radicals, args[1], x, extended)
         end
         value
