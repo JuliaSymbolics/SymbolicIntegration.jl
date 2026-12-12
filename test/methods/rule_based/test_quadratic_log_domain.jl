@@ -37,6 +37,102 @@ using Symbolics
     end
 end
 
+@testset "Irrational quadratic logarithm evaluation" begin
+    @variables x
+    @testset "Repeated differentiation" begin
+        q = -3 + π * x - 2x^2
+        F = integrate((π - 4x) / q, x, RuleBasedMethod())
+        D = Differential(x)
+        dF = Symbolics.expand_derivatives(D(F))
+        ddF = Symbolics.expand_derivatives(D(dF))
+        dddF = Symbolics.expand_derivatives(D(ddF))
+        ddf = Symbolics.build_function(ddF, x; expression = Val(false))
+        dddf = Symbolics.build_function(dddF, x; expression = Val(false))
+        for point in (0.5, -1.0)
+            Q = -3 + π * point - 2point^2
+            slope = (π - 4point) / Q
+            @test ddf(point) ≈ -4 / Q - slope^2
+            @test dddf(point) ≈ 12 * slope / Q + 2slope^3
+        end
+    end
+    @testset "Mixed precision" begin
+        setprecision(BigFloat, 256) do
+            for (a, point, T) in ((-3.0, 0.5f0, Float64), (BigFloat(-3), 0.5, BigFloat))
+                q = a + π * x - 2x^2
+                F = integrate((π - 4x) / q, x, RuleBasedMethod())
+                dF = Symbolics.expand_derivatives(Differential(x)(F))
+                f = Symbolics.build_function(F, x; expression = Val(false))
+                df = Symbolics.build_function(dF, x; expression = Val(false))
+                ref, dref = setprecision(BigFloat, 512) do
+                    A, B, X = BigFloat.((a, π, point))
+                    Q = A + B * X - 2X^2
+                    (log(-Q), (B - 4X) / Q)
+                end
+                for (actual, expected) in ((f(point), T(ref)), (df(point), T(dref)))
+                    @test actual isa T
+                    @test abs(actual - expected) <= 2eps(expected)
+                end
+            end
+        end
+    end
+    @testset "Complex evaluation" begin
+        q = -3 + π * x - 2x^2
+        F = integrate((π - 4x) / q, x, RuleBasedMethod())
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        point = 0.5 + 0.25im
+        Q = -3 + π * point - 2point^2
+        for nanmath in (true, false)
+            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+            @test isfinite(f(point))
+            @test exp(f(point)) ≈ -Q
+            @test df(point) ≈ (π - 4point) / Q
+        end
+    end
+    @testset "Compiled values and derivatives across numeric types" begin
+        exact = -big(17) // 5
+        cases = (
+            (-3, -2, -4, 0.5, Float64),
+            (-3, -2, -4, 0.5f0, Float32),
+            (-3, -2, -4.0, 0.5f0, Float64),
+            (BigFloat(-3), -2, -4, 0.5, BigFloat),
+            (big(-3), -2, -4, 0.5, BigFloat),
+            (exact, -2, -4, 0.5, BigFloat),
+            (exact + 1 // big(2)^100, -2, -4, 0.5, BigFloat),
+            (-1, -3, -6, 0.0 + 0.0im, ComplexF64),
+            (-3, -3, -6, 0.5235987755982988 + 0.8519649770923463im, ComplexF64),
+        )
+        D = Differential(x)
+        for (a, c, e, point, T) in cases
+            @testset "a=$a, c=$c, e=$e, x=$point" begin
+                q = a + π * x + c * x^2
+                F = integrate((π + e * x) / q, x, RuleBasedMethod())
+                dF = Symbolics.expand_derivatives(D(F))
+                ddF = Symbolics.expand_derivatives(D(dF))
+                dddF = Symbolics.expand_derivatives(D(ddF))
+                refs = setprecision(BigFloat, 512) do
+                    X = big(point)
+                    A, B, C, E = BigFloat.((a, π, c, e))
+                    Q = A + B * X + C * X^2
+                    slope = (B + 2C * X) / Q
+                    scale = E / (2C)
+                    (
+                        scale * log(-Q), scale * slope,
+                        scale * (2C / Q - slope^2), scale * (2slope^3 - 6C * slope / Q),
+                    )
+                end
+                for nanmath in (true, false), (expr, ref) in zip((F, dF, ddF, dddF), refs)
+                    f = Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+                    actual, expected = f(point), T(ref)
+                    @test actual isa T
+                    @test isfinite(actual)
+                    @test abs(actual - expected) <= 2eps(abs(expected))
+                end
+            end
+        end
+    end
+end
+
 @testset "Negative-definite quadratic with divisions" begin
     @variables x
     q = -3 // 2 + x / 3 - 2x^2
@@ -179,5 +275,64 @@ end
                 @test isequal(result, log(q) / (b * n))
             end
         end
+    end
+end
+
+@testset "Irrational quadratic logarithm" begin
+    @variables x z
+    SI = SymbolicIntegration
+    bound(k, p, step) = setprecision(BigFloat, p) do
+        Rational{BigInt}(step(BigFloat(k)))
+    end
+    for k in (π, ℯ)
+        for (a, c) in ((-3, -2), (-bound(k, 180, nextfloat)^2 / 4, -1), (-1, -3))
+            q = a + k * x + c * x^2
+            F = integrate((k + 2c * x) / q, x, RuleBasedMethod())
+            @test SI.contains_op(SI.log_negative_quadratic, F)
+            dF = Symbolics.expand_derivatives(Differential(x)(F))
+            f = Symbolics.build_function(F, x; expression = Val(false))
+            df = Symbolics.build_function(dF, x; expression = Val(false))
+            setprecision(BigFloat, 256) do
+                for T in (Float64, BigFloat)
+                    vertex = -T(k) / (2T(c))
+                    large = T === BigFloat ? parse(BigFloat, "1e200") : 1.0e200
+                    for point in (zero(T), one(T), -one(T), vertex, prevfloat(vertex), nextfloat(vertex), large, -large)
+                        ref, dref = setprecision(BigFloat, 1024) do
+                            A, B, C, X = BigFloat.((a, k, c, point))
+                            s = (C * X + B) * X
+                            Q = A + s
+                            val = -3 // 2 < Q < -1 // 2 ? log1p(-(A + 1 + s)) : log(-Q)
+                            (val, (B + 2C * X) / Q)
+                        end
+                        for (actual, expected) in ((f(point), T(ref)), (df(point), T(dref)))
+                            @test isfinite(actual)
+                            @test abs(actual - expected) <= 2eps(expected)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for (a, b, c) in (
+            (1, 1, 1), (-3, 1, -2), (-1, 1, 1),
+            (z, 1, 1), (-1, 2, -1),
+            (-bound(π, 53, prevfloat)^2 / 4, π, -1),
+            (-bound(π, 512, nextfloat)^2 / 4, π, -1),
+            (-3, Base.MathConstants.eulergamma, -2),
+        )
+        q = a + b * x + c * x^2
+        F = integrate((b + 2c * x) / q, x, RuleBasedMethod())
+        @test !SI.contains_op(SI.log_negative_quadratic, F)
+        expected = if isequal((a, b, c), (-1, 2, -1))
+            2.0 * log(1 - x)
+        else
+            SI.negative_definite_quadratic(Symbolics.value(a), Symbolics.value(b), Symbolics.value(c)) ? log(-q) : log(q)
+        end
+        @test isequal(simplify(F - expected), 0)
+    end
+    setprecision(BigFloat, 8) do
+        a = nextfloat(-Float32(Float64(π)^2 / 4))
+        F = SI.trinomial_log_primitive(a, π, -1, π, -2, Symbolics.value(x))
+        @test !SI.contains_op(SI.log_negative_quadratic, F)
     end
 end
