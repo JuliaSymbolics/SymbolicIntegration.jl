@@ -245,16 +245,14 @@ end
 """
     named_quadratic_log_integral(p, q, x)
 
-The antiderivative `e / (2c) * log(abs(q))` of `p / q` for a quadratic
+The antiderivative `e / (2c) * log(-q)` of `p / q` for a quadratic
 `q = a + b*x + c*x^2` with a named-constant coefficient and `p = d + e*x`, or
 `nothing` unless `q` is proven negative-definite and `p` exactly proportional to
 `dq/dx`. The coefficients are the exact rational values of the expanded
-polynomials with `π` and `ℯ` kept formal, so every written form of `q` is
-handled alike and a numerator that is proportional only after rounding is
-declined. A fractional coefficient of the logarithm argument is the `Float64` it
-equals exactly, else an exact `BigFloat` literal from `q` if present, else a
-widened exact rational (`Rational{Int128}` when numerator and denominator fit in
-`Int64`, otherwise `Rational{BigInt}`).
+polynomials with `π` and `ℯ` kept formal. A linear coefficient of `π` or `ℯ`
+uses `log_negative_quadratic`, which evaluates `-q` before taking the real or
+complex logarithm. If the named constants cancel, the argument is rebuilt
+from the exact rational coefficients.
 """
 function named_quadratic_log_integral(p, q, x)
     contains_named_constant(q) && poly_degree(q, x) == 2 || return nothing
@@ -263,32 +261,34 @@ function named_quadratic_log_integral(p, q, x)
     a, b, c, d, e = coeffs
     iszero(e) && return nothing
     exact_derivative_proportion(b, c, d, e) && negative_definite_quadratic(a, b, c) || return nothing
-    written = fractional_literals(q)
-    terms = map(v -> argument_coefficient(v, written), (a, b, c))
-    argument = terms[1] + terms[2] * x + terms[3] * x^2
-    return exact_quotient_multiplier(e, c) * log(negated_negative_quadratic(argument))
+    written = coefficient_literals(q)
+    A, B, C = map(v -> argument_coefficient(v, written), (a, b, c))
+    if b === π || b === ℯ
+        E = argument_coefficient(e, coefficient_literals(p))
+        return log_negative_quadratic(unwrap_named_constant(A), b, unwrap_named_constant(C), unwrap_named_constant(E), x)
+    end
+    return exact_quotient_multiplier(e, c) * log(-(A + B * x + C * x^2))
 end
 
-# The non-integer real literals written in `u`.
-function fractional_literals(u, found = Union{AbstractFloat, Rational}[])
+# The fractional and BigFloat literals written in `u`.
+function coefficient_literals(u, found = Union{AbstractFloat, Rational}[])
     u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
     if u isa Union{AbstractFloat, Rational}
-        isfinite(u) && !isinteger(u) && push!(found, u)
+        isfinite(u) && (u isa BigFloat || !isinteger(u)) && push!(found, u)
     elseif iscall(u)
-        foreach(a -> fractional_literals(a, found), arguments(u))
+        foreach(a -> coefficient_literals(a, found), arguments(u))
     end
     return found
 end
 
-# Exact coefficient for the logarithm argument: dyadic fractions use `Float64`,
-# non-dyadic fractions preserve a matching `BigFloat` literal or widen to
-# `Rational{Int128}` (or `Rational{BigInt}`) to avoid integer-point overflow.
+# Preserve a matching `BigFloat` literal first. Otherwise, use an exact integer,
+# an exactly equal `Float64`, or a widened rational coefficient.
 function argument_coefficient(v::Rational, written)
+    i = findfirst(l -> l isa BigFloat && l == v, written)
+    isnothing(i) || return Symbolics.Num(written[i])
     isinteger(v) && return exact_coefficient_expression(v)
     f = Float64(v)
     isfinite(f) && f == v && return Symbolics.Num(f)
-    i = findfirst(l -> l isa BigFloat && l == v, written)
-    isnothing(i) || return Symbolics.Num(written[i])
     return wide_rational_expression(v)
 end
 argument_coefficient(v, _) = Symbolics.Num(v)
@@ -319,10 +319,6 @@ function exact_quotient_multiplier(e, c)
     return exact_coefficient_expression(re / (2 * rc)) * prod(Symbolics.Num, ke; init = 1)
 end
 
-# Equal to `-q` for negative `q`. Negating π or ℯ gives a Float64, so `-q` would
-# round them ahead of a higher-precision evaluation.
-negated_negative_quadratic(q) = contains_named_constant(q) ? abs(q) : -q
-
 function negative_definite_binomial(a, b, n)
     eq(n, 2) && return negative_definite_quadratic(a, 0, b)
     a, b, n = map(SymbolicUtils.unwrap_const, (a, b, n))
@@ -341,8 +337,7 @@ function negative_definite_composed_quadratic(q, x)
     symbolic_iszero(residual) || return false
     terms = (x^0, x^n, x^degree)
     all(term -> any(t -> isequal(term, t), terms), keys(coeffs)) || return false
-    certify = degree == 2 ? negative_definite_quadratic : negative_definite_rational_quadratic
-    return certify((get(coeffs, term, 0) for term in terms)...)
+    return negative_definite_rational_quadratic((get(coeffs, term, 0) for term in terms)...)
 end
 
 function eq(a, b)

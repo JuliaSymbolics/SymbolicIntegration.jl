@@ -73,20 +73,35 @@ end
                     @test abs(actual - expected) <= 2eps(expected)
                 end
             end
+            for a in (BigFloat(-3.125), BigFloat(-3)), args in ((), (RuleBasedMethod(),))
+                q = a + x * (π - 2x)
+                F = integrate((π - 4x) / q, x, args...)
+                expected = log(-a)
+                for nanmath in (true, false)
+                    f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                    value = f(0.0)
+                    @test value isa BigFloat
+                    @test abs(value - expected) <= 2eps(expected)
+                end
+            end
         end
     end
     @testset "Complex evaluation" begin
-        q = -3 + π * x - 2x^2
-        F = integrate((π - 4x) / q, x, RuleBasedMethod())
-        dF = Symbolics.expand_derivatives(Differential(x)(F))
         point = 0.5 + 0.25im
-        Q = -3 + π * point - 2point^2
-        for nanmath in (true, false)
-            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
-            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
-            @test isfinite(f(point))
-            @test exp(f(point)) ≈ -Q
-            @test df(point) ≈ (π - 4point) / Q
+        for b in (π, ℯ), q in (-3 + b * x - 2x^2, -3 + x * (b - 2x)), args in ((), (RuleBasedMethod(),))
+            F = integrate((b - 4x) / q, x, args...)
+            dF = Symbolics.expand_derivatives(Differential(x)(F))
+            Q = -3 + point * (b - 2point)
+            slope = (b - 4point) / Q
+            for nanmath in (true, false)
+                f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+                @test isfinite(f(point))
+                @test exp(f(point)) ≈ -Q
+                actual = df(point)
+                @test actual ≈ slope
+                @test imag(actual) ≈ imag(slope)
+            end
         end
     end
     @testset "Compiled values and derivatives across numeric types" begin
@@ -320,7 +335,7 @@ end
         # The result must not depend on how the same quadratic is written.
         for q in (c + x * (π - x), (π - x) * x + c, c + π * x - x^2, -x^2 + π * x + c)
             result = integrate((π - 2x) / q, x, args...; options...)
-            @test precise_quadratic_log(result)
+            @test SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, result)
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
             for nanmath in (true, false)
                 f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
@@ -411,7 +426,7 @@ end
         )
         for args in ((), (RuleBasedMethod(),))
             result = integrate(p / q, x, args...)
-            @test contains_abs(result)
+            @test SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, result)
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
             for nanmath in (true, false)
                 f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
@@ -460,6 +475,21 @@ end
 
 @testset "Logarithm argument evaluates at integer points" begin
     @variables x
+    q = -3 + x * (π - 2x)
+    point = Int64(10_000_000_000)
+    t = Float64(point)
+    Q = -3 + t * (π - 2t)
+    for args in ((), (RuleBasedMethod(),))
+        F = integrate((π - 4x) / q, x, args...)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+            @test f(point) ≈ log(-Q)
+            @test df(point) ≈ (π - 4t) / Q
+        end
+    end
+
     noise = π * x * (1 + x) - π * x^2 - π * x
     r = 4728779608739021 // 2251799813685248
     a = -19674011002723404 // 10^16
@@ -496,7 +526,7 @@ end
     @variables x
     X = Symbolics.value(x)
     named = SymbolicIntegration.named_quadratic_log_integral
-    literals = SymbolicIntegration.fractional_literals
+    literals = SymbolicIntegration.coefficient_literals
 
     q = -3 + x * (π - 2.1x)
     @test literals(Symbolics.value(q)) == [-2.1]
@@ -512,7 +542,7 @@ end
     @test !isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
     for args in ((), (RuleBasedMethod(),))
         result = integrate(p / q, x, args...)
-        @test contains_abs(result)
+        @test SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, result)
         derivative = Symbolics.expand_derivatives(Differential(x)(result))
         for nanmath in (true, false)
             f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
@@ -537,7 +567,7 @@ end
     @test !isnothing(named(Symbolics.value(p), Symbolics.value(q), X))
     for args in ((), (RuleBasedMethod(),))
         result = integrate(p / q, x, args...)
-        @test contains_abs(result)
+        @test SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, result)
         for nanmath in (true, false)
             f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
             setprecision(BigFloat, 256) do
