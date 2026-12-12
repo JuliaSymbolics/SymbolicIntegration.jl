@@ -259,8 +259,7 @@ the coefficient field independently of `use_algebraic_closure`.
 The radicand must have a positive leading coefficient and no two distinct
 real zeros. Its center `x₀ = -b/(2a)` must be a `Float64` value, or the
 radicand must have no real zero and a vertex height `c/a - x₀²` of at least
-`x₀²/2^40`, so that rounding the center at 64 bits or more stays far below
-the vertex half-width.
+`x₀²/2^40`.
 
 The integrand must be finite on the whole real line. The substitution turns
 it into a rational function of the Euler parameter `u`, which ranges over
@@ -307,19 +306,24 @@ A radicand without real zeros applies the substitution on the whole real
 line. A radicand with a repeated zero uses the absolute value of a linear
 factor, with the integration constants matched at the zero.
 
-The antiderivative evaluates the square root from the exact center `x₀` and
-vertex value `v` of the radicand, as `sqrt(a) * hypot(x - x₀, sqrt(v/a))`,
-which neither overflows for large arguments nor underflows for small vertex
-values. On the side of the center where the Euler parameter would cancel, it
-is written in its rationalized form. A narrow radicand far from the origin
-therefore keeps its accuracy at floating-point inputs.
-
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
-to the transformed rational function as for linear radicands. Definite
-quadratic logarithm arguments are kept in completed-square form. Irrational
-coefficients, and the constants that match the branches at a
-repeated root, are evaluated at the active `BigFloat` precision.
+to the transformed rational function as for linear radicands.
+
+For a radicand without real zeros, the antiderivative evaluates the Euler
+parameter from the exact center and vertex height. It uses the rationalized
+form below the center and evaluates the difference from the vertex parameter
+separately near the center. Primitives with logarithms or arctangents are set
+to zero at the vertex. When the integrand vanishes at the vertex, its exact
+multiplicity helps bound the primitive nearby. The evaluator uses the exact
+coefficients and increases the precision of the enclosures for the full
+primitive and its derivative before returning a value at the active `BigFloat`
+precision. It raises an evaluation error if it cannot certify the requested
+accuracy within 16,384 extra bits.
+
+At a repeated zero, definite quadratic logarithm arguments are kept in
+completed-square form. Irrational coefficients and the constants that match
+the branches are evaluated at the active `BigFloat` precision.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.

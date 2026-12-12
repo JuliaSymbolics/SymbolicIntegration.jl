@@ -718,3 +718,78 @@ end
         end
     end
 end
+
+@testset "Cancellation in centered quadratic primitives" begin
+    @variables x
+    q = sqrt(1 + x^2)
+    u = x + q
+    scale = big(1000)^40
+    δ = 1 // 2^17
+    function check(f, a, b, expected_slope, expected_increment; rtol)
+        F = integrate(f, x, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+        evaluate(g) = Symbolics.build_function(g, x; expression = Val(false))
+        value = evaluate(F)
+        slope = evaluate(Symbolics.derivative(F, x))
+        @test isapprox(slope(b), expected_slope; rtol)
+        @test isapprox(value(b) - value(a), expected_increment; rtol)
+    end
+    @testset "Laurent and logarithm terms" begin
+        a, b = 0.00098, 0.001
+        slope, increment = setprecision(1024) do
+            left, right = BigFloat(a), BigFloat(b)
+            series = sum(0:60) do k
+                n = 41 + 2k
+                binomial(big(2k), k) * (-1 // big(4))^k * (right^n - left^n) / n
+            end
+            scale * right^40 / sqrt(1 + right^2), scale * series
+        end
+        check(scale * x^40 / q, a, b, slope, increment; rtol = 1.0e-14)
+    end
+    @testset "Close poles at 64-bit precision" begin
+        setprecision(64) do
+            a, b = BigFloat(0), BigFloat("0.225")
+            slope, increment = setprecision(1024) do
+                t = BigFloat(b; precision = 1024)
+                root = sqrt(1 + t^2)
+                v = t + root + 1 + δ
+                v0 = 2 + big(δ)
+                series = sum(0:30) do k
+                    n = 5 + k
+                    binomial(big(k + 2), 2) * big(δ)^k * (v0^-n - v^-n) / n
+                end
+                (1 + t / root) / ((v - δ)^3 * v^3), series
+            end
+            check((1 + x / q) / ((u + 1)^3 * (u + 1 + δ)^3), a, b, slope, increment; rtol = 1.0e-17)
+        end
+    end
+end
+
+@testset "Unsupported high-degree cube root" begin
+    @variables x
+    reject(f, method) = integrate(f, x, method)
+    method = RischMethod()
+    f = cbrt(1 + (1 + x)^8192)
+    @test SymbolicIntegration.contains_int(Symbolics.unwrap(reject(f, method)))
+    @test_throws SymbolicIntegration.NotImplementedError reject(f, RischMethod(catch_errors = false))
+    @test (@allocated reject(f, method)) < 100_000
+end
+
+@testset "Centered primitive near a high-order zero" begin
+    @variables x
+    q = sqrt(1 + x^2)
+    scale = big(1000)^40
+    @testset "catch_errors=$catch_errors" for catch_errors in (true, false)
+        F = integrate(scale * x^40 / q, x, RischMethod(; catch_errors))
+        dF = Symbolics.derivative(F, x)
+        primitive = Symbolics.build_function(F, x; expression = Val(false))
+        slope = Symbolics.build_function(dF, x; expression = Val(false))
+        @test iszero(primitive(0))
+        @test iszero(slope(0))
+        setprecision(256) do
+            t = ldexp(BigFloat(1), -512)
+            @test isapprox(slope(t), scale * t^40; rtol = 64eps(BigFloat))
+            @test isapprox(primitive(t) - primitive(0), scale * t^41 / 41; rtol = 64eps(BigFloat))
+        end
+    end
+end
