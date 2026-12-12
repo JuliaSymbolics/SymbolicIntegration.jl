@@ -680,3 +680,22 @@ end
     @test_throws SymbolicIntegration.NotImplementedError reject(f, RischMethod(catch_errors = false))
     @test (@allocated reject(f, method)) < 100_000
 end
+
+@testset "Centered primitive near a high-order zero" begin
+    @variables x
+    q = sqrt(1 + x^2)
+    scale = big(1000)^40
+    @testset "catch_errors=$catch_errors" for catch_errors in (true, false)
+        F = integrate(scale * x^40 / q, x, RischMethod(; catch_errors))
+        dF = Symbolics.derivative(F, x)
+        primitive = Symbolics.build_function(F, x; expression = Val(false))
+        slope = Symbolics.build_function(dF, x; expression = Val(false))
+        @test iszero(primitive(0))
+        @test iszero(slope(0))
+        setprecision(256) do
+            t = ldexp(BigFloat(1), -512)
+            @test isapprox(slope(t), scale * t^40; rtol = 64eps(BigFloat))
+            @test isapprox(primitive(t) - primitive(0), scale * t^41 / 41; rtol = 64eps(BigFloat))
+        end
+    end
+end

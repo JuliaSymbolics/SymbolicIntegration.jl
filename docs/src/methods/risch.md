@@ -300,11 +300,13 @@ the difference from the vertex parameter separately near the center.
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
 to the transformed rational function as for linear radicands. Primitives
-with logarithms or arctangents are set to zero at the vertex. The evaluator
-uses the exact coefficients and increases the precision of the enclosures
-for the full primitive and its derivative before returning a value at the
-active `BigFloat` precision. It raises an evaluation error if it cannot
-certify the requested accuracy within 16,384 extra bits.
+with logarithms or arctangents are set to zero at the vertex. When the
+integrand vanishes at the vertex, its exact multiplicity helps bound the
+primitive nearby. The evaluator uses the exact coefficients and increases
+the precision of the enclosures for the full primitive and its derivative
+before returning a value at the active `BigFloat` precision. It raises an
+evaluation error if it cannot certify the requested accuracy within 16,384
+extra bits.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.

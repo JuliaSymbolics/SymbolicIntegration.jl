@@ -1184,13 +1184,22 @@ function evaluate_euler(p::QuadraticEulerPrimitive, u, reference, delta)
     return sum(t -> centered_euler_value(t, u, reference, delta), p.functions; init = rational)
 end
 
-function evaluate_euler(p::QuadraticEulerSlope, u, reference, delta)
+function euler_slope_quotient(p::QuadraticEulerSlope, u, reference)
     n = evaluate_euler(p.numerator_at_vertex_removed, u)
-    if p.order > 0
-        factor = p.quadratic_factor ? delta * (u + reference) : delta
-        n *= factor^p.order
-    end
+    p.quadratic_factor && p.order > 0 && (n *= (u + reference)^p.order)
     return n / evaluate_euler(denominator(p.ratio), u)
+end
+
+function evaluate_euler(p::QuadraticEulerSlope, u, reference, delta)
+    quotient = euler_slope_quotient(p, u, reference)
+    return p.order == 0 ? quotient : delta^p.order * quotient
+end
+
+function euler_near_vertex(p::QuadraticEulerSlope, u, reference, delta)
+    interval = Nemo.setunion(u, reference)
+    quotient = euler_slope_quotient(p, interval, reference) * evaluate_euler(p.jacobian, interval)
+    # The quotient on the interval bounds the integral after factoring out the vertex zero.
+    return delta^(p.order + 1) / (p.order + 1) * quotient
 end
 
 euler_exact_zero(p::QuadraticEulerSlope, u, _) = iszero(evaluate_euler(numerator(p.ratio), u))
@@ -1204,6 +1213,8 @@ end
 
 function (p::QuadraticEulerResult)(x::Real)
     isfinite(x) || return BigFloat(NaN)
+    centered = p isa QuadraticEulerPrimitive && !isempty(p.functions)
+    centered && x == p.center && return zero(BigFloat)
     bits = precision(BigFloat)
     work_bits = bits + 32
     limit = bits + 16384
@@ -1215,6 +1226,10 @@ function (p::QuadraticEulerResult)(x::Real)
         root = sqrt(square + reference^2; check = false)
         u = x < p.center ? reference^2 / (root - shifted) : root + shifted
         delta = abs(shifted) < reference ? shifted + square / (root + reference) : u - reference
+        if centered && p.slope.order > 0 && Nemo.overlaps(u, reference)
+            value = euler_near_vertex(p.slope, u, reference, delta)
+            isfinite(value) && Nemo.accuracy_bits(value) >= bits + 8 && return BigFloat(value)
+        end
         value = evaluate_euler(p, u, reference, delta)
         if isfinite(value) && (iszero(value) || Nemo.accuracy_bits(value) >= bits + 8)
             return BigFloat(value)
