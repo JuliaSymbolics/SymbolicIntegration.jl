@@ -138,6 +138,7 @@ end
     pair(u, v) = SymbolicIntegration.linear_pair(unwrap(u), unwrap(v), unwrap(x))
     k, c = Int64(1) << 40, Int64(1) << 24
     h = Int64(1) << 32
+    zero_divisor = (a + 1)^2 - a^2 - 2a - 1
 
     @testset "$T slope, $W partner" for (T, s) in (
                 (Float16, 12), (Float32, 40), (Float64, 60), (BigFloat, 100),
@@ -194,6 +195,10 @@ end
         (x + Inf, x + Inf, false),
         (abs(x) + x, x + 1, false),
         (x, abs(2.0^53 * (x + 1.0) + x) + x, false),
+        ((x + 1) / zero_divisor, x + 1, false),
+        (x + 1, (x + 1) / zero_divisor, false),
+        ((a * x + a) / zero_divisor, x + 1, false),
+        ((x + a) / zero_divisor, (x + a) / zero_divisor, false),
     )
     @testset "$u, $v" for (u, v, expected) in cases
         @test pair(u, v) == expected

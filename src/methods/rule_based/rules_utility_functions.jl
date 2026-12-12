@@ -1024,7 +1024,16 @@ function exact_affine_coefficients(u, x, atoms)
     (exact === nothing || exact isa Number || eq(exact, x)) && return nothing
     slope, intercept, islinear = Symbolics.linear_expansion(simplify(exact; expand = true), x)
     islinear && !eq(slope, 0) || return nothing
-    return map(SymbolicUtils.unwrap_const ∘ SymbolicUtils.unwrap, (slope, intercept))
+    coefficients = map(SymbolicUtils.unwrap_const ∘ SymbolicUtils.unwrap, (slope, intercept))
+    # A divisor that expands to zero leaves `1//0` in the coefficients.
+    all(has_finite_numbers, coefficients) || return nothing
+    return coefficients
+end
+
+function has_finite_numbers(term)
+    term = SymbolicUtils.unwrap_const(term)
+    term isa Number && return isfinite(term)
+    return !iscall(term) || all(has_finite_numbers, arguments(term))
 end
 
 # LinearPairQ[u,v,x] returns True iff u and v are linear not equal x but u/v is a constant wrt x.
