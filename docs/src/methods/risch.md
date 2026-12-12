@@ -268,6 +268,50 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+Trigonometric arguments that are rational multiples of each other are rewritten
+in one shared angle `θ`, with harmonic orders up to 64. This requires the default
+`use_algebraic_closure=false` and an integrand that is a rational expression, with
+integer or rational coefficients, in the trigonometric functions of those
+arguments; `log(x) + cos(x) * tan(x)` is not supported. A real primitive is
+returned only when it consists of a trigonometric polynomial and logarithms of
+`cos(θ)` or `cos(2θ)`, as for `cos(x) * tan(x)`, `sin(x) + sin(2x)` or
+`tan(x) + tan(2x)`. It is written with squared sines, and with `log1p` where
+`|tan(kθ)| < 1`, so that it vanishes term by term at `θ = 0`; elsewhere each
+logarithm is `log(abs(cos(kθ)))`, which stays finite near its poles.
+
+All other such integrands are left unevaluated (or raise `NotImplementedError`
+with `catch_errors=false`), including those whose primitive needs:
+
+- other rational functions of sine and cosine, such as
+  `(sin(x) + 4sin(4x)) / (3 + cos(x) + cos(4x))`;
+- other logarithms, such as for `tan(x) + tan(3x)` or `sec(x) + sec(2x)`;
+- terms in `x` itself, such as for `sin(x)^2 + cos(2x)`;
+- terms that largely cancel each other at `θ = 0`, such as for
+  `sin(x) * sin(2x)`, `tan(x) - tan(2x) / 2` or `cos(x) + cos(2x)`;
+- harmonic terms that largely cancel each other at `θ = π / 2p`, where `p` is the
+  greatest common divisor of the harmonics, such as for
+  `sin(x) - 3sin(3x) + sin(2x)`.
+
+The same applies to floating-point coefficients, when rewriting the coefficients
+overflows machine integers, or when a coefficient of the shared angle exceeds
+`typemax(Int32)`.
+
+The evaluated primitive has these floating-point limits:
+
+- the difference of two nearby values loses digits where the primitive itself is
+  not small;
+- cancellation between terms at angles other than the two above is not detected,
+  and with large coefficients it can lose every digit of an increment, as for
+  `10^16 * (cos(x) + 3cos(3x))` near `x = π / 2`;
+- a squared sine or tangent in the subnormal range of the float type keeps fewer
+  digits, and below that range evaluates to zero, before the coefficient scales
+  it. In `Float16`, the primitive of `10000 * (sin(x) + sin(2x))` is zero at
+  `x = Float16(1e-4)`.
+
+Arguments are not combined when the integrand also contains exponential or
+hyperbolic functions, and exponentials with related arguments, such as
+`exp(x) / (1 + exp(2x))`, are not supported.
+
 `RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
 which jumps at zero. Antiderivatives involving `acot` are valid on intervals
 where its argument does not cross zero; integration constants can be chosen
