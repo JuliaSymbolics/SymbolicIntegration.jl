@@ -556,3 +556,15 @@ end
         @test !SymbolicIntegration.contains_op(abs, F_same_sign)
     end
 end
+
+@testset "Number-typed exponential quotient coefficients" begin
+    @variables x b k
+    @variables coefficient::Number
+    exponential = exp(k * x)
+    denominator = Symbolics.Num(coefficient) + b * exponential
+
+    for integrand in (x / denominator, x * exponential / denominator)
+        @test SymbolicIntegration.contains_int(integrate(integrand, x))
+        @test SymbolicIntegration.contains_int(integrate(integrand, x, RuleBasedMethod()))
+    end
+end
