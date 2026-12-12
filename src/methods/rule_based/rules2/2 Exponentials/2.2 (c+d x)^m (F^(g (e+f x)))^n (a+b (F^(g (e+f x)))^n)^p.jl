@@ -7,11 +7,13 @@ file_rules = [
             !contains_var((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
                 igt((~m), 0) ?
                 let
+                    primitive = removable_euler_quotient((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x); weighted = true)
+                    primitive === nothing || return primitive
                     base = SymbolicUtils.unwrap_const((~F))
                     a = SymbolicUtils.unwrap_const((~a))
                     b = SymbolicUtils.unwrap_const((~b))
-                    use_real_log = eq((~m), 1) && eq((~n), 1) && base isa Real && base > 0 &&
-                    all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g))) &&
+                    use_real_log = eq((~m), 1) && base isa Real && base > 0 &&
+                    all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g), (~n))) &&
                     if a isa Real && b isa Real
                         a < 0 < b || b < 0 < a
                 elseif eq((~a) + (~b), 0)
