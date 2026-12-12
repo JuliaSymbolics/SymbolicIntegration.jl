@@ -100,6 +100,79 @@ function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     return removable_euler_primitive(x, rate, weighted, d, b)
 end
 
+# Antiderivative of `(c + d * x)^2 / (a + b * E)`, or of `(c + d * x)^2 * E / (a + b * E)`
+# when `weighted`, where `E = base^(g * (e + f * x))` and `b / a < 0`. The arguments are
+# converted to a common floating-point type of at least `Float64` before any arithmetic.
+function quadratic_euler_primitive(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    inputs = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, inputs)..., Float64))
+    x, base, a, b, c, d, e, f, g = map(v -> convert(W, v), inputs)
+
+    # With `z = -b * E / a = exp(u)` and `P = (c + d * x)^2`, the weighted integral is
+    # (P * log|1 - z| + P′ * Li₂(z) / rate - P″ * Li₃(z) / rate^2) / (b * rate).
+    rate = g * f * log(base)
+    offset = g * e * log(base) + log(-b / a)
+    u = rate * x + offset
+    slope(t) = 2d * (c + d * t)
+    integral(t) = t * (c^2 + t * (c * d + t * d^2 / 3))
+
+    # Evaluate at `w = exp(-|u|) <= 1`, which cannot overflow.
+    v = -abs(u)
+    w = exp(v)
+    tail = zero(W)
+    if !iszero(w)
+        numerator = (c + d * x)^2
+        # The product vanishes in the limit where `numerator` and `1 - z` are both zero.
+        if !iszero(numerator)
+            tail = numerator * (w > 1 // 2 ? log(-expm1(v)) : log1p(-w))
+        end
+        tail += (u > 0 ? -slope(x) : slope(x)) / rate * PolyLog.reli(2, w) -
+            2 * d^2 / rate / rate * PolyLog.reli(3, w)
+        tail /= rate
+    end
+
+    # For `u > 0` the inversion formulas of Li₂ and Li₃ turn the terms in `z` into the
+    # integral of `P` from the point `z = 1`, so the unweighted polynomial cancels exactly.
+    unweighted = integral(x)
+    if u > 0
+        root = -offset / rate
+        unweighted = integral(root) - convert(W, π)^2 / 3 * slope(root) / rate / rate
+    end
+    weighted || return (unweighted - tail) / a
+    return ((u > 0 ? integral(x) - unweighted : zero(W)) + tail) / b
+end
+
+# Not `@register_symbolic`, which would define a method for every mix of symbolic and
+# numeric arguments. The rule-based frontend rebuilds terms, so these must be defined.
+SymbolicUtils.promote_symtype(::typeof(quadratic_euler_primitive), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_euler_primitive), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+
+function quadratic_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+    eq(m, 2) && eq(n, 1) || return nothing
+    value = SymbolicUtils.unwrap_const(base)
+    value isa Real && value > 0 && value != 1 || return nothing
+    all((a, b, c, d, e, f, g)) do parameter
+        return SymbolicUtils.unwrap_const(parameter) isa Real ||
+            SymbolicUtils.symtype(parameter) <: Real
+    end || return nothing
+
+    # The logarithm and polylogarithms are real only for coefficients of opposite sign.
+    constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
+    if constant isa Real && exponential isa Real
+        sign(constant) * sign(exponential) < 0 || return nothing
+    elseif !eq(a, -b)
+        ratio = SymbolicUtils.unwrap_const(simplify(b ⨸ a))
+        ratio isa Real && isfinite(ratio) && ratio < 0 || return nothing
+    end
+
+    return SymbolicUtils.term(quadratic_euler_primitive, x, weighted, base, a, b, c, d, e, f, g)
+end
+
 using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
 @register_symbolic FresnelIntegrals.fresnels(z)
