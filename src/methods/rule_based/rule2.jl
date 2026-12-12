@@ -279,6 +279,17 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
     end
 
     neim_pass || matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
+    if neim_pass && length(arg_data) > length(arg_rule) && length(arg_rule) == 2
+        s1 = _is_bare_slot(arg_rule[1])
+        s2 = _is_bare_slot(arg_rule[2])
+        if s1 != s2
+            slot_rule, other_rule = s1 ? (arg_rule[1], arg_rule[2]) : (arg_rule[2], arg_rule[1])
+            return _match_quotient_as_product(
+                arguments(data)[1], arguments(data)[2], slot_rule, other_rule, matches;
+                tried = tried
+            )
+        end
+    end
     (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
 
     # ((7))
@@ -309,6 +320,105 @@ function _reciprocal(f)
     c = SymbolicUtils.unwrap_const(f)
     c isa Integer && return SymbolicUtils.Const{SymbolicUtils.SymReal}(1 // c)
     return f^-1
+end
+
+"""
+Return `true` when `r` is a single-argument pattern slot `~name` (or `~name::pred`),
+excluding segment slots (`~~name`) and default slots (`~!name`).
+"""
+function _is_bare_slot(r)
+    return isa(r, Expr) && r.head === :call && r.args[1] === :~ &&
+        !(isa(r.args[2], Expr) && r.args[2].head === :call && (r.args[2].args[1] === :~ || r.args[2].args[1] === :!))
+end
+
+"""
+Multiply all elements of `factors` except the one at index `skip`, returning `nothing`
+when no factors remain.
+"""
+function _product_excluding(factors, skip::Int)
+    acc = nothing
+    for i in eachindex(factors)
+        i == skip && continue
+        acc = acc === nothing ? factors[i] : acc * factors[i]
+    end
+    return acc
+end
+
+"""
+Form the symbolic quotient `num / den`, treating `nothing` as multiplicative identity `1`
+and avoiding `Int / Int` float conversion.
+"""
+function _symbolic_quotient(num, den)::SymsType
+    if den === nothing
+        return num === nothing ? SymbolicUtils.Const{SymbolicUtils.SymReal}(1) : num
+    elseif num === nothing
+        return _reciprocal(den)
+    end
+    num_c = SymbolicUtils.unwrap_const(num)
+    den_c = SymbolicUtils.unwrap_const(den)
+    if num_c isa Union{Integer, Rational} && den_c isa Union{Integer, Rational}
+        return SymbolicUtils.Const{SymbolicUtils.SymReal}(num_c ⨸ den_c)
+    end
+    q = num / den
+    return q isa SymsType ? q : SymbolicUtils.Const{SymbolicUtils.SymReal}(q)
+end
+
+"""
+Match a symbolic quotient `n / d` against a binary product pattern `slot_rule * other_rule`
+by assigning `other_rule` to one numerator factor or reciprocal denominator factor and
+binding the remaining quotient to `slot_rule`. When `:x` is bound in `matches`, the
+remaining quotient must be free of that integration variable.
+"""
+function _match_quotient_as_product(
+        n::SymsType, d::SymsType, slot_rule::Expr, other_rule, matches::MatchDict;
+        tried = nothing
+    )::MatchDict
+    has_x = haskey(matches, :x)
+    x_var = has_x ? matches[:x] : nothing
+    n_factors = if iscall(n) && operation(n) === *
+        arguments(n)
+    elseif symbolic_isone(n)
+        SymsType[]
+    else
+        SymsType[n]
+    end
+    d_factors = if iscall(d) && operation(d) === *
+        arguments(d)
+    else
+        SymsType[d]
+    end
+
+    if !(has_x && contains_var(d, x_var))
+        for i in eachindex(n_factors)
+            m1 = check_expr_r(n_factors[i], other_rule, matches; tried = tried)
+            m1 === FAIL_DICT && continue
+            rem = _symbolic_quotient(_product_excluding(n_factors, i), d)
+            has_x && contains_var(rem, x_var) && continue
+            m2 = end_of_tree(slot_rule.args[2], rem, m1)
+            m2 === FAIL_DICT && continue
+            already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+            !already && return m2::MatchDict
+        end
+    end
+
+    for i in eachindex(d_factors)
+        f = d_factors[i]
+        inv_f = if iscall(f) && (operation(f) === ^) && !(SymbolicUtils.unwrap_const(arguments(f)[1]) isa Integer)
+            arguments(f)[1]^(-arguments(f)[2])
+        else
+            _reciprocal(f)
+        end
+        m1 = check_expr_r(inv_f, other_rule, matches; tried = tried)
+        m1 === FAIL_DICT && continue
+        rem = _symbolic_quotient(symbolic_isone(n) ? nothing : n, _product_excluding(d_factors, i))
+        has_x && contains_var(rem, x_var) && continue
+        m2 = end_of_tree(slot_rule.args[2], rem, m1)
+        m2 === FAIL_DICT && continue
+        already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+        !already && return m2::MatchDict
+    end
+
+    return FAIL_DICT::MatchDict
 end
 
 """
