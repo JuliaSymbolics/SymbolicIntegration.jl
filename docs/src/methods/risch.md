@@ -258,8 +258,7 @@ the coefficient field independently of `use_algebraic_closure`.
 
 The radicand must have a positive leading coefficient and no real zero. Its
 center `x₀ = -b/(2a)` must be a `Float64` value, or its vertex height
-`c/a - x₀²` must be at least `x₀²/2^40`, so that rounding the center at 64 bits
-or more stays far below the vertex half-width.
+`c/a - x₀²` must be at least `x₀²/2^40`.
 
 The integrand must be finite on the whole real line. The substitution turns
 it into a rational function of the Euler parameter `u`, which ranges over
@@ -294,18 +293,18 @@ integrate(1 / (x + sqrt(x^2 + 1) - 2), x, RischMethod())    # pole at x = 3/4, r
 integrate(1 / (1 + sqrt(x^2 + 1 // big(10)^30)), x, RischMethod())  # pole at u ≈ -5e-31, returns ∫(…, x)
 ```
 
-The antiderivative evaluates the square root from the exact center `x₀` and
-vertex value `v` of the radicand, as `sqrt(a) * hypot(x - x₀, sqrt(v/a))`,
-which neither overflows for large arguments nor underflows for small vertex
-values. On the side of the center where the Euler parameter would cancel, it
-is written in its rationalized form. A narrow radicand far from the origin
-therefore keeps its accuracy at floating-point inputs.
+The antiderivative evaluates the Euler parameter from the exact center and
+vertex height. It uses the rationalized form below the center and evaluates
+the difference from the vertex parameter separately near the center.
 
 Conjugate residues are combined into real logarithms and one arctangent per
 pole, centered at that pole. The `max_radical_residue_degree` limit applies
-to the transformed rational function as for linear radicands. Definite
-quadratic logarithm arguments are kept in completed-square form. Irrational
-coefficients are evaluated at the active `BigFloat` precision.
+to the transformed rational function as for linear radicands. Primitives
+with logarithms or arctangents are set to zero at the vertex. The evaluator
+uses the exact coefficients and increases the precision of the enclosures
+for the full primitive and its derivative before returning a value at the
+active `BigFloat` precision. It raises an evaluation error if it cannot
+certify the requested accuracy within 16,384 extra bits.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.
