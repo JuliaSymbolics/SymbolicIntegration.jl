@@ -117,7 +117,7 @@ function has_substitution_radicand(f, x, inverse = false)
             has_substitution_radicand(args[2], x, !inverse)
     end
     radicand = substitution_radicand(f, inverse)
-    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x)
+    return radicand !== nothing && !isequal(radicand, x) && iscall(radicand) && substitution_argument(radicand, x)
 end
 
 function substitution_scale(factors, derivative_factors, x)
@@ -163,26 +163,34 @@ function format_substitution_primitive(f)
     return nothing
 end
 
+function widen_substitution_constants(t, x)
+    isequal(t, x) && return t
+    c = unwrap_const(t)
+    c isa Union{Integer, Rational} && return big(c)
+    iscall(t) || return t
+    return maketerm(
+        typeof(t), operation(t),
+        map(a -> widen_substitution_constants(a, x), arguments(t)),
+        metadata(t),
+    )
+end
+
 function integrate_factor_substitution(f, x; max_residue_degree)
-    SymbolicUtils.issym(x) && has_substitution_radicand(f, x) || return nothing
+    is_risch_variable(x) && has_substitution_radicand(f, x) || return nothing
     factors = Tuple{typeof(x), Bool}[]
     scalar = substitution_factors!(factors, f)
     (scalar === nothing || length(factors) < 2) && return nothing
 
     derivative_factors = empty(factors)
-    widen = SymbolicUtils.Rewriters.Postwalk() do t
-        c = unwrap_const(t)
-        return c isa Union{Integer, Rational} ? big(c) : nothing
-    end
     for (i, (radical, inverse)) in pairs(factors)
         radicand = substitution_radicand(radical, inverse)
         radicand === nothing && continue
-        iscall(radicand) || continue
+        !isequal(radicand, x) && iscall(radicand) || continue
 
         monomial = substitution_monomial_slope(radicand, x)
         if monomial === nothing
             substitution_argument(radicand, x) || continue
-            d = Symbolics.derivative(Symbolics.wrap(widen(radicand)), Symbolics.wrap(x))
+            d = Symbolics.derivative(Symbolics.wrap(widen_substitution_constants(radicand, x)), Symbolics.wrap(x))
             empty!(derivative_factors)
             derivative_scalar = substitution_factors!(derivative_factors, Symbolics.unwrap(d))
             derivative_scalar === nothing && continue

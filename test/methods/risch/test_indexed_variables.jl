@@ -1,0 +1,171 @@
+using Test
+using SymbolicIntegration
+using Symbolics
+using SymbolicUtils: SymbolicUtils
+
+@testset "[Risch] Indexed and non-scalar symbolic variables" begin
+    strict = RischMethod(catch_errors = false)
+    relaxed = RischMethod(catch_errors = true)
+    @variables x a t k::Int xs[1:2] A[1:2, 1:2] u(t) us(t)[1:2]
+
+    @testset "Issue #262 reproducer" begin
+        result = integrate(1 / (1 + xs[1]^2), xs[1], strict)
+        @test result isa Num
+        @test isequal(result, atan(xs[1]))
+        f_eval = Symbolics.build_function(result, xs[1]; expression = Val(false))
+        dresult = Symbolics.derivative(result, xs[1])
+        df_eval = Symbolics.build_function(dresult, xs[1]; expression = Val(false))
+        for point in (0.25, 0.75, 1.5)
+            @test isapprox(f_eval(point), atan(point); rtol = 1.0e-12)
+            @test isapprox(df_eval(point), 1 / (1 + point^2); rtol = 1.0e-12)
+        end
+    end
+
+    @testset "Supported variable forms" begin
+        for v in (xs[1], xs[2], A[1, 2], u, us[1], Num(xs[k]))
+            @testset "$(v)" begin
+                result = integrate(1 / (1 + v^2), v, strict)
+                @test result isa Num
+                @test isequal(result, atan(v))
+            end
+        end
+    end
+
+    @testset "Risch backend parity with scalar variable" begin
+        v = xs[1]
+        integrand_cases = (
+            ("rational", y -> (3y - 4y^2 + 3y^3) / (1 + y^2), (0.5, 1.25)),
+            ("algebraic closure retry", y -> 1 / (y^2 + 2), (0.5, 1.25)),
+            ("exponential", y -> y * exp(y), (0.5, 1.25)),
+            ("logarithm", y -> log(y)^2, (0.5, 1.5)),
+            ("trigonometric rational", y -> 1 / (1 + 2cos(y)), (0.7 + 0im, 1.2 + 0im)),
+            ("tangent", y -> tan(y), (0.3, 0.8)),
+            ("inverse tangent", y -> y * atan(y)^2, (0.5, 1.25)),
+            ("inverse cotangent", y -> acot(y), (0.5, 1.5)),
+            ("hyperbolic sine", y -> sinh(y), (0.5, 1.25)),
+            ("float linear", y -> 0.1y, (0.5, 1.5)),
+            ("float rational", y -> 1 / (1 + 2.5y), (0.5, 1.5)),
+            ("linear radical sqrt", y -> y * sqrt(1 + 3y), (0.25, 1.25)),
+            ("linear radical cbrt", y -> cbrt(y), (0.25, 1.25)),
+            ("factor substitution algebraic", y -> y^5 / sqrt(1 - y^6), (0.25, 0.75)),
+            ("factor substitution trig", y -> cos(2y) * sqrt(4 - sin(2y)), (0.25, 1.0)),
+        )
+
+        for (name, make_f, points) in integrand_cases
+            @testset "$name" begin
+                fv = make_f(v)
+                fx = make_f(x)
+                rv = integrate(fv, v, strict)
+                rx = integrate(fx, x, strict)
+                @test rv isa Num
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(rv))
+                @test isequal(collect(Symbolics.get_variables(rv)), [Symbolics.unwrap(v)])
+
+                dv = Symbolics.expand_derivatives(Differential(v)(rv))
+                dx = Symbolics.expand_derivatives(Differential(x)(rx))
+                for point in points
+                    val_v = Symbolics.value(Symbolics.substitute(rv, Dict(v => point); fold = Val(true)))
+                    val_x = Symbolics.value(Symbolics.substitute(rx, Dict(x => point); fold = Val(true)))
+                    slope_v = Symbolics.value(Symbolics.substitute(dv, Dict(v => point); fold = Val(true)))
+                    slope_x = Symbolics.value(Symbolics.substitute(dx, Dict(x => point); fold = Val(true)))
+                    T = point isa Complex ? ComplexF64 : Float64
+                    @test isapprox(T(val_v), T(val_x); rtol = 1.0e-12, atol = 1.0e-12)
+                    @test isapprox(T(slope_v), T(slope_x); rtol = 1.0e-12, atol = 1.0e-12)
+                end
+            end
+        end
+
+        @testset "High-degree algebraic residues" begin
+            fv = 1 / (v^5 + v + 3)
+            rv = integrate(fv, v, strict)
+            @test rv isa Num
+            @test occursin("algebraic_real", string(rv))
+            f_eval = Symbolics.build_function(rv, v; expression = Val(false))
+            df_eval = Symbolics.build_function(Symbolics.derivative(rv, v), v; expression = Val(false))
+            for point in (-0.5, 0.0, 0.75)
+                @test isfinite(Float64(f_eval(point)))
+                @test isapprox(Float64(df_eval(point)), 1 / (point^5 + point + 3); rtol = 1.0e-12)
+            end
+        end
+
+        @testset "Explicit algebraic closure option" begin
+            rv = integrate(1 / (v^2 - 2), v, RischMethod(use_algebraic_closure = true, catch_errors = false))
+            rx = integrate(1 / (x^2 - 2), x, RischMethod(use_algebraic_closure = true, catch_errors = false))
+            @test rv isa Num
+            f_eval = Symbolics.build_function(rv, v; expression = Val(false))
+            fx_eval = Symbolics.build_function(rx, x; expression = Val(false))
+            for point in (0.3, 1.1)
+                @test isapprox(f_eval(point), fx_eval(point); rtol = 1.0e-12)
+            end
+        end
+
+        @testset "Non-elementary partial integral" begin
+            rv = integrate(exp(v)^2 + exp(v) / v, v, strict)
+            rx = integrate(exp(x)^2 + exp(x) / x, x, strict)
+            @test rv isa Num
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(rv))
+            @test Symbolics.unwrap(v) in Symbolics.get_variables(rv)
+            @test isequal(rv, Symbolics.substitute(rx, Dict(x => v); fold = Val(false)))
+        end
+
+        # The split between elementary and unevaluated parts follows the hash
+        # order of the two exponentials, so it differs between variable names.
+        @testset "Partial integral with independent exponentials" begin
+            result = integrate(exp(v) + exp(v^2), v, strict)
+            @test result isa Num
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            @test Symbolics.unwrap(v) in Symbolics.get_variables(result)
+
+            u_result = Symbolics.unwrap(result)
+            summands = SymbolicUtils.isadd(u_result) ? SymbolicUtils.arguments(u_result) : [u_result]
+            slope = sum(summands) do term
+                if SymbolicUtils.iscall(term) && SymbolicUtils.operation(term) === SymbolicIntegration.∫
+                    integrand, var = SymbolicUtils.arguments(term)
+                    @test isequal(var, Symbolics.unwrap(v))
+                    return Num(integrand)
+                end
+                return Symbolics.derivative(Num(term), v)
+            end
+            slope_eval = Symbolics.build_function(slope, v; expression = Val(false))
+            for point in (0.25, 0.75)
+                @test isapprox(slope_eval(point), exp(point) + exp(point^2); rtol = 1.0e-12)
+            end
+        end
+
+        @testset "Dispatch convenience overloads" begin
+            one_arg = integrate(1 / (1 + v^2), strict)
+            @test one_arg isa Num
+            @test isequal(one_arg, atan(v))
+
+            two_arg = integrate(v * atan(v)^2, v)
+            @test two_arg isa Num
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(two_arg))
+            d_two = Symbolics.build_function(Symbolics.derivative(two_arg, v), v; expression = Val(false))
+            for point in (0.5, 1.2)
+                @test isapprox(d_two(point), point * atan(point)^2; rtol = 1.0e-12)
+            end
+        end
+    end
+
+    @testset "Unsupported extra symbols and invalid integration variables" begin
+        unsupported_cases = (
+            ("extra indexed variable", 1 / (1 + xs[1]^2) + xs[2], xs[1]),
+            ("extra scalar symbol", 1 / (1 + xs[1]^2) + a, xs[1]),
+            ("composite sum variable", 1 / (1 + (xs[1] + 1)^2), xs[1] + 1),
+            ("exponential variable", 1 / (1 + exp(xs[1])^2), exp(xs[1])),
+            ("trig variable", 1 / (1 + sin(xs[1])^2), sin(xs[1])),
+            ("constant variable", 1 / (1 + xs[1]^2), Num(1)),
+        )
+        for (name, integrand, var) in unsupported_cases
+            @testset "$name" begin
+                @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, var, strict)
+                uneval = integrate(integrand, var, relaxed)
+                @test uneval isa Num
+                @test isequal(
+                    Symbolics.unwrap(uneval),
+                    SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(var)),
+                )
+            end
+        end
+    end
+end
