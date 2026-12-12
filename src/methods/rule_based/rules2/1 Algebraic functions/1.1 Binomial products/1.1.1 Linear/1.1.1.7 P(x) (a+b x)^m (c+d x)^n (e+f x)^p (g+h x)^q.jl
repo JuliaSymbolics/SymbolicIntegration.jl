@@ -57,7 +57,7 @@ file_rules = [
             poly((~Pp), (~x)) &&
                 poly((~Qq), (~x)) &&
                 eq(exponent_of((~Pp), (~x)), exponent_of((~Qq), (~x)) - 1) &&
-                eq((~Pp), simplify(ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) / (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) * Symbolics.derivative((~Qq), (~x)))) ?
+                eq((~Pp), simplify(ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) / (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) * Symbolics.derivative(Num((~Qq)), (~x)))) ?
                 ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * log(negative_definite_composed_quadratic((~Qq), (~x)) ? -(~Qq) : (~Qq)) ⨸ (exponent_of((~Qq), (~x)) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) : nothing
         ),
     )
@@ -70,7 +70,7 @@ file_rules = [
                 poly((~Qq), (~x)) &&
                 !eq((~m), -1) &&
                 !eq(exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + 1, 0) &&
-                eq((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x))) * (~Pp), ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x))) * ((exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) + 1) * (~Qq) + ((~m) + 1) * (~x) * Symbolics.derivative((~Qq), (~x)))) ?
+                eq((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x))) * (~Pp), ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x))) * ((exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) + 1) * (~Qq) + ((~m) + 1) * (~x) * Symbolics.derivative(Num((~Qq)), (~x)))) ?
                 ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) + 1) * (~Qq)^((~m) + 1) ⨸ ((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x)))) : nothing
         ),
     )
@@ -96,7 +96,7 @@ file_rules = [
                 !eq((~m), -1) &&
                 !eq((~n), -1) &&
                 !eq(exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + (~n) * exponent_of((~Rr), (~x)) + 1, 0) &&
-                eq((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + (~n) * exponent_of((~Rr), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x))) * ext_coeff((~Rr), (~x), exponent_of((~Rr), (~x))) * (~Pp), ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) - exponent_of((~Rr), (~x))) * ((exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) - exponent_of((~Rr), (~x)) + 1) * (~Qq) * (~Rr) + ((~m) + 1) * (~x) * (~Rr) * Symbolics.derivative((~Qq), (~x)) + ((~n) + 1) * (~x) * (~Qq) * Symbolics.derivative((~Rr), (~x)))) ?
+                eq((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + (~n) * exponent_of((~Rr), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x))) * ext_coeff((~Rr), (~x), exponent_of((~Rr), (~x))) * (~Pp), ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) - exponent_of((~Rr), (~x))) * ((exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) - exponent_of((~Rr), (~x)) + 1) * (~Qq) * (~Rr) + ((~m) + 1) * (~x) * (~Rr) * Symbolics.derivative(Num((~Qq)), (~x)) + ((~n) + 1) * (~x) * (~Qq) * Symbolics.derivative(Num((~Rr)), (~x)))) ?
                 ext_coeff((~Pp), (~x), exponent_of((~Pp), (~x))) * (~x)^(exponent_of((~Pp), (~x)) - exponent_of((~Qq), (~x)) - exponent_of((~Rr), (~x)) + 1) * (~Qq)^((~m) + 1) * (~Rr)^((~n) + 1) ⨸ ((exponent_of((~Pp), (~x)) + (~m) * exponent_of((~Qq), (~x)) + (~n) * exponent_of((~Rr), (~x)) + 1) * ext_coeff((~Qq), (~x), exponent_of((~Qq), (~x))) * ext_coeff((~Rr), (~x), exponent_of((~Rr), (~x)))) : nothing
         ),
     )
@@ -108,7 +108,7 @@ file_rules = [
                 poly((~Pq), (~x)) &&
                 poly((~Qr), (~x)) &&
                 eq(exponent_of((~Qr), (~x)), exponent_of((~Pq), (~x)) - 1) &&
-                eq(ext_coeff((~Qr), (~x), exponent_of((~Qr), (~x))) * Symbolics.derivative((~Pq), (~x)), exponent_of((~Pq), (~x)) * ext_coeff((~Pq), (~x), exponent_of((~Pq), (~x))) * (~Qr)) ?
+                eq(ext_coeff((~Qr), (~x), exponent_of((~Qr), (~x))) * Symbolics.derivative(Num((~Pq)), (~x)), exponent_of((~Pq), (~x)) * ext_coeff((~Pq), (~x), exponent_of((~Pq), (~x))) * (~Qr)) ?
                 ext_coeff((~Qr), (~x), exponent_of((~Qr), (~x))) ⨸ (exponent_of((~Pq), (~x)) * ext_coeff((~Pq), (~x), exponent_of((~Pq), (~x)))) * int_and_subst(((~a) + (~b) * (~x)^(~n))^(~p), (~x), (~x), (~Pq), "1_1_1_7_10") : nothing
         ),
     )
