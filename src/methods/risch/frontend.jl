@@ -1036,14 +1036,30 @@ function substitute_euler_factored(p::PolyRingElem, u)
     return euler_coefficient(leading_coefficient(p)) * prod(powers)
 end
 
+function substitute_euler_centered_factors(p::PolyRingElem, u, denominator_roots)
+    factors = (
+        euler_factor(u - euler_coefficient(center), height2)^multiplicity
+            for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+    )
+    return prod(factors; init = 1)
+end
+
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
     num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler_factored(numerator(f), u)
-    factors = (
-        euler_factor(u - euler_coefficient(center), height2)^multiplicity
-            for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
-    )
-    return num / prod(factors; init = 1)
+    den = if q isa PolyRingElem{QQFieldElem}
+        prod(factor(q); init = 1) do (p, multiplicity)
+            rendered = if degree(p) <= 2
+                substitute_euler_centered_factors(p, u, () -> distinct_euler_roots(p))
+            else
+                substitute_euler(divexact(p, leading_coefficient(p)), u)
+            end
+            rendered^multiplicity
+        end
+    else
+        substitute_euler_centered_factors(q, u, denominator_roots)
+    end
+    return num / den
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)

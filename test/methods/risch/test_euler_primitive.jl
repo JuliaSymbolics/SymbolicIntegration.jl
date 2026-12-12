@@ -71,6 +71,29 @@ import Nemo
         check_increment(primitive(f), (a, b) -> G(b) - G(a), b -> integrand(f, b), 1.0, 1.25; rtol = 1.0e-10)
     end
 
+    @testset "Repeated narrow quadratic in a rational denominator" begin
+        width = 1 // 10^16
+        q = (2t + 1)^3 * ((t - 2)^2 + width)^2
+        G(x) = inv((2x + 1)^3 * ((x - 2)^2 + width)^2)
+        f = -Nemo.derivative(q) // q^2
+        setprecision(53) do
+            a, b = BigFloat(2), BigFloat(2.00000001)
+            check_increment(primitive(f), (a, b) -> G(b) - G(a), b -> integrand(f, b), a, b; rtol = 1.0e-12)
+        end
+    end
+
+    @testset "Rational primitive with an irreducible degree-16 denominator" begin
+        q = t^16 + t + 1
+        G(x) = inv(x^16 + x + 1)
+        slope(x) = -(16x^15 + 1) * G(x)^2
+        roots() = error("A rational primitive does not need denominator roots")
+        rendered = SymbolicIntegration.substitute_euler(1 // q, Symbolics.unwrap(u), roots)
+        @test value_at(rendered, 1.0) ≈ G(1.0)
+        F = primitive(-Nemo.derivative(q) // q^2)
+        check_increment(F, (a, b) -> G(b) - G(a), slope, 1.0, 1.25; rtol = 1.0e-12)
+        @test isapprox(value_at(Symbolics.derivative(F, u), 1.0), slope(1.0); rtol = 1.0e-12)
+    end
+
     @testset "Irrational coefficients at increased precision" begin
         for f in (1 // (scale * v^2 + 1), 1 // ((v - scale)^2 + 1))
             F = setprecision(() -> primitive(f), 256)
