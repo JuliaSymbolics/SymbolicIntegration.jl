@@ -468,8 +468,9 @@ function analyze_expr(
         return vars[i]
     end
     if op == atan && length(arguments(f)) == 2
-        v = SymbolicUtils.unwrap_const(arguments(f)[2])
-        v isa Number && isone(v) ||
+        u, v = arguments(f)
+        v = SymbolicUtils.unwrap_const(v)
+        v isa Number && isone(v) || has_unary_atan_derivative(u, v, funs[1]) ||
             throw(NotImplementedError("integrand contains unsupported two-argument atan"))
     end
     op in [exp, log, atan, acot, tan] ||
@@ -509,6 +510,81 @@ end
 #     end
 #     exp(p2*log(p1))
 # end
+
+depends_on(f, x) = isequal(f, x) || (iscall(f) && any(a -> depends_on(a, x), arguments(f)))
+
+# Whether `f` is visibly a positive number plus even powers with positive
+# coefficients, so that it is strictly positive wherever its operands are real.
+function is_certified_positive(f)
+    positive(c) = c isa Union{Integer, Rational, AbstractFloat} && c > 0
+    function nonnegative(t)
+        t = SymbolicUtils.unwrap_const(t)
+        positive(t) && return true
+        iscall(t) || return false
+        operation(t) === (*) && return all(nonnegative, arguments(t))
+        operation(t) === (^) || return false
+        n = SymbolicUtils.unwrap_const(arguments(t)[2])
+        return n isa Integer && n > 0 && iseven(n)
+    end
+    iscall(f) && operation(f) === (+) || return false
+    terms = arguments(f)
+    return all(nonnegative, terms) && any(t -> positive(SymbolicUtils.unwrap_const(t)), terms)
+end
+
+# Return a function of the generators `gs` of a polynomial ring over QQ giving
+# `f` exactly in its fraction field. Every term that is not arithmetic, such as
+# `x`, `sin(x)` or a parameter, is an atom with its own generator, `gs[atoms[t]]`,
+# and is not looked into.
+function exact_operand(f, atoms)
+    f = SymbolicUtils.unwrap_const(f)
+    if f isa Union{Integer, Rational, AbstractFloat}
+        isfinite(f) || throw(NotImplementedError("integrand contains non-finite number $f"))
+        q = Nemo.QQ(Rational{BigInt}(something(exact_float_coefficient(f), f)))
+        return gs -> parent(gs[1])(q) // one(parent(gs[1]))
+    end
+    if iscall(f)
+        op, as = operation(f), arguments(f)
+        if op in (+, *)
+            terms = map(a -> exact_operand(a, atoms), as)
+            return gs -> reduce(op, [term(gs) for term in terms])
+        elseif op === (/)
+            num, den = map(a -> exact_operand(a, atoms), as)
+            return gs -> divide_operands(num(gs), den(gs))
+        elseif op === (^) && SymbolicUtils.unwrap_const(as[2]) isa Integer
+            base, n = exact_operand(as[1], atoms), SymbolicUtils.unwrap_const(as[2])
+            n >= 0 && return gs -> base(gs)^n
+            return gs -> divide_operands(one(gs[1]) // one(gs[1]), base(gs)^(-n))
+        elseif op === abs && is_certified_positive(SymbolicUtils.unwrap_const(as[1]))
+            return exact_operand(as[1], atoms)
+        end
+    end
+    f isa Irrational || (f isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(f) <: Real) ||
+        throw(NotImplementedError("integrand contains unsupported constant $f"))
+    i = get!(atoms, f, length(atoms) + 1)
+    return gs -> gs[i] // one(gs[i])
+end
+
+function divide_operands(num, den)
+    iszero(den) && throw(NotImplementedError("integrand contains a division by zero"))
+    return num // den
+end
+
+# Whether `atan(u, v)` provably has the derivative of `atan(u)` with respect to
+# `x`. That holds if `v == -u^2`, or if `u*(1 - v)/(v + u^2)`, the tangent of the
+# difference of the two angles, is free of `x`. Nothing is differentiated and
+# nested operands are not analyzed again.
+function has_unary_atan_derivative(u, v, x)
+    SymbolicUtils.unwrap_const(u) isa Number && return false
+    atoms = Dict{Any, Int}()
+    operand_u, operand_v = map(f -> exact_operand(f, atoms), (u, v))
+    _, gs = polynomial_ring(Nemo.QQ, [Symbol(:z, i) for i in 1:length(atoms)])
+    a, b = operand_u(gs), operand_v(gs)
+    dependent = [i for (atom, i) in atoms if depends_on(atom, x)]
+    is_constant(q) = all(i -> degree(numerator(q), i) <= 0 && degree(denominator(q), i) <= 0, dependent)
+    is_constant(a) && return false
+    iszero(b + a^2) && return true
+    return is_constant(a * (1 - b) // (b + a^2))
+end
 
 function rational_multiple(a, b)
     q = SymbolicUtils.simplify(a / b)

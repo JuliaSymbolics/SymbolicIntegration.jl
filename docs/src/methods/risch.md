@@ -281,11 +281,16 @@ The Risch method, following Bronstein's book, does not handle:
 - **General algebraic functions**: For example, radicals of nonlinear or distinct radicands
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
-- **Two-argument `atan(u, v)`**: Supported only when `v` is exactly one (`1` or
-  `1.0`), where it equals `atan(u)`. Any other second operand, as in
-  `atan(x, 2)`, is declined. This includes non-unit operands for which
-  `atan(u, v)` has the derivative of `atan(u)`, such as `atan(x, -x^2)`; see
-  [issue 276](https://github.com/JuliaSymbolics/SymbolicIntegration.jl/issues/276).
+- **Two-argument `atan(u, v)`**: Supported when `v` is exactly one (`1` or
+  `1.0`), or when the method can prove that `atan(u, v)` has the derivative of
+  `atan(u)`: either `v == -u^2`, or `u*(1 - v)/(v + u^2)` is free of the
+  integration variable, as in `atan(x, x*(1 - x)/(1 + x))`. The proof is exact
+  polynomial arithmetic in which every function call and parameter is an
+  independent unknown, so `u` and `v` must spell shared functions alike: with
+  `u = exp(x)`, `v = -exp(x)^2` is accepted and `v = -exp(2x)` is not. It drops
+  `abs` only around a positive number plus even powers with positive
+  coefficients, such as `abs(1 + x^2)`. Any other call is declined, including
+  `atan(x, 2)`.
 
 For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`
