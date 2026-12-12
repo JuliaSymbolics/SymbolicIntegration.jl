@@ -35,6 +35,14 @@
             "zero of the square-root radicand", x * sqrt(x^2),
             t -> t * abs(t), (-large, -small, 0.0, small, large),
         ),
+        (
+            "radical numerator with reciprocal log derivative", sqrt(1 + log(x)) / x,
+            t -> sqrt(1 + log(t)) / t, (0.368, 0.5, 1.0, 2.0, large),
+        ),
+        (
+            "scaled monomial quotient", 3x^5 / (2 * sqrt(1 - x^6)),
+            t -> 3t^5 / (2 * sqrt(1 - t^6)), (-0.99, -0.5, -small, 0.0, small, 0.5, 0.99),
+        ),
     )
 
     for catch_errors in (true, false), (name, integrand, expected, points) in cases
@@ -66,6 +74,9 @@
         (1 + x) / sqrt(4 + 6x + 3x^2),
         x^2 * cbrt(1 + x^3),
         x^2 * (1 + x^3)^(4 // 3),
+        sqrt(1 - x^6) / x^5,
+        3x^2 / (2 * sqrt(1 - x^6)),
+        x / sqrt(y + x^2),
     )
     for f in declined
         result = integrate(f, x, RischMethod())
