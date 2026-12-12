@@ -803,11 +803,16 @@ function is_affine_coefficient(coefficient, extended)
         extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+function integrate_linear_radicals(f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false)
     change = linear_radical_change(f, x)
     change === nothing && return nothing
     _, u = polynomial_ring(Nemo.QQ, :u)
-    rational = transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    rational = try
+        transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    catch e
+        decline_zero_denominator && e isa DivideError || rethrow()
+        return nothing
+    end
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
 end
