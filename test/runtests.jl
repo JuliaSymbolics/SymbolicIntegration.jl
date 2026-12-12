@@ -126,6 +126,7 @@ end
             include("methods/risch/test_integrate_rational.jl")
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_full_linear_radicals.jl")
+            include("methods/risch/test_integration_by_parts.jl")
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
