@@ -126,6 +126,7 @@ end
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_integrate_rational.jl")
             include("methods/risch/test_linear_radicals.jl")
+            include("methods/risch/test_full_linear_radicals.jl")
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
@@ -141,6 +142,7 @@ end
             # test internals of rulebased methods
             include("methods/rule_based/test_quadratic_log_domain.jl")
             include("methods/rule_based/test_rule2.jl")
+            include("methods/rule_based/test_operation_identity.jl")
             include("methods/rule_based/test_special_functions.jl")
             include("methods/rule_based/test_exponential_quotient.jl")
             include("methods/rule_based/test_substitution_domain.jl")

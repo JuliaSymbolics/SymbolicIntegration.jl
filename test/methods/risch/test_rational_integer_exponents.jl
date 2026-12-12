@@ -51,6 +51,17 @@
         end
     end
 
+    @testset "Symbolic affine radicals" begin
+        @variables a b A B
+        point = Dict(x => 2.0, a => 3.0, b => 0.5, A => -1.25, B => 0.75)
+        for integrand in (n -> sqrt(a + b * x) * (A + B * x)^n, n -> (a + b * x)^(3 // 2) * (A^n + B * x))
+            result = integrate(integrand(2 // 1), x, RischMethod(catch_errors = false))
+            derivative = expand_derivatives(D(result))
+            value_at(expr) = Symbolics.value(substitute(expr, point; fold = Val(true)))
+            @test value_at(derivative) ≈ value_at(integrand(2))
+        end
+    end
+
     unsupported_cases = (
         ("1//0 exponent", (1 + x)^(1 // 0)),
         ("non-integer float exponent", (1 + x)^2.5),
