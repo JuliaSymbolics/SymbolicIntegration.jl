@@ -811,3 +811,84 @@ end
         @test isapprox(slope(0.75), -8 // 125; rtol = 1.0e-14)
     end
 end
+
+@testset "Repeated-root primitives near a high-order zero" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    function check_evaluator(eval_fn, deval, f, rhs_lo, rhs_hi, lhs_val, rhs_slope, lhs_slope)
+        setprecision(256) do
+            h = BigFloat("1e-8")
+            @test iszero(eval_fn(zero(h)))
+            right_inc = eval_fn(h) - eval_fn(zero(h))
+            @test rhs_lo(h) < right_inc < rhs_hi(h)
+            left_inc = eval_fn(-h) - eval_fn(zero(h))
+            @test isapprox(left_inc, lhs_val(h); rtol = 64eps(BigFloat))
+
+            t = ldexp(BigFloat(1), -512)
+            @test isapprox(eval_fn(t) - eval_fn(zero(t)), t^11 / 11; rtol = 64eps(BigFloat))
+            @test isapprox(eval_fn(-t) - eval_fn(zero(t)), -t^11 / 11; rtol = 64eps(BigFloat))
+
+            @test iszero(deval(zero(h)))
+            @test isapprox(deval(h), rhs_slope(h); rtol = 64eps(BigFloat))
+            @test isapprox(deval(-h), lhs_slope(h); rtol = 64eps(BigFloat))
+        end
+        setprecision(256) do
+            h64 = BigFloat(1.0e-8)
+            right_inc64 = eval_fn(1.0e-8) - eval_fn(0.0)
+            @test rhs_lo(h64) < right_inc64 < rhs_hi(h64)
+        end
+    end
+
+    @testset "Mixed radical with logarithmic remainder" begin
+        f = x^10 / (1 + x + sqrt(x^2))
+        for meth in ((), (RischMethod(),), (RischMethod(catch_errors = false),))
+            F = integrate(f, x, meth...)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            dF = Symbolics.derivative(F, x)
+            compiled = Symbolics.build_function(F, x; expression = Val(false))
+            dcompiled = Symbolics.build_function(dF, x; expression = Val(false))
+            for (eval_fn, deval) in (
+                    (t -> value_at(F, t), t -> value_at(dF, t)),
+                    (compiled, dcompiled),
+                )
+                check_evaluator(
+                    eval_fn,
+                    deval,
+                    f,
+                    h -> h^11 / (11 * (1 + 2h)),
+                    h -> h^11 / 11,
+                    h -> -h^11 / 11,
+                    h -> h^10 / (1 + 2h),
+                    h -> (-h)^10,
+                )
+            end
+        end
+    end
+
+    @testset "Purely rational repeated-root primitive" begin
+        g = x^10 / (1 + x + sqrt(x^2))^12
+        for meth in ((), (RischMethod(catch_errors = false),))
+            F = integrate(g, x, meth...)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            dF = Symbolics.derivative(F, x)
+            compiled = Symbolics.build_function(F, x; expression = Val(false))
+            dcompiled = Symbolics.build_function(dF, x; expression = Val(false))
+            for (eval_fn, deval) in (
+                    (t -> value_at(F, t), t -> value_at(dF, t)),
+                    (compiled, dcompiled),
+                )
+                setprecision(256) do
+                    h = BigFloat("1e-8")
+                    @test iszero(eval_fn(zero(h)))
+                    right_inc = eval_fn(h) - eval_fn(zero(h))
+                    @test h^11 / (11 * (1 + 2h)^12) < right_inc < h^11 / 11
+                    left_inc = eval_fn(-h) - eval_fn(zero(h))
+                    @test isapprox(left_inc, -h^11 / 11; rtol = 64eps(BigFloat))
+                    @test iszero(deval(zero(h)))
+                    @test isapprox(deval(h), h^10 / (1 + 2h)^12; rtol = 64eps(BigFloat))
+                    @test isapprox(deval(-h), (-h)^10; rtol = 64eps(BigFloat))
+                end
+            end
+        end
+    end
+end

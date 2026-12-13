@@ -314,16 +314,20 @@ For a radicand without real zeros, the antiderivative evaluates the Euler
 parameter from the exact center and vertex height. It uses the rationalized
 form below the center and evaluates the difference from the vertex parameter
 separately near the center. Primitives with logarithms or arctangents are set
-to zero at the vertex. When the integrand vanishes at the vertex, its exact
-multiplicity helps bound the primitive nearby. The evaluator uses the exact
-coefficients and increases the precision of the enclosures for the full
+to zero at the vertex.
+
+For a radicand with a repeated zero, the antiderivative selects the left or
+right branch at `u = x - x₀`, sets both the rational part and any logarithms
+or arctangents to zero at `u = 0` so the two branches match continuously with
+their common derivative at `x₀`, and evaluates the active branch with the same
+adaptive enclosure evaluator.
+
+In both cases, when the integrand vanishes at the vertex or repeated zero, its
+exact multiplicity helps bound the primitive nearby. The evaluator uses the
+exact coefficients and increases the precision of the enclosures for the full
 primitive and its derivative before returning a value at the active `BigFloat`
 precision. It raises an evaluation error if it cannot certify the requested
 accuracy within 16,384 extra bits.
-
-At a repeated zero, definite quadratic logarithm arguments are kept in
-completed-square form. Irrational coefficients and the constants that match
-the branches are evaluated at the active `BigFloat` precision.
 
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.
