@@ -555,6 +555,33 @@ end
         @test !SymbolicIntegration.contains_int(F_same_sign)
         @test !SymbolicIntegration.contains_op(abs, F_same_sign)
     end
+
+    @testset "Opposite runtime specialization at removable singularity" begin
+        δ = eps(Float64) / 16
+        for (label, integrand, weighted) in (
+                ("unweighted", x / (a + b * exp(k * x)), false),
+                ("weighted", x * exp(k * x) / (a + b * exp(k * x)), true),
+            )
+            for (method, args) in (("rule-based", (RuleBasedMethod(),)), ("default", ()))
+                @testset "$label, $method" begin
+                    F = integrate(integrand, x, args...)
+                    @test !SymbolicIntegration.contains_int(F)
+                    f = Symbolics.build_function(F, x, a, b, k; expression = Val(false))
+
+                    left, right = f(-δ, 3, -3, 2), f(δ, 3, -3, 2)
+                    @test isfinite(f(0.0, 3, -3, 2))
+                    @test isfinite(left)
+                    @test isfinite(right)
+                    @test (right - left) / (2δ) ≈ -1 / 6 rtol = 8eps(Float64)
+
+                    t = 0.8
+                    expected = (weighted ? t * exp(2t) : t) / (3 - 2exp(2t))
+                    @test isfinite(f(t, 3, -2, 2))
+                    @test (f(t + h, 3, -2, 2) - f(t - h, 3, -2, 2)) / (2h) ≈ expected atol = 1.0e-8
+                end
+            end
+        end
+    end
 end
 
 @testset "Number-typed exponential quotient coefficients" begin

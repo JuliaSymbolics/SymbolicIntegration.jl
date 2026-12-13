@@ -81,23 +81,46 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
 
-function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+function _real_euler_parameter(parameter)
+    value = SymbolicUtils.unwrap_const(parameter)
+    return value isa Real ? isfinite(value) && !iszero(value) :
+        SymbolicUtils.symtype(parameter) <: Real
+end
+
+function _opposite_coefficients_guard(a, b, rate)
+    return Symbolics.unwrap(
+        (Symbolics.Num(a) + Symbolics.Num(b) == 0) &
+            (Symbolics.Num(b) != 0) &
+            (Symbolics.Num(rate) != 0)
+    )
+end
+
+function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted, fallback = nothing)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
     eq(m, 1) && eq(n, 1) && eq(c, 0) && eq(e, 0) || return nothing
+    rate = f * g
+    all(_real_euler_parameter, (a, d, b, rate)) || return nothing
+
     constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
     if constant isa Real && exponential isa Real
         constant != exponential && constant == -exponential || return nothing
-    else
-        eq(a, -b) || return nothing
+        return removable_euler_primitive(x, rate, weighted, d, b)
+    elseif eq(a, -b)
+        return removable_euler_primitive(x, rate, weighted, d, b)
     end
-    rate = f * g
-    all((d, b, rate)) do parameter
-        value = SymbolicUtils.unwrap_const(parameter)
-        return value isa Real ? isfinite(value) && !iszero(value) :
-            SymbolicUtils.symtype(parameter) <: Real
-    end || return nothing
 
-    return removable_euler_primitive(x, rate, weighted, d, b)
+    fallback === nothing && return nothing
+    sum_value = SymbolicUtils.unwrap_const(simplify(a + b))
+    sum_value isa Real && return nothing
+    ratio = SymbolicUtils.unwrap_const(simplify(b ⨸ a))
+    ratio isa Real && isfinite(ratio) && ratio != -1 && return nothing
+
+    generic = fallback isa Function ? fallback() : fallback
+    generic === nothing && return nothing
+    removable = removable_euler_primitive(x, rate, weighted, d, b)
+    guard = _opposite_coefficients_guard(a, b, rate)
+    guard isa Bool && return (guard ? removable : generic)
+    return Symbolics.unwrap(ifelse(Symbolics.Num(guard), Symbolics.Num(removable), Symbolics.Num(generic)))
 end
 
 using FresnelIntegrals: FresnelIntegrals
