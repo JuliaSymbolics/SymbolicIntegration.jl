@@ -1,13 +1,9 @@
 using Test
 import SpecialFunctions
-using SymbolicIntegration: AbstractIntegrationMethod, integrate, unevaluated_integral
-import SymbolicIntegrationRischIntegrate
+using SymbolicIntegration
 using SymbolicUtils
 using Symbolics
-
-# The parent package also exports RischIntegrateMethod, for the RischIntegrate.jl
-# extension. These tests exercise the vendored backend.
-const RischIntegrateMethod = SymbolicIntegrationRischIntegrate.RischIntegrateMethod
+using SymbolicIntegrationRischIntegrate
 
 # Numeric evaluation of a SymbolicUtils term by walking the term tree and
 # calling each operation as the Julia function it is. This is independent
@@ -55,17 +51,34 @@ module RegisteredFunctions
     @register_symbolic complex_slope(x)
 end
 
+module CoexistenceProbe
+    using Symbolics
+    using SymbolicIntegration, SymbolicIntegrationRischIntegrate
+
+    const parent_method = RischIntegrateMethod
+    const vendored_method = VendoredRischIntegrateMethod
+
+    function run(x)
+        return integrate(exp(x), x, VendoredRischIntegrateMethod())
+    end
+end
+
 @testset "SymbolicIntegrationRischIntegrate.jl" begin
     @variables x a b c
     params = Dict(
         SymbolicUtils.unwrap(a) => 2.0, SymbolicUtils.unwrap(b) => 3.0,
         SymbolicUtils.unwrap(c) => 4.0,
     )
-    method = RischIntegrateMethod()
+    method = VendoredRischIntegrateMethod()
 
     @testset "method interface" begin
         @test method isa AbstractIntegrationMethod
-        @test RischIntegrateMethod(catch_errors = false).catch_errors == false
+        @test VendoredRischIntegrateMethod(catch_errors = false).catch_errors == false
+        @test CoexistenceProbe.parent_method === SymbolicIntegration.RischIntegrateMethod
+        @test CoexistenceProbe.vendored_method === SymbolicIntegrationRischIntegrate.VendoredRischIntegrateMethod
+        F_probe = CoexistenceProbe.run(x)
+        @test F_probe isa Symbolics.Num
+        @test derivative_ok(F_probe, exp(x), x, (0.3, 1.2))
         F = integrate(exp(x), x, method)
         @test F isa Symbolics.Num
         @test derivative_ok(F, exp(x), x, (0.3, 1.2))
@@ -97,6 +110,7 @@ end
         @testset "erfc($u)" for u in (x, 2x + 1)
             f = SpecialFunctions.erfc(u)
             F = integrate(f, x, method)
+            @test F isa Symbolics.Num
             for pt in (-0.4, 0.5)
                 vals = Dict(x => pt)
                 @test begin
@@ -118,10 +132,12 @@ end
     @testset "unevaluated fallback" begin
         f = x^x
         F = integrate(f, x, method)
+        @test F isa Symbolics.Num
+        @test unevaluated_integral(f, x) isa Symbolics.Num
         @test isequal(F, unevaluated_integral(f, x))
-        @test_throws Engine.NotElementary integrate(f, x, RischIntegrateMethod(catch_errors = false))
+        @test_throws Engine.NotElementary integrate(f, x, VendoredRischIntegrateMethod(catch_errors = false))
         @test isequal(integrate(f, x, method; timeout = 0), F)
-        @test_throws Engine.TimedOut integrate(f, x, RischIntegrateMethod(catch_errors = false); timeout = 0)
+        @test_throws Engine.TimedOut integrate(f, x, VendoredRischIntegrateMethod(catch_errors = false); timeout = 0)
         @test isequal(
             collect(SymbolicUtils.arguments(SymbolicUtils.unwrap(F))),
             SymbolicUtils.unwrap.([f, x])
@@ -137,7 +153,7 @@ end
         f = 1 / sqrt(x^3 + 1)
         @test isequal(integrate(f, x, method), unevaluated_integral(f, x))
         @test_throws Engine.RischNotImplemented integrate(
-            1 / sqrt(x^3 + 1), x, RischIntegrateMethod(catch_errors = false)
+            1 / sqrt(x^3 + 1), x, VendoredRischIntegrateMethod(catch_errors = false)
         )
     end
 
@@ -145,6 +161,7 @@ end
         u = 2x + 1
         for f in (x / (exp(x) - 1), 3u / (exp(u) - 1))
             F = integrate(f, x, method)
+            @test F isa Symbolics.Num
             for pt in (-0.6, -1.5, 0.7, 1.9)
                 v = eval_term(SymbolicUtils.unwrap(F), Dict(SymbolicUtils.unwrap(x) => pt))
                 @test isreal(v) && isfinite(v)
@@ -164,14 +181,47 @@ end
         @test Engine.exp_ratio_primitive(20.0f0) ≈ Engine.exp_ratio_primitive(20.0) rtol = 1.0e-6
     end
 
+    @testset "result representation contract" begin
+        strict = VendoredRischIntegrateMethod(catch_errors = false)
+        for (f, pts) in (
+                (log(x) / (1 + x^2), (0.7, 1.3)),
+                (atan(x) / x, (0.3, 1.2)),
+                (x / (5 + 4cos(x)), (0.3, 1.2)),
+                (exp(x) / (1 + cos(x)), (0.3, 1.2)),
+            )
+            F = integrate(f, x, method)
+            @test F isa Symbolics.Num
+            @test !occursin("∫", string(F))
+            @test derivative_ok(F, f, x, pts)
+            @test integrate(F, x, method; timeout = 0) isa Symbolics.Num
+        end
+
+        build_expr = (op, args...) -> Expr(:call, nameof(op), args...)
+        F_expr = integrate(x, x, method; build = build_expr)
+        @test F_expr isa Symbolics.Num
+        @test isequal(F_expr, unevaluated_integral(x, x))
+        @test_throws ArgumentError integrate(x, x, strict; build = build_expr)
+        @test_throws "result of type Expr" integrate(x, x, strict; build = build_expr)
+
+        for m in (method, strict)
+            F_zero = integrate(Num(0), x, m; lift = n -> complex(n, 0))
+            @test F_zero isa Symbolics.Num
+            @test isequal(F_zero, Num(0))
+        end
+        F_cplx = integrate(Num(0), x, method; lift = n -> complex(n, 1))
+        @test F_cplx isa Symbolics.Num
+        @test isequal(F_cplx, unevaluated_integral(Num(0), x))
+        @test_throws ArgumentError integrate(Num(0), x, strict; lift = n -> complex(n, 1))
+    end
+
     # Each integrand below was checked in its own process on the base
     # commit of this change (one process each, because the existing
     # integrator stack-overflows on some of them): the default
     # (rule-based then Risch) `integrate(f, x)` returned an unevaluated
     # integral, a wrong answer, an answer that is not real-evaluable at
     # the sample points, threw, or did not finish within 240 s. The
-    # RischIntegrateMethod result is accepted here only if its numerical
-    # derivative matches the integrand.
+    # VendoredRischIntegrateMethod result is accepted here only if its
+    # numerical derivative matches the integrand.
     @testset "integrals the existing methods miss" begin
         cases = [
             (1 / (a^2 * sin(x)^2 + b^2 * cos(x)^2), (0.3, 1.2)),
@@ -196,6 +246,7 @@ end
         ]
         for (f, pts) in cases
             F = integrate(f, x, method)
+            @test F isa Symbolics.Num
             @test !occursin("∫", string(F))
             @test derivative_ok(F, f, x, pts, params)
         end

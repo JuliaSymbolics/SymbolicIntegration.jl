@@ -63,7 +63,7 @@ respect to `x`. Integration backends can use this constructor for inputs
 they cannot solve.
 """
 function unevaluated_integral(f::Num, x::Num)
-    return Symbolics.wrap(∫(SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)))
+    return Num(∫(SymbolicUtils.unwrap(f), SymbolicUtils.unwrap(x)))
 end
 
 """

@@ -245,15 +245,25 @@ end
 # not build such a term, the operation is applied to the numbers as terms, a * one(x) (Giac.jl,
 # whose `maketerm` evaluates sqrt(2) to a float), else to the numbers (or its MethodError raised).
 const EXACT_OPS = (sqrt, cbrt, log, exp)
+const REAL_SCALAR_OPS = Set{Function}()
 function exact_call(x, op, args)
     T = typeof(x)
-    make() = (
+    function make()
+        if op in REAL_SCALAR_OPS
+            r = try
+                maketerm(T, op, Any[args...], nothing; type = Real)
+            catch
+                nothing
+            end
+            r isa T && return r
+        end
         r = try
             maketerm(T, op, Any[args...], nothing)
         catch
             nothing
-        end; r isa T ? r : nothing
-    )
+        end
+        return r isa T ? r : nothing
+    end
     lifted() = (
         r = try
             op((a * one(x) for a in args)...)

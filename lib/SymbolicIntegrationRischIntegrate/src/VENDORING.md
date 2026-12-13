@@ -33,6 +33,11 @@ and re-synced against upstream:
    near zero.
 5. `vendor/erf_inputs.jl` embeds the generated `π` as an irrational
    number so it lifts as a numeric leaf in the caller's term type.
+6. `vendor/term_output.jl`, `vendor/special_functions.jl`,
+   `vendor/clausen.jl`, and `vendor/exp_trig_hyp.jl` construct calls to
+   real-valued special operations (`sinhint`, `coshint`, `clausen`,
+   `clausen2`, `repolylog`, `impolylog`, `rehyp2f1`, `imhyp2f1`) with
+   `type = Real` when `maketerm` accepts that keyword.
 
 The vendored tree is excluded from the `typos` spell check (see
 `.typos.toml` and `_typos.toml`) because upstream spellings are kept as they

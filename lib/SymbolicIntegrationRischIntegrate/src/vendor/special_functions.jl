@@ -262,6 +262,7 @@ sinhint(x::Real) = (expinti(x) - expinti(-x)) / 2
 coshint(x::Real) = (expinti(x) + expinti(-x)) / 2
 OPS[:Shi] = sinhint
 OPS[:Chi] = coshint
+push!(REAL_SCALAR_OPS, sinhint, coshint)
 
 # c₁ Ei(w) + c₂ Ei(-w) (SpecialTerms without e^p) as (c₁ + c₂) Chi(w) + (c₁ - c₂) Shi(w), when the term type
 # builds sinhint and coshint calls: the terms, and the indices of the quads used (empty when none)

@@ -25,6 +25,7 @@ Im ₂F₁(k, iσ; 1 + iσ; ρ e^{iφ}); see [`rehyp2f1`](@ref).
 imhyp2f1(k::Real, σ::Real, ρ::Real, φ::Real) = imag(_₂F₁(k, σ * im, 1 + σ * im, ρ * cis(φ)))
 OPS[:rehyp2f1] = rehyp2f1
 OPS[:imhyp2f1] = imhyp2f1
+push!(REAL_SCALAR_OPS, rehyp2f1, imhyp2f1)
 
 function try_exp_trig_hyp(f, x; build = nothing, lift = nothing, verify::Bool = true)
     @nospecialize f x

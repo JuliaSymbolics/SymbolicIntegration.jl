@@ -1,5 +1,4 @@
-using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, Symbolics
-import SymbolicIntegrationRischIntegrate
+using Documenter, SymbolicIntegration, SymbolicIntegrationMaxima, SymbolicIntegrationRischIntegrate, Symbolics
 
 makedocs(
     sitename = "SymbolicIntegration.jl",

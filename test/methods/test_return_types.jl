@@ -63,4 +63,10 @@ struct ReturnTypeKernel end
     @test_throws SymbolicIntegration.NotImplementedError integrate(
         exp(sqrt(x)), x, RischMethod(catch_errors = false)
     )
+    u = unevaluated_integral(fallback, x)
+    @test u isa Num
+    @test isequal(
+        collect(SymbolicUtils.arguments(SymbolicUtils.unwrap(u))),
+        SymbolicUtils.unwrap.([fallback, x])
+    )
 end

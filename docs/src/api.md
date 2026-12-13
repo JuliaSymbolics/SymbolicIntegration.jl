@@ -54,7 +54,7 @@ CurrentModule = SymbolicIntegrationRischIntegrate
 
 ```@docs
 SymbolicIntegrationRischIntegrate
-RischIntegrateMethod
+VendoredRischIntegrateMethod
 ```
 
 ## Maxima Backend

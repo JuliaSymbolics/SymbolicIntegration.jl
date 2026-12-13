@@ -67,6 +67,7 @@ repolylog(n::RealOrComplex, ρ::RealOrComplex, φ::RealOrComplex) = real_args(re
 impolylog(n::RealOrComplex, ρ::RealOrComplex, φ::RealOrComplex) = real_args(impolylog, n, ρ, φ)
 OPS[:ReLi] = repolylog
 OPS[:ImLi] = impolylog
+push!(REAL_SCALAR_OPS, clausen, clausen2, repolylog, impolylog)
 
 const CK = Dict{Tuple{Int, Q}, Q}                         # Σ q πʲ log L, keyed (j, L) (L = 1: q πʲ)
 addck!(d::CK, key, q) = (iszero(q) || (d[key] = get(d, key, Q(0)) + q); d)

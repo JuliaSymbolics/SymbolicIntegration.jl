@@ -4,7 +4,7 @@
 
 Vendored Risch integration engine by jverzani and contributors (MIT).
 See `../VENDORING.md` for provenance. The public entry point of this
-subpackage is `SymbolicIntegrationRischIntegrate.RischIntegrateMethod`.
+subpackage is `SymbolicIntegrationRischIntegrate.VendoredRischIntegrateMethod`.
 """
 module RischIntegrate
 
