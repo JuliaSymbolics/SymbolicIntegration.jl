@@ -1297,7 +1297,7 @@ end
 # keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
 # nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
 # r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
-function has_unstable_pole(rational, in_range, d = nothing)
+function has_unstable_pole(rational, in_range, d = nothing; match_at_zero = false)
     q = denominator(rational)
     poles = distinct_euler_roots(q)
     any(r -> isreal(r) && in_range(real(r)), poles) && return true
@@ -1306,14 +1306,14 @@ function has_unstable_pole(rational, in_range, d = nothing)
     # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
     # from enclosures; a comparison still undecided at the last precision declines.
     proved(has_residue) =
-        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits; match_at_zero), (128, 512, 2048))
     proved(trues(length(poles))) && return false
     # Hermite reduction leaves exactly the poles with a nonzero residue.
     _, h = HermiteReduce(numerator(rational), q)
     return !proved([iszero(denominator(h)(r)) for r in poles])
 end
 
-function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+function poles_within_limits(poles, multiplicities, has_residue, d, bits; match_at_zero)
     RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
     enclosures = [CC(r) for r in poles]
     modulus2(z) = real(z)^2 + imag(z)^2
@@ -1325,7 +1325,11 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
         if d !== nothing && !iszero(r)
             half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
         end
-        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        if !isreal(r)
+            cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1)
+        elseif match_at_zero && multiplicities[i] > 1
+            cancellation2 *= max(one(RR), inv(m))^(multiplicities[i] - 1)
+        end
         for j in (i + 1):length(poles)
             size2 = max(m, modulus2(enclosures[j]))
             gap2 = modulus2(z - enclosures[j])
@@ -1338,6 +1342,26 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
         end
     end
     return cancellation2 <= RR(big(2)^256)
+end
+
+function integrate_square_radicand(integrand, u, center, shifted, scale; max_residue_degree)
+    left = integrand(center + u, -scale * u)
+    right = integrand(center + u, scale * u)
+    (left === nothing || right === nothing) && return nothing
+    has_unstable_pole(left, <=(0); match_at_zero = true) && return nothing
+    has_unstable_pole(right, >=(0); match_at_zero = true) && return nothing
+    value_at_zero(f) = constant_coefficient(numerator(f)) / constant_coefficient(denominator(f))
+    value_at_zero(left) == value_at_zero(right) || return nothing
+    negative = Symbolics.unwrap(Num(shifted) < 0)
+    parameter = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real)
+    lprimitive = euler_primitive(left, parameter; max_residue_degree)
+    rprimitive = euler_primitive(right, parameter; max_residue_degree)
+    origin = Dict(parameter => 0)
+    lvalue = substitute(lprimitive, Dict(parameter => ifelse(negative, shifted, 0))) -
+        substitute(lprimitive, origin; fold = Val(false))
+    rvalue = substitute(rprimitive, Dict(parameter => ifelse(negative, 0, shifted))) -
+        substitute(rprimitive, origin; fold = Val(false))
+    return ifelse(negative, lvalue, rvalue)
 end
 
 function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
@@ -1366,12 +1390,12 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
     center = -b / (2a)
     vertex = c + b * center / 2
-    # Radicands with a real zero or without a real domain are not supported.
-    a > 0 && vertex > 0 || return nothing
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
     # The primitive is accurate next to the center when x - center is exact there, or when
     # rounding the center stays far below the vertex half-width.
     binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
-    binary_center || vertex / a >= center^2 / 2^40 || return nothing
+    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
 
     algebraic = algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a)))
@@ -1384,6 +1408,8 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
         iszero(den) && return nothing
         return numerator(expression)(xparam, yparam) // den
     end
+    iszero(vertex) && return integrate_square_radicand(integrand, u, center, x - center, scale; max_residue_degree)
+
     # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
     # u*(root/scale - shifted) = d.
     d = vertex / a
