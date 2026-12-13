@@ -121,6 +121,7 @@ end
             end
 
             # Include Risch method test suites
+            include("methods/risch/test_constant_integrands.jl")
             include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_integrate_rational.jl")
