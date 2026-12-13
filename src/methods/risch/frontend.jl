@@ -992,7 +992,12 @@ function euler_factor_data(p::PolyRingElem, candidate_roots)
         b, c = coeff(p, 1), coeff(p, 0)
         center = divexact(-b, 2a)
         vertex = divexact(c + divexact(b * center, 2), a)
-        vertex > 0 && return [(center, vertex, 1)]
+        if !(center isa QQBarFieldElem) || (isreal(center) && isreal(vertex))
+            vertex > 0 && return [(center, vertex, 1)]
+            iszero(vertex) && return [(center, nothing, 2)]
+            offset = sqrt(algebraic_closure(Nemo.QQ)(-vertex))
+            return [(center - offset, nothing, 1), (center + offset, nothing, 1)]
+        end
     end
 
     squarefree_parts = Squarefree(p)
@@ -1036,14 +1041,46 @@ function substitute_euler_factored(p::PolyRingElem, u)
     return euler_coefficient(leading_coefficient(p)) * prod(powers)
 end
 
+function substitute_euler_centered_factors(p::PolyRingElem, u, denominator_roots)
+    factors = (
+        euler_factor(u - euler_coefficient(center), height2)^multiplicity
+            for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+    )
+    return prod(factors; init = 1)
+end
+
+function substitute_euler_denominator_part(p::PolyRingElem, multiplicity, u, denominator_roots)
+    rendered = if degree(p) <= 2
+        substitute_euler_centered_factors(p, u, denominator_roots)
+    else
+        substitute_euler(divexact(p, leading_coefficient(p)), u)
+    end
+    return rendered^multiplicity
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQFieldElem}, u, denominator_roots)
+    return prod(factor(q); init = 1) do (p, multiplicity)
+        substitute_euler_denominator_part(p, multiplicity, u, denominator_roots)
+    end
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQBarFieldElem}, u, denominator_roots)
+    monic = divexact(q, leading_coefficient(q))
+    rational = rationalize_if_possible(monic)
+    rational isa PolyRingElem{QQFieldElem} &&
+        return substitute_euler_denominator(rational, u, denominator_roots)
+    parts = degree(monic) > 1 ? euler_squarefree_parts(monic) : [monic]
+    return prod(enumerate(parts); init = 1) do (multiplicity, part)
+        degree(part) == 0 && return 1
+        substitute_euler_denominator_part(part, multiplicity, u, denominator_roots)
+    end
+end
+
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
     num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler_factored(numerator(f), u)
-    factors = (
-        euler_factor(u - euler_coefficient(center), height2)^multiplicity
-            for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
-    )
-    return num / prod(factors; init = 1)
+    den = substitute_euler_denominator(q, u, denominator_roots)
+    return num / den
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)

@@ -71,6 +71,61 @@ import Nemo
         check_increment(primitive(f), (a, b) -> G(b) - G(a), b -> integrand(f, b), 1.0, 1.25; rtol = 1.0e-10)
     end
 
+    @testset "Repeated narrow quadratic in a rational denominator" begin
+        width = 1 // 10^16
+        q = (2t + 1)^3 * ((t - 2)^2 + width)^2
+        G(x) = inv((2x + 1)^3 * ((x - 2)^2 + width)^2)
+        f = -Nemo.derivative(q) // q^2
+        setprecision(53) do
+            a, b = BigFloat(2), BigFloat(2.00000001)
+            check_increment(primitive(f), (a, b) -> G(b) - G(a), b -> integrand(f, b), a, b; rtol = 1.0e-12)
+        end
+    end
+
+    @testset "Rational primitives avoid denominator roots" begin
+        roots() = error("A rational primitive does not need denominator roots")
+        for q in (t^16 + t + 1, v^16 + v + 2, v^7 + v + scale)
+            f = -Nemo.derivative(q) // q^2
+            rendered = SymbolicIntegration.substitute_euler(1 // q, Symbolics.unwrap(u), roots)
+            @test isapprox(value_at(rendered, 1.0), inv(evaluate(q, big(1.0))); rtol = 1.0e-12)
+            terms = SymbolicIntegration.IntegrateRationalFunction(
+                f; max_residue_degree = 4, denominator_roots = roots
+            )
+            F = sum(
+                term -> SymbolicIntegration.substitute_euler(term, Symbolics.unwrap(u), roots),
+                terms; init = 0
+            )
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            check_increment(
+                F, (a, b) -> inv(evaluate(q, b)) - inv(evaluate(q, a)),
+                b -> integrand(f, b), 1.0, 1.25; rtol = 1.0e-12
+            )
+            @test isapprox(
+                value_at(Symbolics.derivative(F, u), 1.0),
+                setprecision(() -> integrand(f, big(1.0)), 1024); rtol = 1.0e-12
+            )
+        end
+    end
+
+    @testset "Vertex-centered and repeated quadratic denominators avoid denominator roots" begin
+        roots() = error("A rational primitive does not need denominator roots")
+        for (q, a, b, rtol) in (
+                (t^2 - 2, 2.0, 2.5, 1.0e-12),
+                (v^2 - 2, 2.0, 2.5, 1.0e-12),
+                ((v - scale)^2 - 1 // 10^16, 2.0, 2.5, 1.0e-12),
+                (((v - scale)^2 + 1 // 10^16)^2 * (v + 1)^2, 1.5, 2.0, 1.0e-12),
+            )
+            f = -Nemo.derivative(q) // q^2
+            rendered = SymbolicIntegration.substitute_euler(1 // q, Symbolics.unwrap(u), roots)
+            @test isapprox(value_at(rendered, b), inv(evaluate(q, big(b))); rtol)
+            F = primitive(f)
+            check_increment(
+                F, (lo, hi) -> inv(evaluate(q, hi)) - inv(evaluate(q, lo)),
+                x -> integrand(f, x), a, b; rtol
+            )
+        end
+    end
+
     @testset "Irrational coefficients at increased precision" begin
         for f in (1 // (scale * v^2 + 1), 1 // ((v - scale)^2 + 1))
             F = setprecision(() -> primitive(f), 256)
