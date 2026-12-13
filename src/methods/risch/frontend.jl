@@ -672,6 +672,22 @@ end
 
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
 
+_risch_widen(c::Union{Int8, Int16, Int32}) = Int(c)
+_risch_widen(c::Rational{<:Union{Int8, Int16, Int32}}) = Rational{Int}(c)
+_risch_widen(c) = c
+
+function _risch_numeric_constant(f)
+    # Symbolics represents an irrational constant such as `Num(π)` as `identity(π)`.
+    if iscall(f) && operation(f) === identity && length(arguments(f)) == 1
+        f = only(arguments(f))
+        SymbolicUtils.isconst(f) && unwrap_const(f) isa AbstractIrrational || return nothing
+    end
+    SymbolicUtils.isconst(f) || return nothing
+    c = unwrap_const(f)
+    c isa Real && !(c isa Union{Unsigned, Rational{<:Unsigned}}) && isfinite(c) || return nothing
+    return _risch_widen(c)
+end
+
 """
     integrate(f, x; kwargs...)
 
@@ -965,11 +981,162 @@ Symbolics.@register_derivative (p::AffineRadicalResult)(args...) i begin
     return SymbolicUtils.term(derivative, args...; type = Real, shape = SymbolicUtils.shape(first(p.variables)))
 end
 
+algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
+@register_symbolic algebraic_root_value(root::QQBarFieldElem)
+
+euler_coefficient(c) = to_symb(c)
+
+function euler_coefficient(c::QQBarFieldElem)
+    degree(c) == 1 && return to_symb(c)
+    return SymbolicUtils.term(algebraic_root_value, c)
+end
+
+# Horner form keeps exact coefficients from multiplying powers of u rounded to Float64.
+function substitute_euler(p::PolyRingElem, u)
+    return foldl((acc, i) -> euler_coefficient(coeff(p, i)) + u * acc, degree(p):-1:0; init = 0)
+end
+
+# Real factors of p as (center, height², multiplicity): (u - center)^2 + height² for a
+# conjugate pair, or u - center for a real root when height² is nothing.
+function euler_factor_data(p::PolyRingElem, candidate_roots)
+    d = degree(p)
+    d <= 0 && return []
+    a = leading_coefficient(p)
+    if d == 1
+        return [(divexact(-coeff(p, 0), a), nothing, 1)]
+    elseif d == 2
+        b, c = coeff(p, 1), coeff(p, 0)
+        center = divexact(-b, 2a)
+        vertex = divexact(c + divexact(b * center, 2), a)
+        if !(center isa QQBarFieldElem) || (isreal(center) && isreal(vertex))
+            vertex > 0 && return [(center, vertex, 1)]
+            iszero(vertex) && return [(center, nothing, 2)]
+            offset = sqrt(algebraic_closure(Nemo.QQ)(-vertex))
+            return [(center - offset, nothing, 1), (center + offset, nothing, 1)]
+        end
+    end
+
+    squarefree_parts = Squarefree(p)
+    remaining_degree = d
+    factors = []
+    for root in candidate_roots()
+        center, height = real(root), imag(root)
+        height < 0 && continue
+        multiplicity = findfirst(part -> iszero(part(root)), squarefree_parts)
+        multiplicity === nothing && continue
+        push!(factors, (center, iszero(height) ? nothing : height^2, multiplicity))
+        remaining_degree -= iszero(height) ? multiplicity : 2multiplicity
+        iszero(remaining_degree) && return factors
+    end
+    throw(AlgorithmFailedError("Euler polynomial factors are incomplete"))
+end
+
+euler_factor(t, height2) = height2 === nothing ? t : t^2 + euler_coefficient(height2)
+
+substitute_euler(p::PolyRingElem, u, _) = substitute_euler(p, u)
+
+euler_squarefree_parts(p::PolyRingElem{QQFieldElem}) = Squarefree(p)
+
+function euler_squarefree_parts(p::PolyRingElem{QQBarFieldElem})
+    monic = divexact(p, leading_coefficient(p))
+    norm = rational_norm(monic)
+    degree(norm) == degree(p) && return Squarefree(norm)
+    # A squarefree norm certifies a squarefree p without the costly gcds over QQBar.
+    degree(gcd(norm, derivative(norm))) == 0 && return [p]
+    return Squarefree(monic)
+end
+
+# Repeated factors stay as powers: expanded in u, they cancel near a multiple zero.
+function substitute_euler_factored(p::PolyRingElem, u)
+    parts = degree(p) > 1 ? euler_squarefree_parts(p) : [p]
+    length(parts) == 1 && return substitute_euler(p, u)
+    powers = (
+        substitute_euler(divexact(part, leading_coefficient(part)), u)^multiplicity
+            for (multiplicity, part) in enumerate(parts) if degree(part) > 0
+    )
+    return euler_coefficient(leading_coefficient(p)) * prod(powers)
+end
+
+function substitute_euler_centered_factors(p::PolyRingElem, u, denominator_roots)
+    factors = (
+        euler_factor(u - euler_coefficient(center), height2)^multiplicity
+            for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+    )
+    return prod(factors; init = 1)
+end
+
+function substitute_euler_denominator_part(p::PolyRingElem, multiplicity, u, denominator_roots)
+    rendered = if degree(p) <= 2
+        substitute_euler_centered_factors(p, u, denominator_roots)
+    else
+        substitute_euler(divexact(p, leading_coefficient(p)), u)
+    end
+    return rendered^multiplicity
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQFieldElem}, u, denominator_roots)
+    return prod(factor(q); init = 1) do (p, multiplicity)
+        substitute_euler_denominator_part(p, multiplicity, u, denominator_roots)
+    end
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQBarFieldElem}, u, denominator_roots)
+    monic = divexact(q, leading_coefficient(q))
+    rational = rationalize_if_possible(monic)
+    rational isa PolyRingElem{QQFieldElem} &&
+        return substitute_euler_denominator(rational, u, denominator_roots)
+    parts = degree(monic) > 1 ? euler_squarefree_parts(monic) : [monic]
+    return prod(enumerate(parts); init = 1) do (multiplicity, part)
+        degree(part) == 0 && return 1
+        substitute_euler_denominator_part(part, multiplicity, u, denominator_roots)
+    end
+end
+
+function substitute_euler(f::FracElem, u, denominator_roots)
+    q = denominator(f)
+    num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler_factored(numerator(f), u)
+    den = substitute_euler_denominator(q, u, denominator_roots)
+    return num / den
+end
+
+substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
+
+function substitute_euler(t::FunctionTerm, u, denominator_roots)
+    p = t.arg
+    if t.op === log
+        # Monic factors change the logarithm by a constant, which leaves its increments unchanged.
+        logs = (
+            multiplicity * log(abs(euler_factor(u - euler_coefficient(center), height2)))
+                for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+        )
+        return euler_coefficient(t.coeff) * sum(logs; init = 0)
+    end
+    arg = if degree(p) == 1
+        slope = leading_coefficient(p)
+        euler_coefficient(slope) * (u - euler_coefficient(-coeff(p, 0) / slope))
+    else
+        substitute_euler(p, u)
+    end
+    return euler_coefficient(t.coeff) * t.op(arg)
+end
+
+function euler_primitive(rational, u; max_residue_degree)
+    roots = nothing
+    function denominator_roots()
+        roots === nothing && (roots = distinct_euler_roots(denominator(rational)))
+        return roots
+    end
+    terms = IntegrateRationalFunction(rational; max_residue_degree, denominator_roots)
+    return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
+    c = _risch_numeric_constant(f)
+    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
