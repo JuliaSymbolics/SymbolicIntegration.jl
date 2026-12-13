@@ -675,6 +675,22 @@ end
 
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
 
+_risch_widen(c::Union{Int8, Int16, Int32}) = Int(c)
+_risch_widen(c::Rational{<:Union{Int8, Int16, Int32}}) = Rational{Int}(c)
+_risch_widen(c) = c
+
+function _risch_numeric_constant(f)
+    # Symbolics represents an irrational constant such as `Num(π)` as `identity(π)`.
+    if iscall(f) && operation(f) === identity && length(arguments(f)) == 1
+        f = only(arguments(f))
+        SymbolicUtils.isconst(f) && unwrap_const(f) isa AbstractIrrational || return nothing
+    end
+    SymbolicUtils.isconst(f) || return nothing
+    c = unwrap_const(f)
+    c isa Real && !(c isa Union{Unsigned, Rational{<:Unsigned}}) && isfinite(c) || return nothing
+    return _risch_widen(c)
+end
+
 """
     integrate(f, x; kwargs...)
 
@@ -1209,6 +1225,8 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
+    c = _risch_numeric_constant(f)
+    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     _is_risch_symbolic_constant(f, x) && return f * x
     return try
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
