@@ -717,3 +717,48 @@ end
         @test isapprox(slope(0.75), -8 // 125; rtol = 1.0e-14)
     end
 end
+
+@testset "Exact cancellation of centered arctangents" begin
+    @variables x
+    r = sqrt(1 + x^2)
+    u = x + r
+    cases = (
+        (
+            "equal centered angles",
+            (1 / (1 + (u - 1)^2) - 1 / (1 + (u - 2)^2)) * u / r,
+            -4 // 5,
+        ),
+        (
+            "rational multiple angles",
+            (2 / (1 + (u - 1)^2) - 2 / (1 + (2u - 3)^2)) * u / r,
+            0 // 1,
+        ),
+        (
+            "combined logarithm and arctangent cancellation",
+            (1 / (u + 7 // 9) - 2 / (u + 3) + 1 / (1 + (u - 1)^2) - 1 / (1 + (u - 2)^2)) * u / r,
+            -8 // 125 - 4 // 5,
+        ),
+    )
+    @testset "$name, catch_errors=$catch_errors" for (name, f, expected_slope) in cases,
+            catch_errors in (true, false)
+        F = integrate(f, x, RischMethod(; catch_errors))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+        primitive = Symbolics.build_function(F, x; expression = Val(false))
+        slope = Symbolics.build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+        for t in (0, 3 // 4, 0.75)
+            @test iszero(Symbolics.value(substitute(F, Dict(x => t); fold = Val(true))))
+            @test iszero(primitive(t))
+        end
+        @test isapprox(slope(3 // 4), expected_slope; rtol = 1.0e-14, atol = 1.0e-14)
+    end
+    @testset "non-zero 2pi multiple is not certified as zero" begin
+        f = (6 / (1 + (2u - 3)^2) + 2 / (1 + (u - 1)^2)) * u / r
+        F = integrate(f, x, RischMethod(catch_errors = false))
+        raw = Symbolics.unwrap(F)
+        p = SymbolicUtils.operation(raw)
+        QQBar = Nemo.algebraic_closure(Nemo.QQ)
+        @test !SymbolicIntegration.euler_exact_zero(p, QQBar(2), QQBar(1), 16640)
+        primitive = Symbolics.build_function(F, x; expression = Val(false))
+        @test isapprox(primitive(3 // 4), 2pi; rtol = 1.0e-14)
+    end
+end

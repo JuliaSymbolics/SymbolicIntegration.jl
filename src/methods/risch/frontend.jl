@@ -1204,12 +1204,51 @@ end
 
 euler_exact_zero(p::QuadraticEulerSlope, u, _, _) = iszero(evaluate_euler(numerator(p.ratio), u))
 
+function euler_exact_zero_arctangents(arctangents, field, budget)
+    remaining = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    scale = zero(field)
+    common_denominator = big(1)
+    for (cotangent, coefficient) in arctangents
+        iszero(coefficient) && continue
+        iszero(scale) && (scale = coefficient)
+        weight = rationalize_if_possible(coefficient / scale)
+        weight isa Rational || return false
+        common_denominator = lcm(common_denominator, denominator(weight))
+        push!(remaining, (cotangent, weight))
+    end
+    isempty(remaining) && return true
+
+    im_unit = sqrt(field(-1))
+    phase = one(field)
+    powers = Tuple{QQBarFieldElem, Int}[]
+    total_power = 0
+    for (cotangent, weight) in remaining
+        power = numerator(weight * common_denominator)
+        factor = power > 0 ? cotangent + im_unit : cotangent - im_unit
+        exponent = abs(power)
+        budget -= exponent * Nemo.height_bits(factor)
+        budget >= 0 || return false
+        phase *= factor^Int(exponent)
+        total_power += Int(exponent)
+        push!(powers, (cotangent, Int(power)))
+    end
+    isreal(phase) && real(phase) > 0 || return false
+
+    # phase > 0 proves the weighted angle sum is an integer multiple of 2*pi.
+    RR = Nemo.ArbField(max(128, ndigits(total_power; base = 2) + 64))
+    total = sum(
+        ((cotangent, power),) -> power * atan(one(RR), RR(cotangent)), powers; init = zero(RR)
+    )
+    return abs(total) < 1
+end
+
 function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
     value = evaluate_euler(p.rational_part, u)
     isempty(p.functions) && return iszero(value)
     value == evaluate_euler(p.rational_part, reference) || return false
 
     logarithms = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    arctangents = Dict{QQBarFieldElem, QQBarFieldElem}()
     scale = zero(u)
     common_denominator = big(1)
     for t in p.functions
@@ -1217,16 +1256,29 @@ function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
         argument = evaluate_euler(t.arg, u)
         baseline = evaluate_euler(t.arg, reference)
         argument == baseline && continue
-        t.op === log || return false
-        ratio = abs(argument / baseline)
-        isone(ratio) && continue
-
         coefficient = parent(u)(t.coeff)
-        iszero(scale) && (scale = coefficient)
-        weight = rationalize_if_possible(coefficient / scale)
-        weight isa Rational || return false
-        common_denominator = lcm(common_denominator, denominator(weight))
-        push!(logarithms, (ratio, weight))
+        if t.op === log
+            ratio = abs(argument / baseline)
+            isone(ratio) && continue
+
+            iszero(scale) && (scale = coefficient)
+            weight = rationalize_if_possible(coefficient / scale)
+            weight isa Rational || return false
+            common_denominator = lcm(common_denominator, denominator(weight))
+            push!(logarithms, (ratio, weight))
+        elseif t.op === atan
+            # Fold negative increments into the upper half-plane using atan(-y, x) = -atan(y, x).
+            x = 1 + argument * baseline
+            y = argument - baseline
+            if y < 0
+                y = -y
+                coefficient = -coefficient
+            end
+            cotangent = x / y
+            arctangents[cotangent] = get(arctangents, cotangent, zero(u)) + coefficient
+        else
+            return false
+        end
     end
 
     product = one(u)
@@ -1237,7 +1289,8 @@ function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
         budget >= 0 || return false
         product *= ratio^Int(power)
     end
-    return isone(product)
+    isone(product) || return false
+    return isempty(arctangents) || euler_exact_zero_arctangents(arctangents, parent(u), budget)
 end
 
 function (p::QuadraticEulerResult)(x::Real)
