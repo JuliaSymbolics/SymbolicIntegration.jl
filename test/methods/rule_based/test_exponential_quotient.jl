@@ -170,3 +170,19 @@ end
         end
     end
 end
+
+@testset "Quadratic exponential quotients" begin
+    @variables x
+    for a in (-1, 1), b in (-2, 2), k in (-1, 1)
+        integrand = x^2 / (a + b * exp(k * x))
+        for args in ((), (RuleBasedMethod(),))
+            F = integrate(integrand, x, args...)
+            f = Symbolics.build_function(F, x; expression = Val(false))
+            for t in (-2.0, 1.0)
+                h = 1.0e-5
+                @test isfinite(f(t))
+                @test (f(t + h) - f(t - h)) / (2h) ≈ t^2 / (a + b * exp(k * t)) atol = 1.0e-7
+            end
+        end
+    end
+end

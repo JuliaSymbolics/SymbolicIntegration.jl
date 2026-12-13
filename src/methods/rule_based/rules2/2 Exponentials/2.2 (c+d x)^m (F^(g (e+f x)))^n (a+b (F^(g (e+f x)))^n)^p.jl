@@ -24,8 +24,19 @@ file_rules = [
                     boundary_log = log(use_real_log ? abs(log_argument) : log_argument)
                     linear = (~c) + (~d) * (~x)
                     denominator = (~b) * (~f) * (~g) * (~n) * log((~F))
-                    linear^(~m) ⨸ denominator * boundary_log -
-                    (~d) * (~m) ⨸ denominator * ∫(linear^((~m) - 1) * log(log_argument), (~x))
+                    if eq((~m), 2) && eq((~n), 1) && base isa Real && isfinite(base) && base > 0 && base != 1 &&
+                            a isa Real && isfinite(a) && !iszero(a) && b isa Real && isfinite(b) && !iszero(b) &&
+                            all(v -> SymbolicUtils.unwrap_const(v) isa Real && isfinite(SymbolicUtils.unwrap_const(v)), ((~e), (~f), (~g))) &&
+                            !eq((~f) * (~g), 0)
+                        rate = (~f) * (~g) * log((~F))
+                        z = 1 - log_argument
+                        linear^2 ⨸ denominator * log(abs(log_argument)) +
+                        2 * (~d) * linear ⨸ (denominator * rate) * PolyLog.reli(2, z) -
+                        2 * (~d)^2 ⨸ (denominator * rate^2) * PolyLog.reli(3, z)
+                    else
+                        linear^(~m) ⨸ denominator * boundary_log -
+                        (~d) * (~m) ⨸ denominator * ∫(linear^((~m) - 1) * log(log_argument), (~x))
+                    end
             end : nothing
         ),
     )
