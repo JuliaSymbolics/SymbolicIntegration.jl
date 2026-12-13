@@ -1,3 +1,5 @@
+using SymbolicUtils
+
 @testset "Risch integer-valued rational exponents" begin
     @variables x y
     D = Differential(x)
@@ -59,6 +61,33 @@
             derivative = expand_derivatives(D(result))
             value_at(expr) = Symbolics.value(substitute(expr, point; fold = Val(true)))
             @test value_at(derivative) ≈ value_at(integrand(2))
+        end
+    end
+
+    @testset "Exact constant power coefficients" begin
+        cases = (
+            ("3_000_000^big(3)", 3_000_000, big(3), big(3_000_000)^3),
+            ("3_000_000^(3//1)", 3_000_000, 3 // 1, big(3_000_000)^3),
+            ("10^(-20//1)", 10, -20 // 1, 1 // big(10)^20),
+            ("10^(-big(20))", 10, -big(20), 1 // big(10)^20),
+            ("(3_000_000//7)^(3//1)", 3_000_000 // 7, 3 // 1, Rational{BigInt}(3_000_000, 7)^3),
+            ("(10//3)^(-20//1)", 10 // 3, -20 // 1, Rational{BigInt}(3, 10)^20),
+        )
+        for catch_errors in (false, true)
+            method = RischMethod(; catch_errors)
+            @testset "catch_errors=$catch_errors" begin
+                for (name, base, exponent, expected) in cases
+                    @testset "$name" begin
+                        integrand = Symbolics.wrap(SymbolicUtils.term(^, base, exponent; type = Real)) * x
+                        result = integrate(integrand, x, method)
+                        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                        derivative = expand_derivatives(D(result))
+                        value = Symbolics.value(substitute(derivative, Dict(x => 1); fold = Val(true)))
+                        @test value isa Union{Integer, Rational}
+                        @test value == expected
+                    end
+                end
+            end
         end
     end
 

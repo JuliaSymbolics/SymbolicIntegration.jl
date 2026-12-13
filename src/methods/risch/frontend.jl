@@ -327,6 +327,15 @@ function exact_integer_exponent(value)
     return nothing
 end
 
+function exact_integer_power(base, exponent::Int)
+    if base isa Integer
+        return exponent < 0 ? (1 // big(base))^(-exponent) : big(base)^exponent
+    elseif base isa Rational
+        return Rational{BigInt}(base)^exponent
+    end
+    return base^exponent
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
@@ -380,7 +389,8 @@ function analyze_expr(
         p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs)
         exponent = exact_integer_exponent(something(exact_float_coefficient(p2), p2))
         if exponent !== nothing
-            return p1 isa Integer && exponent < 0 ? (1 // p1)^(-exponent) : p1^exponent
+            base = something(exact_float_coefficient(p1), p1)
+            return exact_integer_power(base, exponent)
         end
         throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
     elseif op == exp
@@ -575,10 +585,13 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         exponent = exact_integer_exponent(something(exact_float_coefficient(as[2]), as[2]))
         @assert exponent !== nothing
-        if exponent >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^exponent
+        base = transform_symtree_to_mpoly(as[1], vars, vars_mpoly)
+        if base isa Union{Integer, Rational}
+            return exact_integer_power(base, exponent)
+        elseif exponent >= 0
+            return base^exponent
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-exponent)
+            return 1 // base^(-exponent)
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
