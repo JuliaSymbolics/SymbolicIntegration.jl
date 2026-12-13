@@ -142,4 +142,63 @@ end
             f, x, RischMethod(catch_errors = false); max_radical_residue_degree = degree
         )
     end
+
+    @testset "Distinct radical offset preflight" begin
+        ux = Symbolics.unwrap(x)
+        for n in (32, 128)
+            f = x / sum(sqrt(i + x^2) for i in 1:n)
+            factors = Tuple{typeof(ux), Bool}[]
+            @test SymbolicIntegration.substitution_factors!(factors, Symbolics.unwrap(f)) !== nothing
+            @test isempty(SymbolicIntegration.rational_substitution_candidates(factors, ux))
+            result = integrate(f, x, RischMethod())
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+
+        for f in (x / (1 + sum(sqrt(i + x^2) for i in 1:32)), x * sum(sqrt(i + x^2) for i in 1:32))
+            factors = Tuple{typeof(ux), Bool}[]
+            @test SymbolicIntegration.substitution_factors!(factors, Symbolics.unwrap(f)) !== nothing
+            @test isempty(SymbolicIntegration.rational_substitution_candidates(factors, ux))
+            result = integrate(f, x, RischMethod())
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+        end
+
+        f128 = x / sum(sqrt(i + x^2) for i in 1:128)
+        integrate(f128, x, RischMethod())
+        integrate(f128, x, RischMethod())
+        @test (@allocated integrate(f128, x, RischMethod())) < 2_000_000
+
+        compatible_cases = (
+            (
+                "same radicand sum", x / (sqrt(1 + x^2) + cbrt(1 + x^2)),
+                t -> t / (sqrt(1 + t^2) + cbrt(1 + t^2)),
+                Symbolics.unwrap(1 + x^2),
+            ),
+            (
+                "nested derivative radical", x / (sqrt(1 + x^2) * (1 + sqrt(1 + sqrt(1 + x^2)))),
+                t -> t / (sqrt(1 + t^2) * (1 + sqrt(1 + sqrt(1 + t^2)))),
+                Symbolics.unwrap(1 + sqrt(1 + x^2)),
+            ),
+        )
+        for (name, integrand, expected, expected_candidate) in compatible_cases
+            @testset "$name" begin
+                factors = Tuple{typeof(ux), Bool}[]
+                @test SymbolicIntegration.substitution_factors!(factors, Symbolics.unwrap(integrand)) !== nothing
+                candidates = SymbolicIntegration.rational_substitution_candidates(factors, ux)
+                @test !isempty(candidates)
+                @test any(c -> isequal(c, expected_candidate), candidates)
+                result = Symbolics.wrap(integrate(integrand, x, RischMethod()))
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                derivative = Symbolics.expand_derivatives(Differential(x)(result))
+                for T in (Float64, BigFloat), point in (-2.0, -0.5, 0.0, 0.5, 2.0)
+                    t = T(point)
+                    substitutions = Dict(x => t)
+                    value = Symbolics.value(substitute(result, substitutions; fold = Val(true)))
+                    slope = Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+                    @test value isa T && isfinite(value)
+                    @test slope isa T && isapprox(slope, expected(t); rtol = 32eps(T), atol = 0)
+                end
+            end
+        end
+    end
 end

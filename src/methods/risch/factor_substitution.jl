@@ -222,7 +222,103 @@ function substitution_offset(radicand)
     return sum((big(unwrap_const(a)) for a in arguments(radicand) if unwrap_const(a) isa Number); init = 0)
 end
 
-function collect_substitution_radicands!(radicands, f, x)
+function split_substitution_radicand(radicand)
+    offset = 0
+    if iscall(radicand) && operation(radicand) === (+)
+        has_offset = false
+        non_numeric_count = 0
+        single_non_numeric = radicand
+        for arg in arguments(radicand)
+            c = unwrap_const(arg)
+            if c isa Number
+                c isa Union{Integer, Rational} && isfinite(c) || return nothing
+                if has_offset
+                    offset = big(offset) + big(c)
+                else
+                    offset = c
+                    has_offset = true
+                end
+            else
+                non_numeric_count += 1
+                single_non_numeric = arg
+            end
+        end
+        non_numeric_count == 0 && return nothing
+        stem = non_numeric_count == 1 ? single_non_numeric : radicand - offset
+    else
+        stem = radicand
+    end
+    coefficient = 1
+    if iscall(stem) && operation(stem) === (*)
+        args = arguments(stem)
+        if length(args) == 2
+            c1 = unwrap_const(args[1])
+            if c1 isa Union{Integer, Rational} && isfinite(c1) && !iszero(c1)
+                coefficient = c1
+                stem = args[2]
+            else
+                c2 = unwrap_const(args[2])
+                if c2 isa Union{Integer, Rational} && isfinite(c2) && !iszero(c2)
+                    coefficient = c2
+                    stem = args[1]
+                end
+            end
+        end
+    end
+    return stem, coefficient, offset
+end
+
+function direct_radical_radicand(term)
+    radicand = substitution_radicand(term)
+    radicand === nothing || return radicand
+    iscall(term) || return nothing
+    op, args = operation(term), arguments(term)
+    if op === (*) && length(args) == 2
+        c1 = unwrap_const(args[1])
+        if c1 isa Union{Integer, Rational} && isfinite(c1) && !iszero(c1)
+            return substitution_radicand(args[2])
+        end
+        c2 = unwrap_const(args[2])
+        if c2 isa Union{Integer, Rational} && isfinite(c2) && !iszero(c2)
+            return substitution_radicand(args[1])
+        end
+    elseif op === (/)
+        c1 = unwrap_const(args[1])
+        if c1 isa Union{Integer, Rational} && isfinite(c1) && !iszero(c1)
+            return substitution_radicand(args[2])
+        end
+    end
+    return nothing
+end
+
+function collect_incompatible_stems!(stem_signatures, incompatible_stems, f, x)
+    function record!(rad)
+        rad !== nothing && iscall(rad) && substitution_argument(rad, x) || return
+        parts = split_substitution_radicand(rad)
+        parts === nothing && return
+        stem, coefficient, offset = parts
+        stem in incompatible_stems && return
+        previous = get(stem_signatures, stem, nothing)
+        if previous === nothing
+            stem_signatures[stem] = (coefficient, offset)
+        elseif previous[1] != coefficient || previous[2] != offset
+            push!(incompatible_stems, stem)
+        end
+        return
+    end
+
+    direct = direct_radical_radicand(f)
+    if direct !== nothing
+        record!(direct)
+    elseif iscall(f) && operation(f) === (+)
+        for arg in arguments(f)
+            record!(direct_radical_radicand(arg))
+        end
+    end
+    return
+end
+
+function collect_substitution_radicands!(radicands, f, x, incompatible_stems = nothing)
     iscall(f) || return true
     op, args = operation(f), arguments(f)
     radicand = substitution_radicand(f)
@@ -235,20 +331,35 @@ function collect_substitution_radicands!(radicands, f, x)
                 coefficient < 0 && iseven(degree) && substitution_offset(radicand) <= 0 && return false
             end
         end
+        if incompatible_stems !== nothing && !isempty(incompatible_stems)
+            parts = split_substitution_radicand(radicand)
+            parts !== nothing && parts[1] in incompatible_stems && return true
+        end
         push!(radicands, radicand)
     elseif op in (+, *, /, ^)
-        return all(arg -> collect_substitution_radicands!(radicands, arg, x), args)
+        return all(arg -> collect_substitution_radicands!(radicands, arg, x, incompatible_stems), args)
     end
     return true
 end
 
-function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
+function rational_substitution_candidates(factors, x)
+    stem_signatures = Dict{typeof(x), Tuple{Any, Any}}()
+    incompatible_stems = Set{typeof(x)}()
+    for (factor, _) in factors
+        collect_incompatible_stems!(stem_signatures, incompatible_stems, factor, x)
+    end
     radicands = typeof(x)[]
     for (factor, _) in factors
-        collect_substitution_radicands!(radicands, factor, x) || return nothing
+        collect_substitution_radicands!(radicands, factor, x, incompatible_stems) || return nothing
     end
+    return unique!(radicands)
+end
+
+function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
+    candidates = rational_substitution_candidates(factors, x)
+    (candidates === nothing || isempty(candidates)) && return nothing
     derivative_factors = empty(factors)
-    for radicand in unique!(radicands)
+    for radicand in candidates
         derivative_scalar = substitution_derivative_factors!(derivative_factors, radicand, x)
         derivative_scalar === nothing && continue
         remaining = copy(factors)
