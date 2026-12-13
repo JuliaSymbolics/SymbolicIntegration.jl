@@ -793,3 +793,21 @@ end
         end
     end
 end
+
+@testset "Exact cancellation of centered logarithms" begin
+    @variables x
+    q = sqrt(1 + x^2)
+    u = x + q
+    f = (1 + x / q) * (1 / (u + 7 // 9) - 2 / (u + 3))
+    @testset "catch_errors=$catch_errors" for catch_errors in (true, false)
+        F = integrate(f, x, RischMethod(; catch_errors))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+        primitive = Symbolics.build_function(F, x; expression = Val(false))
+        slope = Symbolics.build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+        for t in (0.0, 0.75)
+            @test iszero(Symbolics.value(substitute(F, Dict(x => t); fold = Val(true))))
+            @test iszero(primitive(t))
+        end
+        @test isapprox(slope(0.75), -8 // 125; rtol = 1.0e-14)
+    end
+end
