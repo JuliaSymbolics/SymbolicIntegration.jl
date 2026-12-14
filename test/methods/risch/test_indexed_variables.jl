@@ -75,6 +75,15 @@ using SymbolicUtils: SymbolicUtils
             end
         end
 
+        @testset "factor substitution trig derivative" begin
+            rv = integrate(cos(2v) * sqrt(4 - sin(2v)), v, strict)
+            dv = Symbolics.expand_derivatives(Differential(v)(rv))
+            for q in (0.25, 1.0)
+                slope = Symbolics.value(Symbolics.substitute(dv, Dict(v => q); fold = Val(true)))
+                @test isapprox(Float64(slope), cos(2q) * sqrt(4 - sin(2q)); rtol = 1.0e-12, atol = 1.0e-12)
+            end
+        end
+
         @testset "High-degree algebraic residues" begin
             fv = 1 / (v^5 + v + 3)
             rv = integrate(fv, v, strict)

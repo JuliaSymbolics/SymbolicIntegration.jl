@@ -163,7 +163,13 @@ function format_substitution_primitive(f)
     return nothing
 end
 
+function widen_substitution_constant(s)
+    c = unwrap_const(s)
+    return c isa Union{Integer, Rational} ? big(c) : nothing
+end
+
 function widen_substitution_constants(t, x)
+    SymbolicUtils.issym(x) && return SymbolicUtils.Rewriters.Postwalk(widen_substitution_constant)(t)
     isequal(t, x) && return t
     c = unwrap_const(t)
     c isa Union{Integer, Rational} && return big(c)
