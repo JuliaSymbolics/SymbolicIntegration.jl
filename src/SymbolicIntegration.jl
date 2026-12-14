@@ -72,6 +72,11 @@ module SymbolicIntegration
     # Add method dispatch system
     include("methods.jl")
 
+    function __init__()
+        register_c_function_renames()
+        return nothing
+    end
+
     @setup_workload begin
         @variables x
         @compile_workload begin

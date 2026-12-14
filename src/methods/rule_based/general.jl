@@ -124,6 +124,43 @@ real_atanh(z::Number) = atanh(z)
 @register_symbolic real_atanh(z)
 @register_derivative real_atanh(z) 1 1 / (1 - z^2)
 
+"""
+    branch_log(z)
+
+A logarithm that is real-valued on the real line except at `z = 0`.
+
+It equals `log(z)` for complex `z` and `log(abs(z))` for real `z`, so its
+derivative is `1 / z` on every interval and off the real axis.
+"""
+branch_log(z::Real) = log(abs(z))
+branch_log(z::Number) = log(z)
+@register_symbolic branch_log(z)
+@register_derivative branch_log(z) 1 1 / z
+
+# Antiderivative of `a + b * real_atanh(c * x^n)` for `n` equal to `1` or `-1`,
+# with the logarithm kept on the real branch by `branch_log`.
+function real_atanh_primitive(a, b, c, n, x)
+    z = c * x^n
+    if eq(n, 1)
+        return a * x + b * (x * real_atanh(z) + branch_log(1 - z^2) ⨸ (2 * c))
+    else
+        return a * x + b * (x * real_atanh(z) + c * branch_log(x^2 - c^2) ⨸ 2)
+    end
+end
+
+# Symbolics' C target emits a call named after each symbolic operation, with
+# renames for its own safe variants held in an internal dictionary. Register
+# the closest `math.h` names there when present, so generated C compiles as
+# it did for the plain `atanh` and `log` primitives.
+function register_c_function_renames()
+    isdefined(Symbolics, :c_safe_function_renames) || return nothing
+    renames = getglobal(Symbolics, :c_safe_function_renames)
+    renames isa AbstractDict || return nothing
+    renames[:real_atanh] = :atanh
+    renames[:branch_log] = :log
+    return nothing
+end
+
 
 # ===== Global variables
 # symbolic functions

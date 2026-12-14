@@ -136,7 +136,9 @@ The function checks in this order:
 
 An `atanh` in a rule also matches `real_atanh`, which has the same derivative.
 The right hand side of such a match is built with `real_atanh` in place of
-`atanh`.
+`atanh`, except for rules that rewrite `atanh` into `acoth` or into ordinary
+logarithms, which do not preserve the real branch and are declined for
+`real_atanh` in `rule2` and `rule3`.
 """
 function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = nothing)::MatchDict
     #    printdb(3,"Checking $data against $rule, with matches: $(matches...)")
@@ -429,6 +431,35 @@ function rewrite(matches::MatchDict, rhs::Symbol)
     rhs === :atanh && haskey(matches, :_real_atanh) && return :real_atanh
     return rhs::Symbol
 end
+# A right hand side that turns `atanh(z)` into `acoth` or into
+# `(log(1 + z) - log(1 - z)) / 2` is undefined at real points where
+# `real_atanh(z)` is finite, so such rules must not match `real_atanh`.
+function _real_atanh_branch_changing(rhs)
+    rhs isa Expr || return false
+    log_plus = false
+    log_minus = false
+    stack = Any[rhs]
+    while !isempty(stack)
+        e = pop!(stack)
+        e isa Expr || continue
+        if e.head === :call && !isempty(e.args)
+            e.args[1] === :acoth && return true
+            if e.args[1] === :log && length(e.args) == 2 && e.args[2] isa Expr
+                arg = e.args[2]
+                if arg.head === :call && length(arg.args) >= 3 && arg.args[2] === 1
+                    arg.args[1] === :+ && (log_plus = true)
+                    arg.args[1] === :- && (log_minus = true)
+                end
+            end
+        end
+        append!(stack, e.args)
+    end
+    return log_plus && log_minus
+end
+
+_real_atanh_declined(matches::MatchDict, rhs) =
+    haskey(matches, :_real_atanh) && _real_atanh_branch_changing(rhs)
+
 # called each time in the rhs there is a real (like +1 or -2)
 rewrite(matches::MatchDict, rhs::Real) = rhs::Real
 # string, like in int_and_subst calls
@@ -454,6 +485,7 @@ function rule2(rule::Pair{Expr, Expr}, expr::SymsType)::Union{SymsType, Nothing}
     m = check_expr_r(expr, rule.first, MatchDict())
     #    m===FAIL_DICT && printdb(1,"Rule failed to match")
     m === FAIL_DICT && return nothing::Nothing
+    _real_atanh_declined(m, rule.second) && return nothing::Nothing
     #    printdb(1,"Rule matched successfully")
     # rule.second==:(~~) && return m # useful for debug
     r = rewrite(m, rule.second)
@@ -482,6 +514,7 @@ function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::Sym
         m = check_expr_r(integrand, rule.first, MatchDict(:x, integration_var); tried = tried_bindings)
         #    m===FAIL_DICT && printdb(1,"Rule failed to match")
         m === FAIL_DICT && return nothing::Nothing
+        _real_atanh_declined(m, rule.second) && return nothing::Nothing
         any(t -> match_isequal(m, t), tried_bindings) && return nothing::Nothing
         push!(tried_bindings, m)
         #    printdb(1,"Rule matched successfully")

@@ -1,4 +1,5 @@
 using Test
+import Libdl
 import SymbolicIntegration
 using SpecialFunctions
 using Symbolics
@@ -355,6 +356,107 @@ end
         df = compiled(derivative_through_integrals(partial))
         for t in (points..., complex_points...)
             @test df(t) ≈ f(t) rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "Second primitive of a quadratic reciprocal on the real line" begin
+    @variables x u1(x) u2(x) u3(x) u4(x)
+    D = Differential(x)
+    @test isequal(
+        Symbolics.expand_derivatives(D(SymbolicIntegration.branch_log(x))),
+        1 / x
+    )
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t) = (f(t + 1.0e-6) - f(t - 1.0e-6)) / 2.0e-6
+    for method in methods, g in (1 / (1 - x^2), 1 / (4 - 9x^2))
+        first = integral(g, method)
+        second = integral(first, method)
+        @test !SymbolicIntegration.contains_int(second)
+        F, P = compiled(first), compiled(second)
+        for t in (-1.7, -0.4, 0.3, 0.5, 1.25)
+            @test isfinite(P(t)) && P(t) isa Real
+            @test chord(P, t) ≈ F(t) rtol = 1.0e-7
+        end
+    end
+    for method in methods
+        first = SymbolicIntegration.real_atanh(1 / x)
+        second = integral(first, method)
+        @test !SymbolicIntegration.contains_int(second)
+        F, P = compiled(first), compiled(second)
+        for t in (-1.7, -0.4, 0.3, 1.25)
+            @test isfinite(P(t)) && P(t) isa Real
+            @test chord(P, t) ≈ F(t) rtol = 1.0e-7
+        end
+    end
+
+    function derivative_through_integrals(r)
+        found = []
+        collect_integrals(e) = iscall(e) && (
+            operation(e) === SymbolicIntegration.∫ ? push!(found, e) :
+                foreach(collect_integrals, arguments(e))
+        )
+        collect_integrals(Symbolics.unwrap(r))
+        names = [u1, u2, u3, u4][eachindex(found)]
+        d = Symbolics.expand_derivatives(
+            D(Symbolics.substitute(r, Dict(Num.(found) .=> names)))
+        )
+        return Symbolics.substitute(
+            d, Dict(D.(names) .=> [Num(arguments(e)[1]) for e in found])
+        )
+    end
+    method = SymbolicIntegration.RuleBasedMethod()
+    for (integrand, t) in [
+            (SymbolicIntegration.real_atanh(1 / x)^2, 0.5),
+            (SymbolicIntegration.real_atanh(x^2)^2, 1.5),
+        ]
+        result = SymbolicIntegration.integrate(integrand, x, method)
+        @test !occursin("acoth", string(result))
+        if isequal(result, SymbolicIntegration.∫(integrand, x))
+            @test SymbolicIntegration.contains_int(result)
+        else
+            f = compiled(integrand)
+            df = compiled(derivative_through_integrals(result))
+            @test isfinite(df(t))
+            @test df(t) ≈ f(t) rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "C code for the quadratic primitive compiles" begin
+    @variables x
+    method = SymbolicIntegration.RuleBasedMethod()
+    first = SymbolicIntegration.integrate(1 / (1 - x^2), x, method)
+    second = SymbolicIntegration.integrate(first, x, method)
+    for expr in (first, second)
+        csrc = Symbolics.build_function(
+            [expr], [x]; target = Symbolics.CTarget(), expression = Val{true}
+        )
+        @test !occursin("real_atanh", csrc)
+        @test !occursin("branch_log", csrc)
+        cc = Sys.which("gcc")
+        if Sys.islinux() && cc !== nothing
+            mktempdir() do dir
+                cfile = joinpath(dir, "generated.c")
+                lib = joinpath(dir, "generated.so")
+                write(cfile, csrc)
+                cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
+                @test success(cmd)
+                isfile(lib) || return
+                handle = Libdl.dlopen(lib)
+                du, rhs = zeros(1), [0.5]
+                ccall(
+                    Libdl.dlsym(handle, :diffeqf), Cvoid,
+                    (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
+                )
+                expected = expr === first ? atanh(0.5) :
+                    0.5 * atanh(0.5) + log(1 - 0.5^2) / 2
+                @test du[1] ≈ expected rtol = 1.0e-12
+                Libdl.dlclose(handle)
+            end
         end
     end
 end
