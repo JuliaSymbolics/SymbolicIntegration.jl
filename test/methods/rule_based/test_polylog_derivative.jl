@@ -63,8 +63,10 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
         h = 1.0e-6
         for n in (-1, 0, 1, 2, 3, 4)
             D = Symbolics.derivative(PolyLog.reli(n, x), x)
-            @test isequal(D, PolyLog.reli(n - 1, x) / x)
+            @test isequal(D, SymbolicIntegration.polylog_reli_derivative(1, n, x))
             dF = Symbolics.build_function(D, x; expression = Val(false))
+            @test isfinite(dF(0.0))
+            @test dF(0.0) == 1.0
             for t in (-1.5, -0.4, 0.4, 1.7)
                 fd = (PolyLog.reli(n, t + h) - PolyLog.reli(n, t - h)) / (2h)
                 @test dF(t) ≈ fd rtol = 1.0e-6 atol = 1.0e-7
@@ -72,7 +74,7 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
         end
 
         D_chain = Symbolics.derivative(PolyLog.reli(3, 2x + 1), x)
-        @test isequal(D_chain, 2 * PolyLog.reli(2, 2x + 1) / (2x + 1))
+        @test isequal(D_chain, 2 * SymbolicIntegration.polylog_reli_derivative(1, 3, 2x + 1))
         dF_chain = Symbolics.build_function(D_chain, x; expression = Val(false))
         for t in (-0.2, 0.3)
             fd = (PolyLog.reli(3, 2 * (t + h) + 1) - PolyLog.reli(3, 2 * (t - h) + 1)) / (2h)
@@ -80,8 +82,15 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
         end
 
         D2 = Symbolics.derivative(Symbolics.derivative(PolyLog.reli(3, x), x), x)
+        @test isequal(D2, SymbolicIntegration.polylog_reli_derivative(2, 3, x))
         @test !has_differential(D2)
         d2F = Symbolics.build_function(D2, x; expression = Val(false))
+        @test d2F(0.0) == 0.25
+        d2F_reli2 = Symbolics.build_function(
+            Symbolics.derivative(Symbolics.derivative(PolyLog.reli(2, x), x), x), x;
+            expression = Val(false),
+        )
+        @test d2F_reli2(0.0) == 0.5
         h2 = 1.0e-4
         for t in (0.4, 1.7)
             fd2 = (PolyLog.reli(3, t + h2) - 2 * PolyLog.reli(3, t) + PolyLog.reli(3, t - h2)) / h2^2
@@ -89,11 +98,32 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
         end
 
         D_sym = Symbolics.derivative(PolyLog.reli(k, x), x)
-        @test isequal(D_sym, PolyLog.reli(k - 1, x) / x)
+        @test isequal(D_sym, SymbolicIntegration.polylog_reli_derivative(1, k, x))
         dF_sym = Symbolics.build_function(D_sym, k, x; expression = Val(false))
         for (n, t) in ((3, 0.4), (2, 1.7))
             @test dF_sym(n, t) ≈ PolyLog.reli(n - 1, t) / t rtol = 1.0e-12
         end
+        @test dF_sym(2, 0.0) == 1.0
+        @test dF_sym(Int(0), -0.8) ≈ 0.3086419753086419 rtol = 1.0e-12
+        @test dF_sym(UInt(0), -0.8) ≈ 0.3086419753086419 rtol = 1.0e-12
+        @test dF_sym(UInt(0), -0.8) == dF_sym(Int(0), -0.8)
+
+        for n0 in (Int(0), UInt(0))
+            dF0 = Symbolics.build_function(
+                Symbolics.derivative(PolyLog.reli(n0, x), x), x; expression = Val(false)
+            )
+            @test dF0(-0.8) ≈ 0.3086419753086419 rtol = 1.0e-12
+            @test dF0(0.0) == 1.0
+        end
+        @test SymbolicIntegration.polylog_reli_derivative(1, UInt(0), -0.8) ≈
+            0.3086419753086419 rtol = 1.0e-12
+
+        F_atanh = integrate(atanh(x) / x, x, method)
+        dF_atanh = Symbolics.build_function(
+            Symbolics.derivative(F_atanh, x), x; expression = Val(false)
+        )
+        @test isfinite(dF_atanh(0.0))
+        @test dF_atanh(0.0) == 1.0
 
         @test isequal(Symbolics.derivative(PolyLog.reli(2, a), x), 0)
 

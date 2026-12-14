@@ -57,9 +57,39 @@ appell_f1(a, b, c, d, e, z) = println("AppellF1 function is not implemented yet"
 @register_symbolic appell_f1(a, b, c, d, e, z)
 
 using PolyLog: PolyLog
+
+_polylog_decrement(n) = iszero(n) ? -1 : n - 1
+
+function polylog_reli_derivative(k::Integer, n::Real, z::Real)
+    if iszero(z)
+        k == 1 && return one(z)
+        ns = n isa Unsigned ? Int(n) : n
+        return factorial(k) * float(k * one(z))^(-ns)
+    end
+    coeffs = [1]
+    for current in 1:(k - 1)
+        next = Vector{Int}(undef, current + 1)
+        for m in 1:(current + 1)
+            next[m] = (m > 1 ? coeffs[m - 1] : 0) - current * (m <= current ? coeffs[m] : 0)
+        end
+        coeffs = next
+    end
+    order = _polylog_decrement(n)
+    total = coeffs[1] * PolyLog.reli(order, z)
+    for m in 2:k
+        order = _polylog_decrement(order)
+        total += coeffs[m] * PolyLog.reli(order, z)
+    end
+    return total / z^k
+end
+@register_symbolic polylog_reli_derivative(k::Integer, n::Real, z::Real)
+@register_derivative polylog_reli_derivative(k, n, z) 3 begin
+    polylog_reli_derivative(SymbolicUtils.unwrap_const(k) + 1, n, z)
+end
+
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
-@register_derivative PolyLog.reli(n, z) 2 PolyLog.reli(n - 1, z) / z
+@register_derivative PolyLog.reli(n, z) 2 polylog_reli_derivative(1, n, z)
 
 # `d / b` times an antiderivative of `x / expm1(rate * x)` (times `exp(rate * x)` when
 # `weighted`) vanishing at the origin. The arguments are converted to a common floating-point
