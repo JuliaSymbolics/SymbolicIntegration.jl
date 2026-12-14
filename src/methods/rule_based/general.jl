@@ -148,17 +148,80 @@ function real_atanh_primitive(a, b, c, n, x)
     end
 end
 
-# Symbolics' C target emits a call named after each symbolic operation, with
-# renames for its own safe variants held in an internal dictionary. Register
-# the closest `math.h` names there when present, so generated C compiles as
-# it did for the plain `atanh` and `log` primitives.
-function register_c_function_renames()
-    isdefined(Symbolics, :c_safe_function_renames) || return nothing
-    renames = getglobal(Symbolics, :c_safe_function_renames)
-    renames isa AbstractDict || return nothing
-    renames[:real_atanh] = :atanh
-    renames[:branch_log] = :log
-    return nothing
+# Placeholder operations used only while generating C code. Their names are
+# unique to this package, so expanding them in the generated source cannot
+# affect an unrelated operation that happens to share a name such as
+# `branch_log`.
+symbolicintegration_c_real_atanh(z) = real_atanh(z)
+@register_symbolic symbolicintegration_c_real_atanh(z)
+symbolicintegration_c_branch_log(z) = branch_log(z)
+@register_symbolic symbolicintegration_c_branch_log(z)
+
+function _contains_c_lowered_op(expr)
+    iscall(expr) || return false
+    op = operation(expr)
+    (op === real_atanh || op === branch_log) && return true
+    return any(_contains_c_lowered_op, arguments(expr))
+end
+
+function _c_lowering_substitute(expr)
+    iscall(expr) || return expr
+    op = operation(expr)
+    args = map(_c_lowering_substitute, arguments(expr))
+    op === real_atanh && return symbolicintegration_c_real_atanh(args...)
+    op === branch_log && return symbolicintegration_c_branch_log(args...)
+    return maketerm(typeof(expr), op, args, metadata(expr))
+end
+
+function _expand_c_placeholder(src::String, name::String, expand)
+    while true
+        r = findfirst(name, src)
+        r === nothing && return src
+        open = last(r) + 1
+        (open <= ncodeunits(src) && codeunit(src, open) == UInt8('(')) || return src
+        depth = 0
+        close = 0
+        for i in open:ncodeunits(src)
+            c = codeunit(src, i)
+            if c == UInt8('(')
+                depth += 1
+            elseif c == UInt8(')')
+                depth -= 1
+                if depth == 0
+                    close = i
+                    break
+                end
+            end
+        end
+        close == 0 && return src
+        arg = src[(open + 1):(close - 1)]
+        src = src[1:(first(r) - 1)] * expand(arg) * src[(close + 1):end]
+    end
+    return
+end
+
+# Symbolics' C target emits a call named after each symbolic operation and
+# has no operation-specific lowering, so intercept only the arrays that
+# contain this package's two operations, identified by the actual function
+# objects. The lowered array has `BasicSymbolic` elements, which dispatch
+# to Symbolics' own `CTarget` method.
+function Symbolics._build_function(
+        target::Symbolics.CTarget, ex::AbstractArray{Num}, args...; kwargs...
+    )
+    any(e -> _contains_c_lowered_op(Symbolics.value(e)), ex) ||
+        return Symbolics._build_function(
+        target, map(e -> Symbolics.value(e), ex), args...; kwargs...
+    )
+    lowered = map(e -> _c_lowering_substitute(Symbolics.value(e)), ex)
+    src = Symbolics._build_function(target, lowered, args...; kwargs...)
+    src = _expand_c_placeholder(
+        src, "symbolicintegration_c_branch_log", a -> "log(fabs($a))"
+    )
+    src = _expand_c_placeholder(
+        src, "symbolicintegration_c_real_atanh",
+        a -> "atanh(fabs($a) > 1.0 ? 1.0 / ($a) : ($a))"
+    )
+    return src
 end
 
 

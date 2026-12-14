@@ -31,7 +31,7 @@ function apply_rule(problem)
     result = nothing
     a = arguments(problem); integrand = a[1]; integration_var = a[2]
     for (i, rule) in enumerate(RULES)
-        result = rule3(rule, integrand, integration_var)
+        result = rule3(rule, integrand, integration_var; identifier = IDENTIFIERS[i])
         if result === DECLINED
             VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
             return (problem, false)
@@ -300,5 +300,9 @@ end
 function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     global VERBOSE
     VERBOSE = verbose
-    return repeated_prewalk(∫(integrand, int_var))
+    result = repeated_prewalk(∫(integrand, int_var))
+    if _contains_real_atanh(integrand) && _real_branch_unsafe(result)
+        return ∫(integrand, int_var)
+    end
+    return result
 end

@@ -6,6 +6,13 @@ using Symbolics
 using SymbolicIntegration: eq
 using SymbolicUtils: arguments, iscall, operation
 
+module CustomBranchLogOps
+    import Symbolics
+
+    branch_log(t) = t + 7
+    Symbolics.@register_symbolic branch_log(t)
+end
+
 
 @testset "General" begin
     @syms a
@@ -284,16 +291,25 @@ end
         for method in methods
             integrand = outer(first_primitive(g, method))
             second = integral(integrand, method)
-            @test !SymbolicIntegration.contains_int(second)
             @test keeps_branches(second)
+            # A second primitive that would gain a plain logarithm from a
+            # recursive integral stays held instead of losing part of the
+            # real domain of its integrand.
+            if isequal(second, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(second)
+                continue
+            end
+            @test !SymbolicIntegration.contains_int(second)
             f = compiled(integrand)
             df = compiled(Symbolics.expand_derivatives(D(second)))
             for t in points
                 @test df(t) ≈ f(t) rtol = 1.0e-8
             end
-            # real logarithms in a primitive are only defined on part of the line,
-            # so the primitive itself is checked off the real axis
             P = compiled(second)
+            for t in points
+                @test isfinite(P(t))
+                @test chord(P, t, 1.0e-6) ≈ f(t) rtol = 1.0e-7
+            end
             for z in complex_points
                 @test chord(P, z, 1.0e-6) ≈ f(z) rtol = 1.0e-7
                 @test chord(P, z, 1.0e-6im) ≈ f(z) rtol = 1.0e-7
@@ -312,10 +328,15 @@ end
         for method in methods
             integrand = outer(first_primitive(quadratic, method))
             second = integral(integrand, method)
-            @test !SymbolicIntegration.contains_int(second)
             @test keeps_branches(second)
+            if isequal(second, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(second)
+                continue
+            end
+            @test !SymbolicIntegration.contains_int(second)
             f, P = compiled(integrand), compiled(second)
             for t in points
+                @test isfinite(P(t))
                 @test chord(P, t, 1.0e-6) ≈ f(t) rtol = 1.0e-7
             end
         end
@@ -350,8 +371,12 @@ end
         method = SymbolicIntegration.RuleBasedMethod()
         integrand = outer(first_primitive(quadratic, method))
         partial = integral(integrand, method)
-        @test !isequal(partial, SymbolicIntegration.∫(integrand, x))
         @test keeps_branches(partial)
+        @test !occursin("acoth", string(partial))
+        if isequal(partial, SymbolicIntegration.∫(integrand, x))
+            @test SymbolicIntegration.contains_int(partial)
+            continue
+        end
         f = compiled(integrand)
         df = compiled(derivative_through_integrals(partial))
         for t in (points..., complex_points...)
@@ -426,37 +451,95 @@ end
     end
 end
 
+@testset "Real-branch primitives with recursive logarithms stay held" begin
+    @variables x
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t) = (f(t + 1.0e-6) - f(t - 1.0e-6)) / 2.0e-6
+    for method in methods
+        cubic_first = integral(3x^2 / (1 - x^6), method)
+        @test !SymbolicIntegration.contains_int(cubic_first)
+        for (integrand, t) in [
+                (cubic_first, 1.25),
+                (integral(1 / (1 - x^2), method) / (1 + x), -1.25),
+            ]
+            result = integral(integrand, method)
+            if isequal(result, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(result)
+            else
+                f, P = compiled(integrand), compiled(result)
+                @test isfinite(P(t))
+                @test chord(P, t) ≈ f(t) rtol = 1.0e-7
+            end
+        end
+    end
+end
+
 @testset "C code for the quadratic primitive compiles" begin
     @variables x
     method = SymbolicIntegration.RuleBasedMethod()
     first = SymbolicIntegration.integrate(1 / (1 - x^2), x, method)
     second = SymbolicIntegration.integrate(first, x, method)
+    if isdefined(Symbolics, :c_safe_function_renames)
+        renames = getglobal(Symbolics, :c_safe_function_renames)
+        @test !haskey(renames, :real_atanh)
+        @test !haskey(renames, :branch_log)
+    end
+    function compile_and_call(csrc, points)
+        cc = Sys.which("gcc")
+        (Sys.islinux() && cc !== nothing) || return nothing
+        values = Float64[]
+        mktempdir() do dir
+            cfile = joinpath(dir, "generated.c")
+            lib = joinpath(dir, "generated.so")
+            write(cfile, csrc)
+            cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
+            @test success(cmd)
+            isfile(lib) || return
+            handle = Libdl.dlopen(lib)
+            for t in points
+                du, rhs = zeros(1), [t]
+                ccall(
+                    Libdl.dlsym(handle, :diffeqf), Cvoid,
+                    (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
+                )
+                push!(values, du[1])
+            end
+            Libdl.dlclose(handle)
+        end
+        return values
+    end
+    points = (-1.25, 0.5, 1.25)
     for expr in (first, second)
         csrc = Symbolics.build_function(
             [expr], [x]; target = Symbolics.CTarget(), expression = Val{true}
         )
         @test !occursin("real_atanh", csrc)
         @test !occursin("branch_log", csrc)
-        cc = Sys.which("gcc")
-        if Sys.islinux() && cc !== nothing
-            mktempdir() do dir
-                cfile = joinpath(dir, "generated.c")
-                lib = joinpath(dir, "generated.so")
-                write(cfile, csrc)
-                cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
-                @test success(cmd)
-                isfile(lib) || return
-                handle = Libdl.dlopen(lib)
-                du, rhs = zeros(1), [0.5]
-                ccall(
-                    Libdl.dlsym(handle, :diffeqf), Cvoid,
-                    (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
-                )
-                expected = expr === first ? atanh(0.5) :
-                    0.5 * atanh(0.5) + log(1 - 0.5^2) / 2
-                @test du[1] ≈ expected rtol = 1.0e-12
-                Libdl.dlclose(handle)
-            end
+        values = compile_and_call(csrc, points)
+        if values !== nothing
+            expected = [
+                expr === first ? SymbolicIntegration.real_atanh(t) :
+                    t * SymbolicIntegration.real_atanh(t) + log(abs(1 - t^2)) / 2
+                    for t in points
+            ]
+            @test values ≈ expected rtol = 1.0e-12
         end
     end
+
+    # An unrelated operation named `branch_log` keeps its own identity in C.
+    custom = CustomBranchLogOps.branch_log(x)
+    csrc = Symbolics.build_function(
+        [custom], [x]; target = Symbolics.CTarget(), expression = Val{true}
+    )
+    @test occursin("branch_log(RHS1[0])", csrc)
+    @test !occursin("= log(", csrc)
+    with_helper = replace(
+        csrc, "#include <math.h>" =>
+            "#include <math.h>\nstatic double branch_log(double v) { return v + 7; }"
+    )
+    values = compile_and_call(with_helper, (0.5,))
+    values === nothing || @test values ≈ [7.5] rtol = 1.0e-12
 end
