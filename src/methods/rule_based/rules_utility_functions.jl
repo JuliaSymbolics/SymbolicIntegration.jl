@@ -252,9 +252,10 @@ The antiderivative `e / (2c) * log(-q)` of `p / q` for a quadratic
 `dq/dx`. The coefficients are the exact rational values of the expanded
 polynomials with `π` and `ℯ` kept formal. A linear coefficient of `π` or `ℯ`
 uses `log_negative_quadratic` to evaluate the real or complex logarithm of `-q`.
-Its output uses `BigFloat` precision if either input polynomial has a `BigFloat`
-literal. If the named constants cancel, the argument is rebuilt from the exact
-rational coefficients.
+Its output uses `BigFloat` precision if either input polynomial has a `BigFloat`,
+big integer or big rational literal, and otherwise retains the widest float type
+among the written coefficients. If the named constants cancel, the argument is
+rebuilt from the exact rational coefficients.
 """
 function named_quadratic_log_integral(p, q, x)
     contains_named_constant(q) || return nothing
@@ -267,29 +268,69 @@ function named_quadratic_log_integral(p, q, x)
     A, B, C = map(v -> argument_coefficient(v, written), (a, b, c))
     if b === π || b === ℯ
         numerator_literals = coefficient_literals(p)
-        use_bigfloat = any(v -> v isa BigFloat, written) || any(v -> v isa BigFloat, numerator_literals)
+        use_bigfloat = any(is_big_literal, written) || any(is_big_literal, numerator_literals)
         E = argument_coefficient(e, numerator_literals)
         return log_negative_quadratic(unwrap_named_constant(A), b, unwrap_named_constant(C), unwrap_named_constant(E), x, use_bigfloat)
     end
     return exact_quotient_multiplier(e, c) * log(-(A + B * x + C * x^2))
 end
 
-# The fractional and BigFloat literals written in `u`.
-function coefficient_literals(u, found = Union{AbstractFloat, Rational}[])
+# The float, rational and big integer literals written in `u`.
+function coefficient_literals(u, found = Union{AbstractFloat, Rational, BigInt}[])
     u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
-    if u isa Union{AbstractFloat, Rational}
-        isfinite(u) && (u isa BigFloat || !isinteger(u)) && push!(found, u)
+    if u isa BigInt
+        push!(found, u)
+    elseif u isa Union{AbstractFloat, Rational}
+        isfinite(u) && push!(found, u)
     elseif iscall(u)
         foreach(a -> coefficient_literals(a, found), arguments(u))
     end
     return found
 end
 
-# Preserve a matching `BigFloat` literal first. Otherwise, use an exact integer,
-# an exactly equal `Float64`, or a widened rational coefficient.
+is_big_literal(v) = v isa Union{BigFloat, BigInt, Rational{BigInt}}
+
+function literal_precision_rank(v)
+    v isa BigFloat && return 6
+    is_big_literal(v) && return 5
+    v isa Float64 && return 4
+    v isa Float32 && return 3
+    v isa Float16 && return 2
+    return 0
+end
+
+function widest_float_type(written)
+    best, best_rank = nothing, 0
+    for v in written
+        v isa Union{Float16, Float32, Float64} || continue
+        rank = literal_precision_rank(v)
+        if rank > best_rank
+            best, best_rank = typeof(v), rank
+        end
+    end
+    return best
+end
+
+# Preserve the widest matching written literal, then any big or float precision
+# among the written coefficients, without rounding the exact coefficient.
 function argument_coefficient(v::Rational, written)
-    i = findfirst(l -> l isa BigFloat && l == v, written)
-    isnothing(i) || return Symbolics.Num(written[i])
+    best, best_rank = nothing, 0
+    for l in written
+        l == v || continue
+        rank = literal_precision_rank(l)
+        if rank > best_rank
+            best, best_rank = l, rank
+        end
+    end
+    best_rank > 0 && return Symbolics.Num(best)
+    if any(is_big_literal, written)
+        return Symbolics.Num(isinteger(v) ? big(numerator(v)) : Rational{BigInt}(v))
+    end
+    float_type = widest_float_type(written)
+    if !isnothing(float_type)
+        f = float_type(v)
+        isfinite(f) && f == v && return Symbolics.Num(f)
+    end
     isinteger(v) && return exact_coefficient_expression(v)
     f = Float64(v)
     isfinite(f) && f == v && return Symbolics.Num(f)

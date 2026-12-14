@@ -84,6 +84,50 @@ end
                     @test abs(value - expected) <= 2eps(expected)
                 end
             end
+            @testset "Factored coefficient precision" begin
+                point = 0.5f0
+                ref, dref = setprecision(BigFloat, 512) do
+                    B, X = BigFloat(π), BigFloat(point)
+                    Q = -3 + X * (B - 2X)
+                    (log(-Q), (B - 4X) / Q)
+                end
+                for args in ((), (RuleBasedMethod(),))
+                    F = integrate((π - 4.0x) / (-3.0 + x * (π - 2.0x)), x, args...)
+                    dF = Symbolics.expand_derivatives(Differential(x)(F))
+                    for nanmath in (true, false)
+                        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                        df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+                        for (actual, expected) in ((f(point), Float64(ref)), (df(point), Float64(dref)))
+                            @test actual isa Float64
+                            @test abs(actual - expected) <= 8eps(expected)
+                        end
+                    end
+                end
+                a, c = -big(13) // 4, -big(9) // 4
+                expected = log(BigFloat(13) / 4)
+                slope = setprecision(BigFloat, 512) do
+                    BigFloat(π) / BigFloat(a)
+                end
+                for (p, q, value_at_zero, expected_slope) in (
+                        (π + 2c * x, a + x * (π + c * x), expected, slope),
+                        (π - 6x, -3 + x * (π - (big(5) // 2) * x) - (1 // big(2)) * x^2, log(BigFloat(3)), -BigFloat(π) / 3),
+                    )
+                    for args in ((), (RuleBasedMethod(),))
+                        F = integrate(p / q, x, args...)
+                        dF = Symbolics.expand_derivatives(Differential(x)(F))
+                        for nanmath in (true, false)
+                            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                            value = f(0.0)
+                            @test value isa BigFloat
+                            @test abs(value - value_at_zero) <= 2eps(value_at_zero)
+                        end
+                        df = Symbolics.build_function(dF, x; expression = Val(false))
+                        derivative = df(0.0)
+                        @test derivative isa BigFloat
+                        @test abs(derivative - expected_slope) <= 2eps(BigFloat(expected_slope))
+                    end
+                end
+            end
             @testset "Derived BigFloat coefficients" begin
                 point = 0.75
                 for (c, term) in ((-3, -1), (-10 // 3, -4 // 3))
