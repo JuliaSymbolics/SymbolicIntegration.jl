@@ -121,6 +121,7 @@ end
             end
 
             # Include Risch method test suites
+            include("methods/risch/test_constant_integrands.jl")
             include("methods/risch/test_float_coefficients.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_integrate_rational.jl")
@@ -150,6 +151,7 @@ end
             include("methods/rule_based/test_exponential_quotient.jl")
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")
+            include("methods/rule_based/test_numeric_derivative_guards.jl")
             include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
             include("methods/rule_based/test_wide_exact_division.jl")
             include("methods/rule_based/test_cos_recurrence_sign.jl")
