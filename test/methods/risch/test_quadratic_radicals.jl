@@ -762,3 +762,30 @@ end
         @test isapprox(primitive(3 // 4), 2pi; rtol = 1.0e-14)
     end
 end
+
+@testset "Rounded irrational input near the center" begin
+    @variables x
+    g = Base.MathConstants.golden
+    center = Rational{BigInt}(Float64(g))
+    f = inv(sqrt(x^2 - 2center * x + (center^2 + 1)))
+    F = integrate(f, x, RischMethod(catch_errors = false))
+    @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+    evaluate = Symbolics.build_function(F, x; expression = Val(false))
+    slope = Symbolics.build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+    true_golden = setprecision(1024) do
+        (1 + sqrt(BigFloat(5))) / 2
+    end
+    expected, expected_slope = setprecision(1024) do
+        s = true_golden - BigFloat(center)
+        asinh(s), inv(sqrt(s^2 + 1))
+    end
+    for bits in (53, 256)
+        tol = setprecision(() -> 4eps(BigFloat), bits)
+        got = setprecision(() -> evaluate(g), bits)
+        got_slope = setprecision(() -> slope(g), bits)
+        relative = setprecision(() -> abs((got - expected) / expected), 1024)
+        slope_relative = setprecision(() -> abs((got_slope - expected_slope) / expected_slope), 1024)
+        @test relative <= tol
+        @test slope_relative <= tol
+    end
+end

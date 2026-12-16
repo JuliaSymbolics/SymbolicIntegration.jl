@@ -1330,6 +1330,27 @@ function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
     return isempty(arctangents) || euler_exact_zero_arctangents(arctangents, parent(u), budget)
 end
 
+function quadratic_euler_input_ball(field, x)
+    if x === Base.MathConstants.golden
+        return (one(field) + sqrt(field(5))) / 2
+    elseif x === π
+        return Nemo.const_pi(field)
+    elseif x === ℯ
+        return Nemo.const_e(field)
+    elseif x === Base.MathConstants.catalan
+        return Nemo.const_catalan(field)
+    elseif x === Base.MathConstants.eulergamma
+        return Nemo.const_euler(field)
+    elseif x isa AbstractIrrational
+        throw(
+            AlgorithmFailedError(
+                "Could not certify quadratic Euler evaluation at the requested precision",
+            ),
+        )
+    end
+    return field(x)
+end
+
 function (p::QuadraticEulerResult)(x::Real)
     isfinite(x) || return BigFloat(NaN)
     centered = p isa QuadraticEulerPrimitive && !isempty(p.functions)
@@ -1340,7 +1361,7 @@ function (p::QuadraticEulerResult)(x::Real)
     while true
         field = Nemo.ArbField(work_bits)
         reference = field(p.reference)
-        shifted = field(x) - field(p.center)
+        shifted = quadratic_euler_input_ball(field, x) - field(p.center)
         square = shifted^2
         root = sqrt(square + reference^2; check = false)
         u = x < p.center ? reference^2 / (root - shifted) : root + shifted
