@@ -994,6 +994,7 @@ function exact_affine_expression(u, x, atoms)
         SymbolicUtils.unwrap(Symbolics.variable(gensym(:affine_atom)))
     end
     value isa Number && return atom(value)
+    isequal(value, x) && return value
     iscall(value) || return value
 
     op = operation(value)

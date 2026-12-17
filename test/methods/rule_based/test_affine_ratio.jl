@@ -263,3 +263,22 @@ end
     @test !occursin("∫", string(F))
     @test antiderivative_matches(F, f, x; rtol = 1.0e-10)
 end
+
+@testset "Call-shaped integration variables" begin
+    @variables w[1:2] t y(t)
+    pair(u, v, x) = SymbolicIntegration.linear_pair(
+        Symbolics.unwrap(u), Symbolics.unwrap(v), Symbolics.unwrap(x)
+    )
+    for z in (w[1], y)
+        @test pair(6z + 3, 4z + 2, z)
+        @test !pair(6z + 4, 4z + 2, z)
+        f = (6z + 3) / (4 + (4z + 2)^2)
+        for method in ((RuleBasedMethod(),), ())
+            F = integrate(f, z, method...)
+            @test !occursin("∫", string(F))
+            derivative = expand_derivatives(Differential(z)(F))
+            df = Symbolics.build_function(derivative, z; expression = Val(false))
+            @test isapprox(df(3), 21 // 200; rtol = 1.0e-12)
+        end
+    end
+end
