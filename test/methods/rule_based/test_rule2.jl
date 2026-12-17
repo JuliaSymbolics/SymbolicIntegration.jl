@@ -543,3 +543,31 @@ end
     values = compile_and_call(with_helper, (0.5,))
     values === nothing || @test values ≈ [7.5] rtol = 1.0e-12
 end
+
+@testset "Quadratic reciprocals across discriminant cases" begin
+    @variables x
+    cases = (
+        ((1, 0, -1), (-2.0, -0.5, 0.5, 2.0)),
+        ((1, 0, 1), (-2.0, -0.5, 0.5, 2.0)),
+        ((0, 0, 1), (-2.0, -0.5, 0.5, 2.0)),
+        ((-3, 2, 1), (-4.0, -1.0, 0.0, 2.0)),
+        ((2, 2, 1), (-3.0, -1.0, 0.0, 2.0)),
+        ((1, 2, 1), (-3.0, -1.5, -0.5, 2.0)),
+        ((0, 1, 1), (-2.0, -0.5, 0.5, 2.0)),
+    )
+    for ((a, b, c), points) in cases, method in (nothing, RuleBasedMethod())
+        g(t) = 1 / (a + b * t + c * t^2)
+        integral = isnothing(method) ? integrate(g(x), x) : integrate(g(x), x, method)
+        f = Symbolics.build_function(integral, x; expression = Val(false))
+        h = 1.0e-6
+        for t in points
+            @test isfinite(f(t))
+            @test (f(t + h) - f(t - h)) / (2h) ≈ g(t) rtol = 1.0e-7 atol = 1.0e-9
+        end
+        z = 0.2 + 0.3im
+        for direction in (1, im)
+            @test (f(z + h * direction) - f(z - h * direction)) / (2h * direction) ≈
+                g(z) rtol = 1.0e-7 atol = 1.0e-9
+        end
+    end
+end
