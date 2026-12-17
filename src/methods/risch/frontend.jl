@@ -765,6 +765,22 @@ function collect_radicals!(radicals, f, x, extended::Bool = false)
     return true
 end
 
+# The integrand with integer powers normalized, and the radicals of `x` it contains.
+function find_radicals(f, x)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x) && !isempty(radicals) || return nothing
+    return f, radicals
+end
+
 function linear_radical_change(f, x, extended::Bool = false)
     SymbolicUtils.issym(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
@@ -1120,14 +1136,393 @@ function substitute_euler(t::FunctionTerm, u, denominator_roots)
     return euler_coefficient(t.coeff) * t.op(arg)
 end
 
-function euler_primitive(rational, u; max_residue_degree)
+function euler_terms(rational; max_residue_degree)
     roots = nothing
     function denominator_roots()
         roots === nothing && (roots = distinct_euler_roots(denominator(rational)))
         return roots
     end
-    terms = IntegrateRationalFunction(rational; max_residue_degree, denominator_roots)
+    return IntegrateRationalFunction(rational; max_residue_degree, denominator_roots), denominator_roots
+end
+
+function euler_primitive(rational, u; max_residue_degree)
+    terms, denominator_roots = euler_terms(rational; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
+end
+
+struct QuadraticEulerSlope{F, P, H} <: Function
+    ratio::F
+    jacobian::F
+    center::Rational{BigInt}
+    reference::H
+    numerator_at_vertex_removed::P
+    order::Int
+    quadratic_factor::Bool
+end
+
+function QuadraticEulerSlope(ratio, jacobian, center, reference)
+    p = numerator(ratio)
+    u = gen(parent(p))
+    field = base_ring(p)
+    quadratic_factor = field === Nemo.QQ && reference isa QQBarFieldElem
+    factor = quadratic_factor ? u^2 - field(Rational{BigInt}(reference^2)) : u - field(reference)
+    order, reduced = iszero(p) ? (0, p) : Nemo.remove(p, factor)
+    return QuadraticEulerSlope(ratio, jacobian, center, reference, reduced, order, quadratic_factor)
+end
+
+struct QuadraticEulerPrimitive{F, H, S} <: Function
+    rational_part::F
+    functions::Vector{FunctionTerm}
+    center::Rational{BigInt}
+    reference::H
+    slope::S
+end
+
+function euler_primitive(rational, x, center, reference, jacobian; max_residue_degree)
+    terms, _ = euler_terms(rational; max_residue_degree)
+    rational_part = sum((parent(rational)(t.arg) for t in terms if t isa IdTerm); init = zero(rational))
+    functions = FunctionTerm[t for t in terms if t isa FunctionTerm]
+    slope = QuadraticEulerSlope(rational / jacobian, jacobian, center, reference)
+    primitive = QuadraticEulerPrimitive(rational_part, functions, center, reference, slope)
+    return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
+end
+
+const QuadraticEulerResult = Union{QuadraticEulerPrimitive, QuadraticEulerSlope}
+
+Base.show(io::IO, ::QuadraticEulerPrimitive) = print(io, "QuadraticEulerPrimitive")
+Base.show(io::IO, ::QuadraticEulerSlope) = print(io, "QuadraticEulerSlope")
+SymbolicUtils.promote_symtype(::QuadraticEulerResult, Ts...) = Real
+SymbolicUtils.promote_shape(::QuadraticEulerResult, ::SymbolicUtils.ShapeT...) = SymbolicUtils.ShapeVecT()
+
+function evaluate_euler(p::PolyRingElem, u)
+    field = parent(u)
+    return foldl((acc, i) -> field(coeff(p, i)) + u * acc, degree(p):-1:0; init = zero(u))
+end
+
+evaluate_euler(p::FracElem, u) = evaluate_euler(numerator(p), u) / evaluate_euler(denominator(p), u)
+
+# Divided differences retain u - reference even when both parameters round to the same value.
+function euler_difference(p::PolyRingElem, u, reference, delta)
+    field = parent(u)
+    value, difference = zero(u), zero(u)
+    for i in degree(p):-1:0
+        difference = u * difference + value
+        value = reference * value + field(coeff(p, i))
+    end
+    return delta * difference
+end
+
+function centered_euler_value(p::FracElem, u, reference, delta)
+    n, d = numerator(p), denominator(p)
+    baseline = evaluate_euler(p, reference)
+    return (euler_difference(n, u, reference, delta) - baseline * euler_difference(d, u, reference, delta)) /
+        evaluate_euler(d, u)
+end
+
+function centered_euler_value(t::FunctionTerm, u, reference, delta)
+    baseline = evaluate_euler(t.arg, reference)
+    difference = euler_difference(t.arg, u, reference, delta)
+    value = if t.op === log
+        relative = difference / baseline
+        abs(relative) < 1 // 2 ? log1p(relative) : log(abs(evaluate_euler(t.arg, u) / baseline))
+    else
+        atan(difference, 1 + evaluate_euler(t.arg, u) * baseline)
+    end
+    return parent(u)(t.coeff) * value
+end
+
+function evaluate_euler(p::QuadraticEulerPrimitive, u, reference, delta)
+    isempty(p.functions) && return evaluate_euler(p.rational_part, u)
+    rational = centered_euler_value(p.rational_part, u, reference, delta)
+    return sum(t -> centered_euler_value(t, u, reference, delta), p.functions; init = rational)
+end
+
+function euler_slope_quotient(p::QuadraticEulerSlope, u, reference)
+    n = evaluate_euler(p.numerator_at_vertex_removed, u)
+    p.quadratic_factor && p.order > 0 && (n *= (u + reference)^p.order)
+    return n / evaluate_euler(denominator(p.ratio), u)
+end
+
+function evaluate_euler(p::QuadraticEulerSlope, u, reference, delta)
+    quotient = euler_slope_quotient(p, u, reference)
+    return p.order == 0 ? quotient : delta^p.order * quotient
+end
+
+function euler_near_vertex(p::QuadraticEulerSlope, u, reference, delta)
+    interval = Nemo.setunion(u, reference)
+    quotient = euler_slope_quotient(p, interval, reference) * evaluate_euler(p.jacobian, interval)
+    # The quotient on the interval bounds the integral after factoring out the vertex zero.
+    return delta^(p.order + 1) / (p.order + 1) * quotient
+end
+
+euler_exact_zero(p::QuadraticEulerSlope, u, _, _) = iszero(evaluate_euler(numerator(p.ratio), u))
+
+function euler_exact_zero_arctangents(arctangents, field, budget)
+    remaining = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    scale = zero(field)
+    common_denominator = big(1)
+    for (cotangent, coefficient) in arctangents
+        iszero(coefficient) && continue
+        iszero(scale) && (scale = coefficient)
+        weight = rationalize_if_possible(coefficient / scale)
+        weight isa Rational || return false
+        common_denominator = lcm(common_denominator, denominator(weight))
+        push!(remaining, (cotangent, weight))
+    end
+    isempty(remaining) && return true
+
+    im_unit = sqrt(field(-1))
+    phase = one(field)
+    powers = Tuple{QQBarFieldElem, Int}[]
+    total_power = 0
+    for (cotangent, weight) in remaining
+        power = numerator(weight * common_denominator)
+        factor = power > 0 ? cotangent + im_unit : cotangent - im_unit
+        exponent = abs(power)
+        budget -= exponent * Nemo.height_bits(factor)
+        budget >= 0 || return false
+        phase *= factor^Int(exponent)
+        total_power += Int(exponent)
+        push!(powers, (cotangent, Int(power)))
+    end
+    isreal(phase) && real(phase) > 0 || return false
+
+    # phase > 0 proves the weighted angle sum is an integer multiple of 2*pi.
+    RR = Nemo.ArbField(max(128, ndigits(total_power; base = 2) + 64))
+    total = sum(
+        ((cotangent, power),) -> power * atan(one(RR), RR(cotangent)), powers; init = zero(RR)
+    )
+    return abs(total) < 1
+end
+
+function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
+    value = evaluate_euler(p.rational_part, u)
+    isempty(p.functions) && return iszero(value)
+    value == evaluate_euler(p.rational_part, reference) || return false
+
+    logarithms = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    arctangents = Dict{QQBarFieldElem, QQBarFieldElem}()
+    scale = zero(u)
+    common_denominator = big(1)
+    for t in p.functions
+        iszero(t.coeff) && continue
+        argument = evaluate_euler(t.arg, u)
+        baseline = evaluate_euler(t.arg, reference)
+        argument == baseline && continue
+        coefficient = parent(u)(t.coeff)
+        if t.op === log
+            ratio = abs(argument / baseline)
+            isone(ratio) && continue
+
+            iszero(scale) && (scale = coefficient)
+            weight = rationalize_if_possible(coefficient / scale)
+            weight isa Rational || return false
+            common_denominator = lcm(common_denominator, denominator(weight))
+            push!(logarithms, (ratio, weight))
+        elseif t.op === atan
+            # Fold negative increments into the upper half-plane using atan(-y, x) = -atan(y, x).
+            x = 1 + argument * baseline
+            y = argument - baseline
+            if y < 0
+                y = -y
+                coefficient = -coefficient
+            end
+            cotangent = x / y
+            arctangents[cotangent] = get(arctangents, cotangent, zero(u)) + coefficient
+        else
+            return false
+        end
+    end
+
+    product = one(u)
+    for (ratio, weight) in logarithms
+        power = numerator(weight * common_denominator)
+        # Bound the size of the exact powers by the working precision budget.
+        budget -= abs(power) * Nemo.height_bits(ratio)
+        budget >= 0 || return false
+        product *= ratio^Int(power)
+    end
+    isone(product) || return false
+    return isempty(arctangents) || euler_exact_zero_arctangents(arctangents, parent(u), budget)
+end
+
+function quadratic_euler_input_ball(field, x)
+    if x === Base.MathConstants.golden
+        return (one(field) + sqrt(field(5))) / 2
+    elseif x === π
+        return Nemo.const_pi(field)
+    elseif x === ℯ
+        return Nemo.const_e(field)
+    elseif x === Base.MathConstants.catalan
+        return Nemo.const_catalan(field)
+    elseif x === Base.MathConstants.eulergamma
+        return Nemo.const_euler(field)
+    elseif x isa AbstractIrrational
+        throw(
+            AlgorithmFailedError(
+                "Could not certify quadratic Euler evaluation at the requested precision",
+            ),
+        )
+    end
+    return field(x)
+end
+
+function (p::QuadraticEulerResult)(x::Real)
+    isfinite(x) || return BigFloat(NaN)
+    centered = p isa QuadraticEulerPrimitive && !isempty(p.functions)
+    centered && x == p.center && return zero(BigFloat)
+    bits = precision(BigFloat)
+    work_bits = bits + 32
+    limit = bits + 16384
+    while true
+        field = Nemo.ArbField(work_bits)
+        reference = field(p.reference)
+        shifted = quadratic_euler_input_ball(field, x) - field(p.center)
+        square = shifted^2
+        root = sqrt(square + reference^2; check = false)
+        u = x < p.center ? reference^2 / (root - shifted) : root + shifted
+        delta = abs(shifted) < reference ? shifted + square / (root + reference) : u - reference
+        if centered && p.slope.order > 0 && Nemo.overlaps(u, reference)
+            value = euler_near_vertex(p.slope, u, reference, delta)
+            isfinite(value) && Nemo.accuracy_bits(value) >= bits + 8 && return BigFloat(value)
+        end
+        value = evaluate_euler(p, u, reference, delta)
+        if isfinite(value) && (iszero(value) || Nemo.accuracy_bits(value) >= bits + 8)
+            return BigFloat(value)
+        end
+        if work_bits == limit
+            # Exact arithmetic can recognize zeros whose enclosures never reach relative accuracy.
+            if x isa Union{Integer, Rational} || (x isa AbstractFloat && (iszero(x) || abs(exponent(x)) <= limit))
+                algebraic = algebraic_closure(Nemo.QQ)
+                s = algebraic(Rational{BigInt}(x) - p.center)
+                h = algebraic(p.reference)
+                parameter = s + sqrt(s^2 + h^2)
+                euler_exact_zero(p, parameter, h, limit) && return BigFloat(0)
+            end
+            throw(AlgorithmFailedError("Could not certify quadratic Euler evaluation at the requested precision"))
+        end
+        work_bits = min(2work_bits, limit)
+    end
+    return
+end
+
+Symbolics.@register_derivative (p::QuadraticEulerPrimitive)(args...) i begin
+    return SymbolicUtils.term(p.slope, args...; type = Real, shape = SymbolicUtils.shape(first(args)))
+end
+
+Symbolics.@register_derivative (p::QuadraticEulerSlope)(args...) i begin
+    ratio = derivative(p.ratio) / p.jacobian
+    slope = QuadraticEulerSlope(ratio, p.jacobian, p.center, p.reference)
+    return SymbolicUtils.term(slope, args...; type = Real, shape = SymbolicUtils.shape(first(args)))
+end
+
+# Poles of the rational function in u whose terms cannot be evaluated accurately: a real pole in
+# the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
+# 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
+# a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
+# The product of the cancellation factors must stay below 2^128, so the default 256-bit evaluation
+# keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
+# nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
+# r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
+function has_unstable_pole(rational, in_range, d = nothing)
+    q = denominator(rational)
+    poles = distinct_euler_roots(q)
+    any(r -> isreal(r) && in_range(real(r)), poles) && return true
+    squarefree_parts = Squarefree(q)
+    multiplicities = [findfirst(part -> iszero(part(r)), squarefree_parts) for r in poles]
+    # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
+    # from enclosures; a comparison still undecided at the last precision declines.
+    proved(has_residue) =
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+    proved(trues(length(poles))) && return false
+    # Hermite reduction leaves exactly the poles with a nonzero residue.
+    _, h = HermiteReduce(numerator(rational), q)
+    return !proved([iszero(denominator(h)(r)) for r in poles])
+end
+
+function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+    RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
+    enclosures = [CC(r) for r in poles]
+    modulus2(z) = real(z)^2 + imag(z)^2
+    cancellation2 = one(RR)
+    half_width2 = d === nothing ? zero(RR) : RR(Nemo.QQ(d))
+    for (i, r) in enumerate(poles)
+        z = enclosures[i]
+        m = modulus2(z)
+        if d !== nothing && !iszero(r)
+            half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
+        end
+        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        for j in (i + 1):length(poles)
+            size2 = max(m, modulus2(enclosures[j]))
+            gap2 = modulus2(z - enclosures[j])
+            size2 < 2^38 * gap2 || return false
+            order = multiplicities[i] + multiplicities[j]
+            # A conjugate pair is covered by its nonreal factor.
+            if order > 2 && (has_residue[i] || has_residue[j]) && poles[j] != Nemo.conj(r)
+                cancellation2 *= max(one(RR), size2 / gap2, half_width2 / gap2)^(order - 1)
+            end
+        end
+    end
+    return cancellation2 <= RR(big(2)^256)
+end
+
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    found = find_radicals(f, x)
+    found === nothing && return nothing
+    f, radicals = found
+    for (_, exponent) in values(radicals)
+        denominator(exponent) == 2 || return nothing
+        -typemax(Int) <= numerator(exponent) <= typemax(Int) || return nothing
+    end
+    _, z = polynomial_ring(Nemo.QQ, :z)
+    any(((base, _),) -> isempty(Symbolics.get_variables(base)), values(radicals)) && return nothing
+    radicand, _ = first(values(radicals))
+    quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
+    isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
+
+    y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
+    replacements = Dict{typeof(x), typeof(x)}()
+    for (radical, (base, exponent)) in radicals
+        isequal(base, radicand) ||
+            transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
+        replacements[radical] = y^Int(numerator(exponent))
+    end
+    rational_expression = substitute(f, replacements; fold = Val(true))
+
+    c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
+    center = -b / (2a)
+    vertex = c + b * center / 2
+    # Radicands with a real zero or without a real domain are not supported.
+    a > 0 && vertex > 0 || return nothing
+    # The primitive is accurate next to the center when x - center is exact there, or when
+    # rounding the center stays far below the vertex half-width.
+    binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
+    binary_center || vertex / a >= center^2 / 2^40 || return nothing
+
+    algebraic = algebraic_closure(Nemo.QQ)
+    scale = rationalize_if_possible(sqrt(algebraic(a)))
+    field = scale isa QQBarFieldElem ? algebraic : Nemo.QQ
+    _, u = polynomial_ring(field, :u)
+    _, xy = polynomial_ring(field, [:x, :y])
+    expression = transform_symtree_to_mpoly(unwrap_const(rational_expression), [x, y], xy) // one(first(xy))
+    function integrand(xparam, yparam)
+        den = denominator(expression)(xparam, yparam)
+        iszero(den) && return nothing
+        return numerator(expression)(xparam, yparam) // den
+    end
+    # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
+    # u*(root/scale - shifted) = d.
+    d = vertex / a
+    xparam = center + (1 // 2) * (u - d // u)
+    yparam = (scale * (1 // 2)) * (u + d // u)
+    jacobian = (1 // 2) * (1 + d // u^2)
+    rational = integrand(xparam, yparam)
+    rational === nothing && return nothing
+    rational *= jacobian
+    has_unstable_pole(rational, >(0), d) && return nothing
+    half_width = rationalize_if_possible(sqrt(algebraic(d)))
+    return euler_primitive(rational, x, center, half_width, jacobian; max_residue_degree)
 end
 
 function integrate_risch(
@@ -1149,6 +1544,9 @@ function integrate_risch(
             end
             if result === nothing
                 result = integrate_full_linear_radicals(f, x; useQQBar)
+            end
+            if result === nothing
+                result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
             return result
