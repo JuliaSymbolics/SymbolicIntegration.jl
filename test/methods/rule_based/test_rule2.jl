@@ -206,3 +206,19 @@ end
     @test SymbolicIntegration.rule3(rule, (2 + 3x)^(3 // 2) * (4 - 6x)^(5 // 2), x) === nothing
     @test RepeatedSlotCounter[] == 0
 end
+
+@testset "Quadratic poles on the real line" begin
+    @variables x
+    integrand = 1 / ((x + 1)^2 * (x - 1)^2)
+    for method in (nothing, SymbolicIntegration.RuleBasedMethod())
+        integral = isnothing(method) ? SymbolicIntegration.integrate(integrand, x) :
+            SymbolicIntegration.integrate(integrand, x, method)
+        f = Symbolics.build_function(integral, x; expression = Val(false))
+        for point in (-1.3, 0.6, 1.25)
+            h = 1.0e-5
+            @test isfinite(f(point))
+            @test (f(point + h) - f(point - h)) / (2h) ≈
+                1 / ((point + 1)^2 * (point - 1)^2) rtol = 1.0e-7
+        end
+    end
+end
