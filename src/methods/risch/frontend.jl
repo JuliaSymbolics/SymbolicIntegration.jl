@@ -317,6 +317,38 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+# `log(exp(u)) == u` for real `u` and `exp(c * log(u)) == u^c` for rational `c`.
+# Collapsing them first keeps the tower free of the hidden algebraic
+# dependency that the structure theorems would otherwise reject.
+function collapse_log_exp(node)
+    iscall(node) || return nothing
+    op = operation(node)
+    op === log || op === exp || return nothing
+    arg = only(arguments(node))
+    if op === log
+        if iscall(arg) && operation(arg) === exp && !has_complex_constant(arg)
+            return only(arguments(arg))
+        end
+        return nothing
+    end
+    iscall(arg) && operation(arg) === log && return only(arguments(arg))
+    SymbolicUtils.ismul(arg) || return nothing
+    factors = arguments(arg)
+    length(factors) == 2 || return nothing
+    c, l = factors
+    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log || return nothing
+    c = SymbolicUtils.unwrap_const(c)
+    c isa Union{Integer, Rational} || return nothing
+    return only(arguments(l))^c
+end
+
+function has_complex_constant(node)
+    SymbolicUtils.isconst(node) && return SymbolicUtils.unwrap_const(node) isa Complex
+    node isa Complex && return true
+    iscall(node) || return false
+    return any(has_complex_constant, arguments(node))
+end
+
 function collect_symbol_names!(
         names::Set{Symbol}, expr, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}()
     )
@@ -1234,6 +1266,8 @@ function integrate_risch(
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
+        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp)(f)
+        isequal(collapsed, f) || (f = collapsed)
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
             analyze_expr(exact_f, x)
