@@ -7,7 +7,7 @@ file_rules = [
             !contains_var((~F), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
                 gt((~m), 0) &&
                 ext_isinteger(2 * (~m)) &&
-                !(USE_GAMMA) ?
+                !(USE_GAMMA[]) ?
                 ((~c) + (~d) * (~x))^(~m) * ((~b) * (~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ ((~f) * (~g) * (~n) * log((~F))) - (~d) * (~m) ⨸ ((~f) * (~g) * (~n) * log((~F))) * ∫(((~c) + (~d) * (~x))^((~m) - 1) * ((~b) * (~F)^((~g) * ((~e) + (~f) * (~x))))^(~n), (~x)) : nothing
         ),
     )
@@ -18,7 +18,7 @@ file_rules = [
             !contains_var((~F), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
                 lt((~m), -1) &&
                 ext_isinteger(2 * (~m)) &&
-                !(USE_GAMMA) ?
+                !(USE_GAMMA[]) ?
                 ((~c) + (~d) * (~x))^((~m) + 1) * ((~b) * (~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ ((~d) * ((~m) + 1)) - (~f) * (~g) * (~n) * log((~F)) ⨸ ((~d) * ((~m) + 1)) * ∫(((~c) + (~d) * (~x))^((~m) + 1) * ((~b) * (~F)^((~g) * ((~e) + (~f) * (~x))))^(~n), (~x)) : nothing
         ),
     )
@@ -27,7 +27,7 @@ file_rules = [
         "2_1_3",
         :((~F)^((~!g) * ((~!e) + (~!f) * (~x))) / ((~!c) + (~!d) * (~x))) => :(
             !contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) &&
-                !(USE_GAMMA) ?
+                !(USE_GAMMA[]) ?
                 (~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d))) ⨸ (~d) * SymbolicUtils.expinti((~f) * (~g) * ((~c) + (~d) * (~x)) * log((~F)) ⨸ (~d)) : nothing
         ),
     )
@@ -35,9 +35,19 @@ file_rules = [
     (
         "2_1_4",
         :(((~!c) + (~!d) * (~x))^(~!m) * (~F)^((~!g) * ((~!e) + (~!f) * (~x)))) => :(
-            !contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) &&
-                ext_isinteger((~m)) ?
-                (-(~d))^(~m) * (~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d))) ⨸ ((~f)^((~m) + 1) * (~g)^((~m) + 1) * log((~F))^((~m) + 1)) * SymbolicUtils.gamma((~m) + 1, -(~f) * (~g) * log((~F)) ⨸ (~d) * ((~c) + (~d) * (~x))) : nothing
+            let
+                if contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) || !ext_isinteger((~m))
+                    return nothing
+                end
+                shape = (~m) + 1
+                z = -(~f) * (~g) * log((~F)) ⨸ (~d) * ((~c) + (~d) * (~x))
+                numerator = (-(~d))^(~m)
+                denominator = (~f)^shape * (~g)^shape * log((~F))^shape
+                scaled = USE_GAMMA[] && ge((~m), 0)
+                exponent = scaled ? (~e) + (~f) * (~x) : (~e) - (~c) * (~f) ⨸ (~d)
+                gamma_term = scaled ? scaled_incomplete_gamma(shape, z) : incomplete_gamma(shape, z)
+                numerator * (~F)^((~g) * exponent) ⨸ denominator * gamma_term
+            end
         ),
     )
 
@@ -45,7 +55,7 @@ file_rules = [
         "2_1_5",
         :((~F)^((~!g) * ((~!e) + (~!f) * (~x))) / sqrt((~!c) + (~!d) * (~x))) => :(
             !contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~x)) &&
-                !(USE_GAMMA) ?
+                !(USE_GAMMA[]) ?
                 2 ⨸ (~d) * int_and_subst((~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d)) + (~f) * (~g) * (~x)^2 ⨸ (~d)), (~x), (~x), sqrt((~c) + (~d) * (~x)), "2_1_5") : nothing
         ),
     )
@@ -55,7 +65,7 @@ file_rules = [
         :(((~!c) + (~!d) * (~x))^(~m) * (~F)^((~!g) * ((~!e) + (~!f) * (~x)))) => :(
             !contains_var((~F), (~c), (~d), (~e), (~f), (~g), (~m), (~x)) &&
                 !(ext_isinteger((~m))) ?
-                -(~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d))) * ((~c) + (~d) * (~x))^fracpart((~m)) ⨸ ((~d) * (-(~f) * (~g) * log((~F)) ⨸ (~d))^(intpart((~m)) + 1) * (-(~f) * (~g) * log((~F)) * ((~c) + (~d) * (~x)) ⨸ (~d))^fracpart((~m))) * SymbolicUtils.gamma((~m) + 1, (-(~f) * (~g) * log((~F)) ⨸ (~d)) * ((~c) + (~d) * (~x))) : nothing
+                -(~F)^((~g) * ((~e) - (~c) * (~f) ⨸ (~d))) * ((~c) + (~d) * (~x))^fracpart((~m)) ⨸ ((~d) * (-(~f) * (~g) * log((~F)) ⨸ (~d))^(intpart((~m)) + 1) * (-(~f) * (~g) * log((~F)) * ((~c) + (~d) * (~x)) ⨸ (~d))^fracpart((~m))) * incomplete_gamma((~m) + 1, (-(~f) * (~g) * log((~F)) ⨸ (~d)) * ((~c) + (~d) * (~x))) : nothing
         ),
     )
 
