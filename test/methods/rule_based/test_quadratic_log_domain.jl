@@ -180,6 +180,31 @@ end
     end
 end
 
+@testset "Even-power quadratic with negative inner roots" begin
+    @variables x
+    for q in (-1 - 3x^2 - x^4, -2 - 5x^4 - x^8, -3 // 2 - 3x^2 - x^4 / 2)
+        @test SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+        integrand = Symbolics.expand_derivatives(Differential(x)(q)) / q
+        magnitude = Symbolics.build_function(-q, x; expression = Val(false))
+        expected = Symbolics.build_function(integrand, x; expression = Val(false))
+        for args in ((), (RuleBasedMethod(),))
+            result = integrate(integrand, x, args...)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            f = Symbolics.build_function(result, x; expression = Val(false))
+            df = Symbolics.build_function(derivative, x; expression = Val(false))
+            for T in (Float64, BigFloat), point in (-2, -1 // 2, 0, 1 // 2, 2)
+                v = T(point)
+                @test f(v) ≈ log(magnitude(v))
+                @test df(v) ≈ expected(v)
+            end
+        end
+    end
+    # inner roots of both signs, positive inner roots, and odd powers with real roots
+    for q in (1 - 3x^2 - x^4, -1 + 2x^2 - x^4, -1 - 3x - x^2, -1 - 3x^3 - x^6)
+        @test !SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+    end
+end
+
 @testset "Binomial logarithm domain" begin
     @variables x a
     for (n, c, d) in ((4, 1, 1), (6, 2, 3), (8, 3 // 2, 1 // 2))
