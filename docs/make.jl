@@ -22,6 +22,7 @@ makedocs(
             "methods/rulebased.md",
             "methods/risch.md",
             "methods/maxima.md",
+            "methods/rischintegrate.md",
         ],
         "API Reference" => "api.md",
     ],

@@ -100,3 +100,41 @@ using Symbolics
         @test isequal(simplify(result_simple - (x - log(2 + x)); expand = true), 0)
     end
 end
+
+@testset "[Risch] Higher-degree residues" begin
+    @variables x
+    q = x^2 + x + 1
+    delta = 1 // 10^18
+    cases = [
+        ("quintic", 1 / (x^5 + x + 3), [-2.0, -1.5, -0.5, 0.0, 0.5, 1.25]),
+        ("grouped cubic residues", (2x + 1) / (q^3 + q + 3) + 1 / (x + 4), [-2.0, -1.0, 0.0, 0.5, 1.25]),
+        ("pair close to the real axis", 1 / ((x - 1)^2 * (x + 2) + delta), [-1.5, -0.5, 0.0, 0.5, 1.0, 1.5]),
+        ("nearly coincident pairs", 1 / ((x^2 + 1)^2 + delta), [-1.5, -0.5, 0.0, 0.5, 1.5]),
+        ("degree 30", 30(x^17 + x^9) / (x^30 + 2x^15 + 5), [-1.25, -0.5, 0.0, 0.5, 1.25]),
+    ]
+
+    @testset "$name" for (name, f, points) in cases
+        primitive = integrate(f, x, RischMethod(catch_errors = false))
+        F = Symbolics.build_function(primitive, x; expression = Val(false))
+        dF = Symbolics.build_function(Symbolics.derivative(primitive, x), x; expression = Val(false))
+        integrand = Symbolics.build_function(f, x; expression = Val(false))
+        for point in BigFloat.(points)
+            value, slope = F(point), dF(point)
+            @test isfinite(value)
+            @test isapprox(slope, integrand(point); rtol = 1.0e-12, atol = 1.0e-12)
+        end
+
+        # Composite Simpson quadrature checks for a single integration constant
+        # across zero. These intervals are smooth and separated from all poles.
+        origin = big"0"
+        panels = 1024
+        for endpoint in (big"-0.5", big"0.5")
+            step = endpoint / panels
+            integral = step / 3 * (
+                integrand(origin) + integrand(endpoint) +
+                    sum((isodd(i) ? 4 : 2) * integrand(i * step) for i in 1:(panels - 1))
+            )
+            @test isapprox(F(endpoint) - F(origin), integral; atol = 1.0e-12, rtol = 0)
+        end
+    end
+end

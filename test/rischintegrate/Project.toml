@@ -1,0 +1,17 @@
+[deps]
+Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
+RischIntegrate = "c180fd1b-065d-41df-ac4d-d8d9562c1957"
+SymbolicIntegration = "315ce56f-eed0-411d-ab8a-2fbdf9327b51"
+Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+SymbolicIntegration = {path = "../.."}
+
+[compat]
+Pkg = "1.10"
+RischIntegrate = "1.6"
+SymbolicIntegration = "3"
+Symbolics = "7"
+Test = "1.10"
+julia = "1.12"
