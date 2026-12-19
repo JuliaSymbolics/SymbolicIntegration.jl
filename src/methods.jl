@@ -128,6 +128,10 @@ Integrate with RUBI's rules as published by
 from a local checkout of that repository, once per session (see
 [`load_osr_rules`](@ref)). The automatic method selection never uses this method.
 
+The method installs its rules in the rule engine's global rule table for the length
+of the call, so it must not run at the same time as another rule-based integration
+in a different task or thread.
+
 # Keyword Arguments
 
 - `rules_dir::AbstractString`: The OpenSymbolicRules Integration checkout. Defaults to
