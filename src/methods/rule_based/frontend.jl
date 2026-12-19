@@ -22,7 +22,7 @@ struct Declined end
 const DECLINED = Declined()
 
 """
-Applies iteratively rules from the RULES array until a result is found.
+Applies iteratively rules from the active rule table (`RULE_TABLE`) until a result is found.
 returns a tuple:
 if found a rule to apply, (solution, true)
 if not, or if a rule declined, (original problem, false)
@@ -30,21 +30,22 @@ if not, or if a rule declined, (original problem, false)
 function apply_rule(problem)
     result = nothing
     a = arguments(problem); integrand = a[1]; integration_var = a[2]
-    for (i, rule) in enumerate(RULES)
+    rules, identifiers = RULE_TABLE[]
+    for (i, rule) in enumerate(rules)
         result = rule3(rule, integrand, integration_var)
         if result === DECLINED
-            VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
+            VERBOSE && println("Rule $(identifiers[i]) declined ", problem)
             return (problem, false)
         end
         if result !== nothing
             if result === problem
-                VERBOSE && println("Infinite cycle created by rule $(IDENTIFIERS[i]) applied on ", problem)
+                VERBOSE && println("Infinite cycle created by rule $(identifiers[i]) applied on ", problem)
                 continue
             end
-            # add_statistics(IDENTIFIERS[i], "$problem")
-            if VERBOSE && !in(IDENTIFIERS[i], SILENCE)
-                s = pretty_print_rule(rule, IDENTIFIERS[i])
-                printstyled("┌-------Applied rule $(IDENTIFIERS[i]) on ")
+            # add_statistics(identifiers[i], "$problem")
+            if VERBOSE && !in(identifiers[i], SILENCE)
+                s = pretty_print_rule(rule, identifiers[i])
+                printstyled("┌-------Applied rule $(identifiers[i]) on ")
                 printstyled(string(problem); color = :light_red)
                 for ss in split(s, '\n')
                     printstyled("\n| "); printstyled(ss; bold = true)
@@ -52,7 +53,7 @@ function apply_rule(problem)
                 printstyled("\n└-------with result: ")
                 printstyled(string(result), "\n"; color = :light_blue)
             end
-            in(IDENTIFIERS[i], SILENCE) && pop!(SILENCE)
+            in(identifiers[i], SILENCE) && pop!(SILENCE)
             return (result, true)
         end
     end
