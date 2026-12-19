@@ -317,16 +317,61 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function collect_symbol_names!(
+        names::Set{Symbol}, expr, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}()
+    )
+    expr = SymbolicUtils.unwrap_const(expr)
+    if SymbolicUtils.issym(expr)
+        push!(names, Symbol(expr))
+    elseif SymbolicUtils.iscall(expr)
+        haskey(seen, expr) && return names
+        seen[expr] = nothing
+        op = operation(expr)
+        if SymbolicUtils.issym(op)
+            push!(names, Symbol(op))
+        end
+        for arg in arguments(expr)
+            collect_symbol_names!(names, arg, seen)
+        end
+    end
+    return names
+end
+
+function reserved_symbol_names(f, vars)
+    names = Set{Symbol}()
+    seen = IdDict{Any, Nothing}()
+    for v in vars
+        collect_symbol_names!(names, v, seen)
+    end
+    collect_symbol_names!(names, f, seen)
+    return names
+end
+
+function fresh_tower_symbol!(used_names::Set{Symbol}, start::Int = 1)
+    k = start
+    while true
+        name = Symbol(:t, k)
+        if !(name in used_names)
+            push!(used_names, name)
+            return name
+        end
+        k += 1
+    end
+    return
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
+    reserved_names = reserved_symbol_names(f, (x,))
     restart = true
     while restart
         funs = Any[x]
         vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x]
         args = Any[x]
+        used_names = copy(reserved_names)
         try
-            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs)
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names)
             return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
@@ -341,7 +386,7 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs::Vector, expArgs::Vector
+        args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -361,13 +406,13 @@ function analyze_expr(
     if op in (+, *, /)
         # Handle Add, Mul, Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs) for a in as]
+        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names) for a in as]
         return op(ps...)
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs)
+        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
+        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
         if isa(p2, Integer)
             return p1^p2
         elseif isa(p2, Number)
@@ -391,7 +436,7 @@ function analyze_expr(
         end
         if n != 1
             f_new = exp(expArgs[i])^n
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == tan
@@ -411,55 +456,55 @@ function analyze_expr(
         end
         if n != 1
             f_new = tan_nx(n, tanArgs[i])
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cosh
         # Transform cosh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csch # 1/sinh
         a = arguments(f)[1]
         f_new = 2 / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sech
         a = arguments(f)[1]
         f_new = 2 / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == tanh
         a = arguments(f)[1]
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == coth
         a = arguments(f)[1]
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sin # transform to half angle format
         a = arguments(f)[1]
         f_new = 2 * tan(1 // 2 * a) / (1 + tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cos
         a = arguments(f)[1]
         f_new = (1 - tan(1 // 2 * a)^2) / (1 + tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csc # 1/sin
         a = arguments(f)[1]
         f_new = 1 // 2 * (1 + tan(1 // 2 * a)^2) / tan(1 // 2 * a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sec # 1/cos
         a = arguments(f)[1]
         f_new = (1 + tan(1 // 2 * a)^2) / (1 - tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cot
         a = arguments(f)[1]
         f_new = 1 / tan(a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     end
 
     # General function handling for transcendental functions retained in the tower
@@ -475,8 +520,8 @@ function analyze_expr(
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
-    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
-    tname = Symbol(:t, length(vars))
+    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names)
+    tname = fresh_tower_symbol!(used_names, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
     push!(vars, t)
@@ -484,7 +529,7 @@ function analyze_expr(
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector)
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -671,6 +716,22 @@ end
 
 
 SymbolicUtils.@syms ∫(::Any, ::Any)::Real
+
+_risch_widen(c::Union{Int8, Int16, Int32}) = Int(c)
+_risch_widen(c::Rational{<:Union{Int8, Int16, Int32}}) = Rational{Int}(c)
+_risch_widen(c) = c
+
+function _risch_numeric_constant(f)
+    # Symbolics represents an irrational constant such as `Num(π)` as `identity(π)`.
+    if iscall(f) && operation(f) === identity && length(arguments(f)) == 1
+        f = only(arguments(f))
+        SymbolicUtils.isconst(f) && unwrap_const(f) isa AbstractIrrational || return nothing
+    end
+    SymbolicUtils.isconst(f) || return nothing
+    c = unwrap_const(f)
+    c isa Real && !(c isa Union{Unsigned, Rational{<:Unsigned}}) && isfinite(c) || return nothing
+    return _risch_widen(c)
+end
 
 """
     integrate(f, x; kwargs...)
@@ -1008,7 +1069,12 @@ function euler_factor_data(p::PolyRingElem, candidate_roots)
         b, c = coeff(p, 1), coeff(p, 0)
         center = divexact(-b, 2a)
         vertex = divexact(c + divexact(b * center, 2), a)
-        vertex > 0 && return [(center, vertex, 1)]
+        if !(center isa QQBarFieldElem) || (isreal(center) && isreal(vertex))
+            vertex > 0 && return [(center, vertex, 1)]
+            iszero(vertex) && return [(center, nothing, 2)]
+            offset = sqrt(algebraic_closure(Nemo.QQ)(-vertex))
+            return [(center - offset, nothing, 1), (center + offset, nothing, 1)]
+        end
     end
 
     squarefree_parts = Squarefree(p)
@@ -1052,14 +1118,46 @@ function substitute_euler_factored(p::PolyRingElem, u)
     return euler_coefficient(leading_coefficient(p)) * prod(powers)
 end
 
+function substitute_euler_centered_factors(p::PolyRingElem, u, denominator_roots)
+    factors = (
+        euler_factor(u - euler_coefficient(center), height2)^multiplicity
+            for (center, height2, multiplicity) in euler_factor_data(p, denominator_roots)
+    )
+    return prod(factors; init = 1)
+end
+
+function substitute_euler_denominator_part(p::PolyRingElem, multiplicity, u, denominator_roots)
+    rendered = if degree(p) <= 2
+        substitute_euler_centered_factors(p, u, denominator_roots)
+    else
+        substitute_euler(divexact(p, leading_coefficient(p)), u)
+    end
+    return rendered^multiplicity
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQFieldElem}, u, denominator_roots)
+    return prod(factor(q); init = 1) do (p, multiplicity)
+        substitute_euler_denominator_part(p, multiplicity, u, denominator_roots)
+    end
+end
+
+function substitute_euler_denominator(q::PolyRingElem{QQBarFieldElem}, u, denominator_roots)
+    monic = divexact(q, leading_coefficient(q))
+    rational = rationalize_if_possible(monic)
+    rational isa PolyRingElem{QQFieldElem} &&
+        return substitute_euler_denominator(rational, u, denominator_roots)
+    parts = degree(monic) > 1 ? euler_squarefree_parts(monic) : [monic]
+    return prod(enumerate(parts); init = 1) do (multiplicity, part)
+        degree(part) == 0 && return 1
+        substitute_euler_denominator_part(part, multiplicity, u, denominator_roots)
+    end
+end
+
 function substitute_euler(f::FracElem, u, denominator_roots)
     q = denominator(f)
     num = euler_coefficient(inv(leading_coefficient(q))) * substitute_euler_factored(numerator(f), u)
-    factors = (
-        euler_factor(u - euler_coefficient(center), height2)^multiplicity
-            for (center, height2, multiplicity) in euler_factor_data(q, denominator_roots)
-    )
-    return num / prod(factors; init = 1)
+    den = substitute_euler_denominator(q, u, denominator_roots)
+    return num / den
 end
 
 substitute_euler(t::IdTerm, u, denominator_roots) = substitute_euler(t.arg, u, denominator_roots)
@@ -1218,12 +1316,51 @@ end
 
 euler_exact_zero(p::QuadraticEulerSlope, u, _, _) = iszero(evaluate_euler(numerator(p.ratio), u))
 
+function euler_exact_zero_arctangents(arctangents, field, budget)
+    remaining = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    scale = zero(field)
+    common_denominator = big(1)
+    for (cotangent, coefficient) in arctangents
+        iszero(coefficient) && continue
+        iszero(scale) && (scale = coefficient)
+        weight = rationalize_if_possible(coefficient / scale)
+        weight isa Rational || return false
+        common_denominator = lcm(common_denominator, denominator(weight))
+        push!(remaining, (cotangent, weight))
+    end
+    isempty(remaining) && return true
+
+    im_unit = sqrt(field(-1))
+    phase = one(field)
+    powers = Tuple{QQBarFieldElem, Int}[]
+    total_power = 0
+    for (cotangent, weight) in remaining
+        power = numerator(weight * common_denominator)
+        factor = power > 0 ? cotangent + im_unit : cotangent - im_unit
+        exponent = abs(power)
+        budget -= exponent * Nemo.height_bits(factor)
+        budget >= 0 || return false
+        phase *= factor^Int(exponent)
+        total_power += Int(exponent)
+        push!(powers, (cotangent, Int(power)))
+    end
+    isreal(phase) && real(phase) > 0 || return false
+
+    # phase > 0 proves the weighted angle sum is an integer multiple of 2*pi.
+    RR = Nemo.ArbField(max(128, ndigits(total_power; base = 2) + 64))
+    total = sum(
+        ((cotangent, power),) -> power * atan(one(RR), RR(cotangent)), powers; init = zero(RR)
+    )
+    return abs(total) < 1
+end
+
 function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
     value = evaluate_euler(p.rational_part, u)
     is_centered(p) || return iszero(value)
     value == evaluate_euler(p.rational_part, reference) || return false
 
     logarithms = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    arctangents = Dict{QQBarFieldElem, QQBarFieldElem}()
     scale = zero(u)
     common_denominator = big(1)
     for t in p.functions
@@ -1231,16 +1368,29 @@ function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
         argument = evaluate_euler(t.arg, u)
         baseline = evaluate_euler(t.arg, reference)
         argument == baseline && continue
-        t.op === log || return false
-        ratio = abs(argument / baseline)
-        isone(ratio) && continue
-
         coefficient = parent(u)(t.coeff)
-        iszero(scale) && (scale = coefficient)
-        weight = rationalize_if_possible(coefficient / scale)
-        weight isa Rational || return false
-        common_denominator = lcm(common_denominator, denominator(weight))
-        push!(logarithms, (ratio, weight))
+        if t.op === log
+            ratio = abs(argument / baseline)
+            isone(ratio) && continue
+
+            iszero(scale) && (scale = coefficient)
+            weight = rationalize_if_possible(coefficient / scale)
+            weight isa Rational || return false
+            common_denominator = lcm(common_denominator, denominator(weight))
+            push!(logarithms, (ratio, weight))
+        elseif t.op === atan
+            # Fold negative increments into the upper half-plane using atan(-y, x) = -atan(y, x).
+            x = 1 + argument * baseline
+            y = argument - baseline
+            if y < 0
+                y = -y
+                coefficient = -coefficient
+            end
+            cotangent = x / y
+            arctangents[cotangent] = get(arctangents, cotangent, zero(u)) + coefficient
+        else
+            return false
+        end
     end
 
     product = one(u)
@@ -1251,7 +1401,29 @@ function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
         budget >= 0 || return false
         product *= ratio^Int(power)
     end
-    return isone(product)
+    isone(product) || return false
+    return isempty(arctangents) || euler_exact_zero_arctangents(arctangents, parent(u), budget)
+end
+
+function quadratic_euler_input_ball(field, x)
+    if x === Base.MathConstants.golden
+        return (one(field) + sqrt(field(5))) / 2
+    elseif x === π
+        return Nemo.const_pi(field)
+    elseif x === ℯ
+        return Nemo.const_e(field)
+    elseif x === Base.MathConstants.catalan
+        return Nemo.const_catalan(field)
+    elseif x === Base.MathConstants.eulergamma
+        return Nemo.const_euler(field)
+    elseif x isa AbstractIrrational
+        throw(
+            AlgorithmFailedError(
+                "Could not certify quadratic Euler evaluation at the requested precision",
+            ),
+        )
+    end
+    return field(x)
 end
 
 function (p::QuadraticEulerBranch)(x::Real)
@@ -1265,7 +1437,7 @@ function (p::QuadraticEulerBranch)(x::Real)
     while true
         field = Nemo.ArbField(work_bits)
         reference = field(p.reference)
-        shifted = field(x) - field(p.center)
+        shifted = quadratic_euler_input_ball(field, x) - field(p.center)
         if linear
             u = shifted
             delta = shifted
@@ -1459,6 +1631,8 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
+    c = _risch_numeric_constant(f)
+    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
         p, funs, vars, args = try
