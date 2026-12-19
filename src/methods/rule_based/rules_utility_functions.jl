@@ -173,11 +173,37 @@ function fold_zero_constants(u)
     return op(folded...)
 end
 
+# The value of a numeric constant coefficient: exact for rational and floating
+# point numbers, a `BigFloat` for an exact irrational constant such as `π` or
+# `sqrt(2)`, and `nothing` for anything that is not a finite real constant.
+function definite_coefficient_value(v)
+    v = SymbolicUtils.unwrap_const(v)
+    v isa Union{Integer, Rational} && return Rational{BigInt}(v)
+    v isa AbstractFloat && return isfinite(v) ? Rational{BigInt}(v) : nothing
+    v isa AbstractIrrational && return setprecision(() -> big(v), BigFloat, 256)
+    v isa SymbolicUtils.BasicSymbolic || return nothing
+    isempty(Symbolics.get_variables(v)) || return nothing
+    value = try
+        setprecision(BigFloat, 256) do
+            SymbolicUtils.unwrap_const(substitute(v, Dict(); fold = Val(true)))
+        end
+    catch
+        return nothing
+    end
+    value isa Real && isfinite(value) || return nothing
+    return big(value)
+end
+
 function negative_definite_quadratic(a, b, c)
-    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
-    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
-    a, b, c = map(Rational{BigInt}, (a, b, c))
-    return c < 0 && b^2 < 4 * a * c
+    values = map(definite_coefficient_value, (a, b, c))
+    any(isnothing, values) && return false
+    a, b, c = values
+    discriminant = 4 * a * c - b^2
+    all(v -> v isa Rational, values) && return c < 0 && discriminant > 0
+    # An irrational coefficient is known only to working precision: decide
+    # only when the margin is far above the rounding error.
+    tolerance = 1.0e-40 * (abs(4 * a * c) + b^2)
+    return c < 0 && discriminant > tolerance
 end
 
 function negative_definite_binomial(a, b, n)
