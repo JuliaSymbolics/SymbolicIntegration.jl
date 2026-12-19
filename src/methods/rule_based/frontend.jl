@@ -289,8 +289,12 @@ function repeated_prewalk(expr; visited::Set = Set())
 
     args = arguments(expr)
     rewritten_args = map(arg -> repeated_prewalk(arg; visited = copy(visited)), args)
-    # Rebuilding unchanged terms can discard their explicit shape.
-    all(arg === rewritten for (arg, rewritten) in zip(args, rewritten_args)) && return expr
+    # Rebuilding unchanged terms can discard their explicit shape. Sums,
+    # products and powers of constants alone are still rebuilt, so held
+    # numeric arithmetic folds.
+    unchanged = all(arg === rewritten for (arg, rewritten) in zip(args, rewritten_args))
+    folds = operation(expr) in (+, *, ^) && all(SymbolicUtils.isconst, args)
+    unchanged && !folds && return expr
     return maketerm(typeof(expr), operation(expr), rewritten_args, metadata(expr))
 end
 
