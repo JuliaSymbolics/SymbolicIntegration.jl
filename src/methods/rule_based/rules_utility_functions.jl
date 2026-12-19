@@ -727,6 +727,15 @@ function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic
     !(s(u)) && return true
     !SymbolicUtils.iscall(u) && !eq(u, x) && return 0 # symbolic variables
     f(p) = !contains_var(p, x)
+    # `contains_var` cannot decide dependence on a compound form such as x^2
+    if !SymbolicUtils.iscall(x)
+        f(u) && return 0
+        isdiv(u) && f(SymbolicUtils.arguments(u)[2]) && return monomial(SymbolicUtils.arguments(u)[1], x)
+        if isprod(u)
+            degrees = [monomial(factor, x) for factor in SymbolicUtils.arguments(u)]
+            return any(isnothing, degrees) ? nothing : sum(degrees)
+        end
+    end
     # if u is a call, check if it is a monomial
     degree = (@rule (~!b::f) * x^(~!m::(x -> f(x)&&ext_isinteger(x))) => ~m)(u)
     degree !== nothing && return degree
