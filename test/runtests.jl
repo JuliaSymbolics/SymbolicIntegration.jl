@@ -130,6 +130,7 @@ end
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_paired_residues.jl")
             include("methods/risch/test_euler_primitive.jl")
+            include("methods/risch/test_euler_pole_limits.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
@@ -140,6 +141,7 @@ end
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
             include("methods/risch/test_algebraic_residues.jl")
+            include("methods/risch/test_tower_symbol_collision.jl")
 
             # test internals of rulebased methods
             include("methods/rule_based/test_quadratic_log_domain.jl")
@@ -149,6 +151,7 @@ end
             include("methods/rule_based/test_exponential_quotient.jl")
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")
+            include("methods/rule_based/test_numeric_derivative_guards.jl")
             include("methods/rule_based/test_integer_reciprocal_in_rules.jl")
             include("methods/rule_based/test_wide_exact_division.jl")
             include("methods/rule_based/test_cos_recurrence_sign.jl")
