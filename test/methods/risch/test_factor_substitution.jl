@@ -56,6 +56,27 @@
         end
     end
 
+    @testset "scalar widening allocation" begin
+        radicand = Symbolics.unwrap(4 - sin(2x))
+        function original_widen(t)
+            widen = Symbolics.SymbolicUtils.Rewriters.Postwalk() do s
+                c = Symbolics.SymbolicUtils.unwrap_const(s)
+                return c isa Union{Integer, Rational} ? big(c) : nothing
+            end
+            return widen(t)
+        end
+        ux = Symbolics.unwrap(x)
+        scalar_widen(t) = SymbolicIntegration.widen_substitution_constants(t, ux)
+        for _ in 1:5
+            original_widen(radicand)
+            scalar_widen(radicand)
+        end
+        @test isequal(scalar_widen(radicand), original_widen(radicand))
+        original_alloc = minimum(@allocated(original_widen(radicand)) for _ in 1:7)
+        scalar_alloc = minimum(@allocated(scalar_widen(radicand)) for _ in 1:7)
+        @test scalar_alloc <= original_alloc
+    end
+
     declined = (
         sqrt(1 + x^2),
         x^2 / sqrt(1 - x^6),
