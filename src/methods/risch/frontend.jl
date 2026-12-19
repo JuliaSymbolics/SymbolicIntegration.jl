@@ -317,16 +317,61 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function collect_symbol_names!(
+        names::Set{Symbol}, expr, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}()
+    )
+    expr = SymbolicUtils.unwrap_const(expr)
+    if SymbolicUtils.issym(expr)
+        push!(names, Symbol(expr))
+    elseif SymbolicUtils.iscall(expr)
+        haskey(seen, expr) && return names
+        seen[expr] = nothing
+        op = operation(expr)
+        if SymbolicUtils.issym(op)
+            push!(names, Symbol(op))
+        end
+        for arg in arguments(expr)
+            collect_symbol_names!(names, arg, seen)
+        end
+    end
+    return names
+end
+
+function reserved_symbol_names(f, vars)
+    names = Set{Symbol}()
+    seen = IdDict{Any, Nothing}()
+    for v in vars
+        collect_symbol_names!(names, v, seen)
+    end
+    collect_symbol_names!(names, f, seen)
+    return names
+end
+
+function fresh_tower_symbol!(used_names::Set{Symbol}, start::Int = 1)
+    k = start
+    while true
+        name = Symbol(:t, k)
+        if !(name in used_names)
+            push!(used_names, name)
+            return name
+        end
+        k += 1
+    end
+    return
+end
+
 function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     tanArgs = []
     expArgs = []
+    reserved_names = reserved_symbol_names(f, (x,))
     restart = true
     while restart
         funs = Any[x]
         vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x]
         args = Any[x]
+        used_names = copy(reserved_names)
         try
-            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs)
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names)
             return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
@@ -341,7 +386,7 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs::Vector, expArgs::Vector
+        args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -361,13 +406,13 @@ function analyze_expr(
     if op in (+, *, /)
         # Handle Add, Mul, Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs) for a in as]
+        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names) for a in as]
         return op(ps...)
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs)
+        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
+        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
         if isa(p2, Integer)
             return p1^p2
         elseif isa(p2, Number)
@@ -391,7 +436,7 @@ function analyze_expr(
         end
         if n != 1
             f_new = exp(expArgs[i])^n
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == tan
@@ -411,55 +456,55 @@ function analyze_expr(
         end
         if n != 1
             f_new = tan_nx(n, tanArgs[i])
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cosh
         # Transform cosh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csch # 1/sinh
         a = arguments(f)[1]
         f_new = 2 / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sech
         a = arguments(f)[1]
         f_new = 2 / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == tanh
         a = arguments(f)[1]
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == coth
         a = arguments(f)[1]
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sin # transform to half angle format
         a = arguments(f)[1]
         f_new = 2 * tan(1 // 2 * a) / (1 + tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cos
         a = arguments(f)[1]
         f_new = (1 - tan(1 // 2 * a)^2) / (1 + tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csc # 1/sin
         a = arguments(f)[1]
         f_new = 1 // 2 * (1 + tan(1 // 2 * a)^2) / tan(1 // 2 * a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sec # 1/cos
         a = arguments(f)[1]
         f_new = (1 + tan(1 // 2 * a)^2) / (1 - tan(1 // 2 * a)^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cot
         a = arguments(f)[1]
         f_new = 1 / tan(a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     end
 
     # General function handling for transcendental functions retained in the tower
@@ -475,8 +520,8 @@ function analyze_expr(
     op in [exp, log, atan, acot, tan] ||
         throw(NotImplementedError("integrand contains unsupported function $op"))
     a = arguments(f)[1]
-    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs)
-    tname = Symbol(:t, length(vars))
+    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names)
+    tname = fresh_tower_symbol!(used_names, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
     push!(vars, t)
@@ -484,7 +529,7 @@ function analyze_expr(
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector)
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -1128,6 +1173,57 @@ function euler_primitive(rational, u; max_residue_degree)
     end
     terms = IntegrateRationalFunction(rational; max_residue_degree, denominator_roots)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
+end
+
+# Poles of the rational function in u whose terms cannot be evaluated accurately: a real pole in
+# the range of u, two poles within 2^-19 of their size of each other (a conjugate pair within
+# 2^-20 |c| of the real axis included), and, given the squared half-width d of the substitution,
+# a nonzero pole more than 2^10 times nearer to 0 or farther from it than sqrt(d).
+# The product of the cancellation factors must stay below 2^128, so the default 256-bit evaluation
+# keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
+# nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
+# r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
+function has_unstable_pole(rational, in_range, d = nothing)
+    q = denominator(rational)
+    poles = distinct_euler_roots(q)
+    any(r -> isreal(r) && in_range(real(r)), poles) && return true
+    squarefree_parts = Squarefree(q)
+    multiplicities = [findfirst(part -> iszero(part(r)), squarefree_parts) for r in poles]
+    # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
+    # from enclosures; a comparison still undecided at the last precision declines.
+    proved(has_residue) =
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+    proved(trues(length(poles))) && return false
+    # Hermite reduction leaves exactly the poles with a nonzero residue.
+    _, h = HermiteReduce(numerator(rational), q)
+    return !proved([iszero(denominator(h)(r)) for r in poles])
+end
+
+function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+    RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
+    enclosures = [CC(r) for r in poles]
+    modulus2(z) = real(z)^2 + imag(z)^2
+    cancellation2 = one(RR)
+    half_width2 = d === nothing ? zero(RR) : RR(Nemo.QQ(d))
+    for (i, r) in enumerate(poles)
+        z = enclosures[i]
+        m = modulus2(z)
+        if d !== nothing && !iszero(r)
+            half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
+        end
+        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        for j in (i + 1):length(poles)
+            size2 = max(m, modulus2(enclosures[j]))
+            gap2 = modulus2(z - enclosures[j])
+            size2 < 2^38 * gap2 || return false
+            order = multiplicities[i] + multiplicities[j]
+            # A conjugate pair is covered by its nonreal factor.
+            if order > 2 && (has_residue[i] || has_residue[j]) && poles[j] != Nemo.conj(r)
+                cancellation2 *= max(one(RR), size2 / gap2, half_width2 / gap2)^(order - 1)
+            end
+        end
+    end
+    return cancellation2 <= RR(big(2)^256)
 end
 
 function integrate_risch(
