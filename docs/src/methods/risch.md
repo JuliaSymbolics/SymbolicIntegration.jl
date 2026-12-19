@@ -106,9 +106,6 @@ julia> !isempty(string(result))
 true
 ```
 
-Results containing higher-degree nonreal `Root` placeholders can fail during
-display and numerical code generation.
-
 #### `catch_errors::Bool` (default: `true`)
 Controls error handling behavior.
 
@@ -316,7 +313,7 @@ evaluating with higher precision recovers it.
 - **Research/verification**: `catch_errors=false` for strict algorithmic behavior
 - **Production applications**: `catch_errors=true` for robust operation
 - **Complex logarithms**: `use_algebraic_closure=true` requests logarithmic
-  forms instead of arctangent terms (see the limitation above)
+  forms instead of arctangent terms (see the example above)
 
 ### Complexity
 - **Polynomial functions**: O(n) where n is degree

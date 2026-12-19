@@ -55,13 +55,12 @@ end
         end
     end
 
-    @testset "Known remaining limitation" begin
-        # Rendering the degree-4 `Root` placeholder in the result of
-        # 1/(x^4 + 1) still compares a nonreal root; `integrate` succeeds.
-        # This fails, deliberately, once rendering is fixed.
+    @testset "Degree-4 root rendering" begin
+        # Rendering the result of 1/(x^4 + 1) used to compare a nonreal root
+        # and throw a `DomainError`; it now renders.
         method = RischMethod(use_algebraic_closure = true, catch_errors = false)
         result = integrate(1 / (x^4 + 1), x, method)
         @test !isnothing(result)
-        @test_throws DomainError string(result)
+        @test string(result) isa String
     end
 end
