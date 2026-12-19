@@ -322,6 +322,13 @@ function rt(u, n::Integer)
     return u^(1 ⨸ n)
 end
 
+function integrate_rational_quartic(a, b, c, d, e, x)
+    coefficients = (a, b, c, d, e)
+    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), coefficients) || return nothing
+    a, b, c, d, e = map(Rational{BigInt}, coefficients)
+    return integrate_risch((d + e * x^2) ⨸ (a + b * x^2 + c * x^4), x)
+end
+
 # If u is not 0 and has a positive form, posQ(u) returns True, else it returns False
 function pos(u)
     u = SymbolicUtils.unwrap(u)
