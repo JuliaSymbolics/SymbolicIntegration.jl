@@ -3,6 +3,17 @@ using SymbolicIntegration
 using Symbolics
 using SymbolicUtils: SymbolicUtils
 
+struct IndexedCallback
+    y::Float64
+end
+(c::IndexedCallback)(::Float64) = [c.y, 2.0]
+(::IndexedCallback)(::Rational) = [1.3, 2.0]
+
+struct FloatOnlyCallback
+    y::Float64
+end
+(c::FloatOnlyCallback)(::Float64) = [c.y, 2.0]
+
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
     relaxed = RischMethod(catch_errors = true)
@@ -176,5 +187,20 @@ using SymbolicUtils: SymbolicUtils
                 )
             end
         end
+    end
+
+    @testset "Callback argument types stay intact" begin
+        @variables arr(..)[1:2]
+        v = arr(0.1)[1]
+        f = v * exp(v) + log(v)^2 + atan(v)
+        result = integrate(f, v, strict)
+        @test result isa Num
+        R = Symbolics.build_function(result, arr; expression = Val(false))
+        F(y) = (y - 1) * exp(y) + y * (log(y)^2 - 2log(y) + 2 + atan(y)) - log1p(y^2) / 2
+        @test isapprox(
+            R(IndexedCallback(0.8)) - R(IndexedCallback(0.2)), F(0.8) - F(0.2);
+            rtol = 1.0e-12
+        )
+        @test_nowarn R(FloatOnlyCallback(0.8))
     end
 end

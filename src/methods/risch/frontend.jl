@@ -1244,7 +1244,10 @@ function integrate_risch(
     return try
         is_risch_variable(x) ||
             throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
+        # Keep the integration variable's subtree atomic so its argument types are preserved.
+        exact_f = SymbolicUtils.Rewriters.Postwalk(
+            exact_float_coefficient; filter = node -> !isequal(node, x)
+        )(f)
         p, funs, vars, args = try
             analyze_expr(exact_f, x)
         catch e
