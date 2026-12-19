@@ -15,6 +15,7 @@ AbstractIntegrationMethod
 integrate
 RischMethod
 RuleBasedMethod
+RischIntegrateMethod
 reload_rules
 ```
 

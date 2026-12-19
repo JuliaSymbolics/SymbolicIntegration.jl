@@ -198,9 +198,9 @@ end
 
 @variables x a b c d e f g h k m n p t z A B C D I L
 
-include("extract_result.jl")
-
 @testset "SymbolicIntegrationMaxima.jl" begin
+    include("extract_result.jl")
+
     if TEST_GROUP == "all" || TEST_GROUP == "basic"
         @testset "Maxima availability" begin
             @test maxima_available()
@@ -216,6 +216,18 @@ include("extract_result.jl")
             status_output = IOBuffer()
             @test maxima_status(MaximaMethod(); io = status_output)
             @test occursin("Maxima", String(take!(status_output)))
+        end
+
+        @testset "Maxima batch errors" begin
+            for (expr, kind) in (("1/0", :evaluation), ("1 + * 2", :syntax))
+                err = try
+                    maxima_call(expr)
+                catch caught
+                    caught
+                end
+                @test err isa MaximaError
+                @test err.kind === kind
+            end
         end
 
         @testset "Symbolics to Maxima serialization" begin
