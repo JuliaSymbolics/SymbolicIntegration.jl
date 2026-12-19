@@ -29,12 +29,12 @@ end
 
 Evaluate `ex` numerically with `x` set to `x0`.
 
-Plain `substitute` leaves exact constants such as the unevaluated `sqrt(2)`
-term in place, so the remaining tree of numbers and function calls is folded
-into a `Float64` here.
+`substitute` folds the constant subtrees, which also evaluates the real and
+imaginary parts of exact algebraic roots in a Risch result; `fold` turns what
+remains into a `Float64`.
 """
 function evaluate_at(ex, x, x0)
-    return fold(Symbolics.value(substitute(ex, Dict(x => x0))))
+    return fold(Symbolics.value(substitute(ex, Dict(x => x0); fold = Val(true))))
 end
 
 function fold(v)
