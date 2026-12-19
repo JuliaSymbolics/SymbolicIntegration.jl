@@ -632,7 +632,7 @@ end
 # end
 
 function rational_multiple(a, b)
-    q = SymbolicUtils.simplify(a / b)
+    q = SymbolicUtils.unwrap_const(SymbolicUtils.simplify(a / b))
     q isa Integer || q isa Rational || error("not a rational multiple")
     return q
 end
@@ -644,19 +644,19 @@ catch
     false
 end
 
-function tan_nx(n::Int, x)
+function tan_nx(n::Integer, x)
     sign_n = sign(n)
     n = abs(n)
     a = zero(x)
     s = +1
     for k in 1:2:n
-        a += s * binomial(n, k) * tan(x)^k
+        a += s * binomial(big(n), k) * tan(x)^k
         s = -s
     end
     b = zero(x)
     s = +1
     for k in 0:2:n
-        b += s * binomial(n, k) * tan(x)^k
+        b += s * binomial(big(n), k) * tan(x)^k
         s = -s
     end
     return sign_n * a / b

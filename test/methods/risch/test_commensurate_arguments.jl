@@ -1,0 +1,45 @@
+using Test
+using SymbolicIntegration
+using Symbolics
+using SymbolicUtils
+
+# `exp` and `tan` arguments that are rational multiples of each other share one
+# tower generator. `SymbolicUtils.simplify(a / b)` returns a constant node, so the
+# ratio must be unwrapped before it is compared with `Integer` and `Rational`.
+@testset "[Risch] Commensurate exponential and trigonometric arguments" begin
+    @variables x
+    u = Symbolics.unwrap
+
+    @test SymbolicIntegration.rational_multiple(u(2x), u(x)) === 2
+    @test SymbolicIntegration.rational_multiple(u(x / 2), u(3x)) === 1 // 6
+    @test SymbolicIntegration.is_rational_multiple(u(-4x), u(x))
+    @test !SymbolicIntegration.is_rational_multiple(u(x^2), u(x))
+
+    cases = Any[
+        exp(x) / (1 + exp(2x)),
+        exp(2x) / (1 + exp(x)),
+        exp(6x) / (1 + exp(4x)),
+        exp(x / 2) / (1 + exp(x)),
+        sinh(2x) / cosh(x),
+        cos(x) * tan(x),
+        sin(2x) * sin(x),
+        cos(x) * cos(2x),
+        cos(3x) * sin(2x),
+        sin(2x) * sin(3x) * sin(x),
+        tan(x) + tan(2x),
+        cos(x) * tan(big(2) * x),
+    ]
+    sample_points = (-1.31, -0.55, 0.13, 0.71, 1.41, 2.07)
+
+    for integrand in cases
+        @testset "$(integrand)" begin
+            r = integrate(integrand, x, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(r))
+            residual = Symbolics.derivative(r, x) - integrand
+            f = Symbolics.build_function(residual, x; expression = Val(false))
+            for v in sample_points
+                @test abs(f(v)) < 1.0e-8
+            end
+        end
+    end
+end
