@@ -6,7 +6,29 @@ file_rules = [
         :(((~!c) + (~!d) * (~x))^(~!m) * ((~F)^((~!g) * ((~!e) + (~!f) * (~x))))^(~!n) / ((~a) + (~!b) * ((~F)^((~!g) * ((~!e) + (~!f) * (~x))))^(~!n))) => :(
             !contains_var((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
                 igt((~m), 0) ?
-                ((~c) + (~d) * (~x))^(~m) ⨸ ((~b) * (~f) * (~g) * (~n) * log((~F))) * log(1 + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ (~a)) - (~d) * (~m) ⨸ ((~b) * (~f) * (~g) * (~n) * log((~F))) * ∫(((~c) + (~d) * (~x))^((~m) - 1) * log(1 + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ (~a)), (~x)) : nothing
+                let
+                    primitive = removable_euler_quotient((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x); weighted = true)
+                    primitive === nothing || return primitive
+                    base = SymbolicUtils.unwrap_const((~F))
+                    a = SymbolicUtils.unwrap_const((~a))
+                    b = SymbolicUtils.unwrap_const((~b))
+                    use_real_log = eq((~m), 1) && base isa Real && base > 0 &&
+                    all(v -> SymbolicUtils.unwrap_const(v) isa Real || SymbolicUtils.symtype(v) <: Real, ((~e), (~f), (~g), (~n))) &&
+                    if a isa Real && b isa Real
+                        a < 0 < b || b < 0 < a
+                elseif eq((~a) + (~b), 0)
+                        true
+                else
+                        ratio = SymbolicUtils.unwrap_const(simplify((~b) ⨸ (~a)))
+                        ratio isa Real && isfinite(ratio) && ratio < 0
+                end
+                    log_argument = 1 + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ (~a)
+                    boundary_log = log(use_real_log ? abs(log_argument) : log_argument)
+                    linear = (~c) + (~d) * (~x)
+                    denominator = (~b) * (~f) * (~g) * (~n) * log((~F))
+                    linear^(~m) ⨸ denominator * boundary_log -
+                    (~d) * (~m) ⨸ denominator * ∫(linear^((~m) - 1) * log(log_argument), (~x))
+            end : nothing
         ),
     )
 
