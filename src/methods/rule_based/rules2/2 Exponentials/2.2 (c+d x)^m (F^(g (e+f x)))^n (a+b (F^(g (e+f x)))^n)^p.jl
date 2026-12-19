@@ -9,6 +9,8 @@ file_rules = [
                 let
                     primitive = removable_euler_quotient((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x); weighted = true)
                     primitive === nothing || return primitive
+                    primitive = quadratic_euler_quotient((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x); weighted = true)
+                    primitive === nothing || return primitive
                     base = SymbolicUtils.unwrap_const((~F))
                     a = SymbolicUtils.unwrap_const((~a))
                     b = SymbolicUtils.unwrap_const((~b))
