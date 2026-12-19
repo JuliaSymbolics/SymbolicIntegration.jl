@@ -91,7 +91,7 @@ file_rules = [
         "1_2_1_1_9",
         :(1 / ((~!b) * (~x) + (~!c) * (~x)^2)) => :(
             !contains_var((~b), (~c), (~x)) ?
-                log((~x)) ⨸ (~b) - log((~b) + (~c) * (~x)) ⨸ (~b) : nothing
+                branch_log((~x)) ⨸ (~b) - branch_log((~b) + (~c) * (~x)) ⨸ (~b) : nothing
         ),
     )
 
@@ -102,7 +102,7 @@ file_rules = [
                 !eq((~b)^2 - 4 * (~a) * (~c), 0) &&
                 pos((~b)^2 - 4 * (~a) * (~c)) &&
                 perfect_square((~b)^2 - 4 * (~a) * (~c)) ?
-                (~c) ⨸ rt((~b)^2 - 4 * (~a) * (~c), 2) * ∫(1 ⨸ simp((~b) ⨸ 2 - rt((~b)^2 - 4 * (~a) * (~c), 2) ⨸ 2 + (~c) * (~x), (~x)), (~x)) - (~c) ⨸ rt((~b)^2 - 4 * (~a) * (~c), 2) * ∫(1 ⨸ simp((~b) ⨸ 2 + rt((~b)^2 - 4 * (~a) * (~c), 2) ⨸ 2 + (~c) * (~x), (~x)), (~x)) : nothing
+                (branch_log((~b) + 2 * (~c) * (~x) - rt((~b)^2 - 4 * (~a) * (~c), 2)) - branch_log((~b) + 2 * (~c) * (~x) + rt((~b)^2 - 4 * (~a) * (~c), 2))) ⨸ rt((~b)^2 - 4 * (~a) * (~c), 2) : nothing
         ),
     )
 

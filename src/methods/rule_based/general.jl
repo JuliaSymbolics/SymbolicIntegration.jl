@@ -109,6 +109,121 @@ sinhintegral(x::Any) = println("hyperbolic sine integral Shi(z) function (https:
 coshintegral(x::Any) = println("hyperbolic cosine integral Chi(z) function (https://en.wikipedia.org/wiki/Trigonometric_integral#Hyperbolic_cosine_integral) is not implemented yet")
 @register_symbolic coshintegral(x)
 
+"""
+    real_atanh(z)
+
+An antiderivative of `1 / (1 - z^2)` that is real-valued on the whole real line
+except at the poles `z = ±1`.
+
+It equals `atanh(z)` for complex `z` and for real `-1 <= z <= 1`. For real `z`
+outside that interval it returns `atanh(1 / z)`, which differs from `atanh(z)` by
+the constant `±im * π / 2`.
+"""
+real_atanh(z::Real) = -1 <= z <= 1 ? atanh(z) : atanh(inv(z))
+real_atanh(z::Number) = atanh(z)
+@register_symbolic real_atanh(z)
+@register_derivative real_atanh(z) 1 1 / (1 - z^2)
+
+"""
+    branch_log(z)
+
+A logarithm that is real-valued on the real line except at `z = 0`.
+
+It equals `log(z)` for complex `z` and `log(abs(z))` for real `z`, so its
+derivative is `1 / z` on every interval and off the real axis.
+"""
+branch_log(z::Real) = log(abs(z))
+branch_log(z::Number) = log(z)
+@register_symbolic branch_log(z)
+@register_derivative branch_log(z) 1 1 / z
+
+# Antiderivative of `a + b * real_atanh(c * x^n)` for `n` equal to `1` or `-1`,
+# with the logarithm kept on the real branch by `branch_log`.
+function real_atanh_primitive(a, b, c, n, x)
+    z = c * x^n
+    if eq(n, 1)
+        return a * x + b * (x * real_atanh(z) + branch_log(1 - z^2) ⨸ (2 * c))
+    else
+        return a * x + b * (x * real_atanh(z) + c * branch_log(x^2 - c^2) ⨸ 2)
+    end
+end
+
+# Placeholder operations used only while generating C code. Their names are
+# unique to this package, so expanding them in the generated source cannot
+# affect an unrelated operation that happens to share a name such as
+# `branch_log`.
+symbolicintegration_c_real_atanh(z) = real_atanh(z)
+@register_symbolic symbolicintegration_c_real_atanh(z)
+symbolicintegration_c_branch_log(z) = branch_log(z)
+@register_symbolic symbolicintegration_c_branch_log(z)
+
+function _contains_c_lowered_op(expr)
+    iscall(expr) || return false
+    op = operation(expr)
+    (op === real_atanh || op === branch_log) && return true
+    return any(_contains_c_lowered_op, arguments(expr))
+end
+
+function _c_lowering_substitute(expr)
+    iscall(expr) || return expr
+    op = operation(expr)
+    args = map(_c_lowering_substitute, arguments(expr))
+    op === real_atanh && return symbolicintegration_c_real_atanh(args...)
+    op === branch_log && return symbolicintegration_c_branch_log(args...)
+    return maketerm(typeof(expr), op, args, metadata(expr))
+end
+
+function _expand_c_placeholder(src::String, name::String, expand)
+    while true
+        r = findfirst(name, src)
+        r === nothing && return src
+        open = last(r) + 1
+        (open <= ncodeunits(src) && codeunit(src, open) == UInt8('(')) || return src
+        depth = 0
+        close = 0
+        for i in open:ncodeunits(src)
+            c = codeunit(src, i)
+            if c == UInt8('(')
+                depth += 1
+            elseif c == UInt8(')')
+                depth -= 1
+                if depth == 0
+                    close = i
+                    break
+                end
+            end
+        end
+        close == 0 && return src
+        arg = src[(open + 1):(close - 1)]
+        src = src[1:(first(r) - 1)] * expand(arg) * src[(close + 1):end]
+    end
+    return
+end
+
+# Symbolics' C target emits a call named after each symbolic operation and
+# has no operation-specific lowering, so intercept only the arrays that
+# contain this package's two operations, identified by the actual function
+# objects. The lowered array has `BasicSymbolic` elements, which dispatch
+# to Symbolics' own `CTarget` method.
+function Symbolics._build_function(
+        target::Symbolics.CTarget, ex::AbstractArray{Num}, args...; kwargs...
+    )
+    any(e -> _contains_c_lowered_op(Symbolics.value(e)), ex) ||
+        return Symbolics._build_function(
+        target, map(e -> Symbolics.value(e), ex), args...; kwargs...
+    )
+    lowered = map(e -> _c_lowering_substitute(Symbolics.value(e)), ex)
+    src = Symbolics._build_function(target, lowered, args...; kwargs...)
+    src = _expand_c_placeholder(
+        src, "symbolicintegration_c_branch_log", a -> "log(fabs($a))"
+    )
+    src = _expand_c_placeholder(
+        src, "symbolicintegration_c_real_atanh",
+        a -> "atanh(fabs($a) > 1.0 ? 1.0 / ($a) : ($a))"
+    )
+    return src
+end
+
 
 # ===== Global variables
 # symbolic functions
