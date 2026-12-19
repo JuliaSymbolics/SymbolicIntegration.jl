@@ -11,6 +11,7 @@ const INTENTIONAL_EXTENSIONS = (
     SymbolicIntegration.Nemo.QQBarField,
     SymbolicIntegration.SymbolicUtils.promote_shape,
     SymbolicIntegration.SymbolicUtils.promote_symtype,
+    SymbolicIntegration.Symbolics.derivative_rule,
     SymbolicIntegration.Elliptic.E,
     SymbolicIntegration.Elliptic.F,
     SymbolicIntegration.Elliptic.Pi,
