@@ -27,7 +27,8 @@ function load_rules(rules_paths)
             printstyled("Loading: ", path, "\n"; color = :light_black)
         end
 
-        # add rules
+        # Track rule files for precompile invalidation when loading from strings.
+        Base.include_dependency(file)
         Base.include_string(@__MODULE__, read(file, String), file)
         local_file_rules = Base.invokelatest(() -> file_rules) # Use Base.invokelatest to handle world age issues in Julia 1.12+
         append!(RULES, [x[2] for x in local_file_rules])
