@@ -64,6 +64,10 @@ Other floating-point types, including `BigFloat`, are unsupported.
 Integrands with [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
 need exact rational coefficients and exponents.
 
+A bare numeric integrand is not transformed: a finite real constant `c`,
+including a `BigFloat`, integrates to `c * x` with the value of `c` unchanged.
+Unsigned constants are not covered.
+
 ## Configuration Options
 
 ### Constructor
