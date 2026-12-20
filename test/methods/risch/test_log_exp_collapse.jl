@@ -79,3 +79,41 @@ end
         @test isequal(integrate(log(exp(x)) - x, x, method), Symbolics.Num(0))
     end
 end
+
+@testset "[Risch] exact coefficients during log/exp collapse" begin
+    @variables x
+    # 10 times the exact binary value of 0.1 is 1 + 2^-54.
+    integrand = (Int64(1) << 54) * (10.0 * log(exp(0.1 * x)) - x)
+    F = integrate(integrand, x, RischMethod(catch_errors = false))
+    @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+    slope = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+    @test slope(big"-0.5") == big"-0.5"
+    @test slope(big"0.5") == big"0.5"
+end
+
+@testset "[Risch] integer powers of collapsed radicals" begin
+    @variables x
+    radical = exp((1 // 2) * log(4x^2))
+    points = (big"-0.5", big"0.5")
+    for (integrand, expected) in (
+            (exp(3 * log(radical)) - 8x^3, p -> 8abs(p)^3 - 8p^3),
+            (x * radical, p -> 2p * abs(p)),
+        )
+        F = integrate(integrand, x, RischMethod())
+        if SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            @test isequal(SymbolicUtils.arguments(Symbolics.unwrap(F))[1], Symbolics.unwrap(integrand))
+        else
+            slope = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+            for p in points
+                @test slope(p) ≈ expected(p)
+            end
+        end
+    end
+
+    F = integrate(exp(2 * log(radical)), x, RischMethod(catch_errors = false))
+    @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+    slope = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+    for p in points
+        @test slope(p) == 4p^2
+    end
+end
