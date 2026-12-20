@@ -317,6 +317,82 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
+
+function contains_fractional_power(node)
+    iscall(node) || return false
+    op, args = operation(node), arguments(node)
+    if op === (^)
+        is_fractional_exponent(unwrap_const(args[2])) && return true
+    end
+    return op in (+, *, /, ^) && any(contains_fractional_power, args)
+end
+
+function branch_preserving_power(base, exponent)
+    is_fractional_exponent(exponent) && return SymbolicUtils.term(^, base, exponent)
+    n = numerator(exponent)
+    if iscall(base) && operation(base) === (^)
+        radicand, inner_power = arguments(base)
+        p = unwrap_const(inner_power)
+        if is_fractional_exponent(p)
+            combined = big(p) * n
+            # An integer outer power can cancel the root entirely. Leave a
+            # remaining fractional power intact rather than distributing it.
+            isone(denominator(combined)) &&
+                return branch_preserving_power(radicand, numerator(combined))
+        end
+    end
+    contains_fractional_power(base) && return SymbolicUtils.term(^, base, n)
+    return base^n
+end
+
+function preserve_fractional_power_term(T, op, args, metadata)
+    if op === (^)
+        base, power = args
+        p = unwrap_const(power)
+        if p isa Union{Integer, Rational} && (is_fractional_exponent(p) || contains_fractional_power(base))
+            return branch_preserving_power(base, p)
+        end
+    end
+    if op in (+, *, /, ^) && any(contains_fractional_power, args)
+        # Canonical arithmetic can distribute the exponent over the radicand.
+        return SymbolicUtils.term(op, args...)
+    end
+    return maketerm(T, op, args, metadata)
+end
+
+# `log(exp(u)) == u` for real `u` and `exp(c * log(u)) == u^c` for rational `c`.
+# Collapsing them first keeps the tower free of the hidden algebraic
+# dependency that the structure theorems would otherwise reject.
+function collapse_log_exp(node)
+    iscall(node) || return nothing
+    op = operation(node)
+    op === log || op === exp || return nothing
+    arg = only(arguments(node))
+    if op === log
+        if iscall(arg) && operation(arg) === exp && !has_complex_constant(arg)
+            return only(arguments(arg))
+        end
+        return nothing
+    end
+    iscall(arg) && operation(arg) === log && return only(arguments(arg))
+    SymbolicUtils.ismul(arg) || return nothing
+    factors = arguments(arg)
+    length(factors) == 2 || return nothing
+    c, l = factors
+    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log || return nothing
+    c = SymbolicUtils.unwrap_const(c)
+    c isa Union{Integer, Rational} || return nothing
+    return branch_preserving_power(only(arguments(l)), c)
+end
+
+function has_complex_constant(node)
+    SymbolicUtils.isconst(node) && return SymbolicUtils.unwrap_const(node) isa Complex
+    node isa Complex && return true
+    iscall(node) || return false
+    return any(has_complex_constant, arguments(node))
+end
+
 function collect_symbol_names!(
         names::Set{Symbol}, expr, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}()
     )
@@ -812,12 +888,12 @@ end
 
 function linear_radical_change(f, x, extended::Bool = false)
     SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
-        return base^numerator(exponent)
+        return branch_preserving_power(base, exponent)
     end
     f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
@@ -1234,17 +1310,28 @@ function integrate_risch(
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
+        # Collapse can combine coefficients when it rebuilds arithmetic.
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; maketerm = preserve_fractional_power_term)(f)
+        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; maketerm = preserve_fractional_power_term)(exact_f)
+        c = _risch_numeric_constant(collapsed)
+        c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
         p, funs, vars, args = try
-            analyze_expr(exact_f, x)
+            analyze_expr(collapsed, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
-            if result === nothing && iscall(f) && operation(f) in (*, /)
-                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            rewritten = !isequal(collapsed, exact_f)
+            fallback = rewritten ? collapsed : f
+            result = integrate_linear_radicals(fallback, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing
+                # Use the original expression if back-substitution could
+                # distribute a rewritten fractional power.
+                factor_input = rewritten && contains_fractional_power(fallback) ? f : fallback
+                if iscall(factor_input) && operation(factor_input) in (*, /)
+                    result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                end
             end
             if result === nothing
-                result = integrate_full_linear_radicals(f, x; useQQBar)
+                result = integrate_full_linear_radicals(fallback, x; useQQBar)
             end
             result === nothing && rethrow()
             return result

@@ -35,6 +35,14 @@
             "zero of the square-root radicand", x * sqrt(x^2),
             t -> t * abs(t), (-large, -small, 0.0, small, large),
         ),
+        (
+            "log-exp composition in a radical product", 2x * (1 + log(exp(x^2)))^(1 // 2),
+            t -> 2t * sqrt(1 + t^2), (-0.5, 0.5),
+        ),
+        (
+            "log-exp composition in a radical quotient", 2x / (1 + log(exp(x^2)))^(1 // 2),
+            t -> 2t / sqrt(1 + t^2), (-0.5, 0.5),
+        ),
     )
 
     for catch_errors in (true, false), (name, integrand, expected, points) in cases
@@ -53,6 +61,16 @@
                     @test slope isa T && isapprox(slope, expected(t); rtol = 32eps(T), atol = 0)
                 end
             end
+        end
+    end
+
+    @testset "automatic substitution with a log-exp composition" begin
+        result = integrate(2x * (1 + log(exp(x^2)))^(1 // 2), x)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        slope = Symbolics.derivative(result, x)
+        for t in (big"-0.5", big"0.5")
+            actual = Symbolics.value(substitute(slope, Dict(x => t); fold = Val(true)))
+            @test actual ≈ 2t * sqrt(1 + t^2)
         end
     end
 
