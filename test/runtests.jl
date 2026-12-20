@@ -138,6 +138,7 @@ end
             include("methods/risch/test_trig_integrals.jl")
             include("methods/risch/test_log_exp_collapse.jl")
             include("methods/risch/test_commensurate_arguments.jl")
+            include("methods/risch/test_real_harmonic_primitives.jl")
             include("methods/risch/test_atan2.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
