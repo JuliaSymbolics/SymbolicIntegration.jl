@@ -36,3 +36,46 @@ import SymbolicUtils
         end
     end
 end
+
+@testset "[Risch] branch-preserving log/exp collapse" begin
+    @variables x
+    for coefficient in (4, 4.0, 2)
+        radicand = coefficient * x^2
+        radical = exp((1 // 2) * log(radicand))
+        collapsed = SymbolicIntegration.collapse_log_exp(Symbolics.unwrap(radical))
+        @test isequal(
+            collapsed, SymbolicUtils.term(^, Symbolics.unwrap(radicand), 1 // 2)
+        )
+
+        integrand = radical * atan(x, 1)
+        for methods in ((RischMethod(),), ())
+            F = integrate(integrand, x, methods...)
+            if !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                slope = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+                for p in (big"-0.5", big"0.5")
+                    expected = sqrt(BigFloat(coefficient)) * abs(p) * atan(p, one(p))
+                    @test isapprox(slope(p), expected; rtol = big"1e-40")
+                end
+            end
+        end
+    end
+
+    for (integrand, slope) in (
+            (exp((1 // 2) * log(4 * (1 + x))), p -> sqrt(4 * (1 + p))),
+            (exp((2 // 1) * log(x)), p -> p^2),
+        )
+        F = integrate(integrand, x, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+        derivative = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+        @test derivative(0.5) ≈ slope(0.5)
+    end
+end
+
+@testset "[Risch] log/exp collapse to constants" begin
+    @variables x
+    for catch_errors in (true, false)
+        method = RischMethod(; catch_errors)
+        @test isequal(integrate(exp(log(x)) / x, x, method), x)
+        @test isequal(integrate(log(exp(x)) - x, x, method), Symbolics.Num(0))
+    end
+end

@@ -317,6 +317,29 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function contains_fractional_power(node)
+    iscall(node) || return false
+    op, args = operation(node), arguments(node)
+    if op === (^)
+        power = SymbolicUtils.unwrap_const(args[2])
+        power isa Rational && !isone(denominator(power)) && return true
+    end
+    return op in (+, *, /, ^) && any(contains_fractional_power, args)
+end
+
+function preserve_fractional_power_term(T, op, args, metadata)
+    if op in (+, *, /, ^)
+        power = op === (^) ? SymbolicUtils.unwrap_const(args[2]) : nothing
+        fractional = power isa Rational && !isone(denominator(power))
+        if fractional || any(contains_fractional_power, args)
+            # Canonical products and quotients can rebuild a fractional power
+            # by distributing the exponent over the radicand's factors.
+            return SymbolicUtils.term(op, args...)
+        end
+    end
+    return maketerm(T, op, args, metadata)
+end
+
 # `log(exp(u)) == u` for real `u` and `exp(c * log(u)) == u^c` for rational `c`.
 # Collapsing them first keeps the tower free of the hidden algebraic
 # dependency that the structure theorems would otherwise reject.
@@ -339,7 +362,12 @@ function collapse_log_exp(node)
     SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log || return nothing
     c = SymbolicUtils.unwrap_const(c)
     c isa Union{Integer, Rational} || return nothing
-    return only(arguments(l))^c
+    u = only(arguments(l))
+    if c isa Rational && !isone(denominator(c))
+        # Multiplicative simplification can change the real branch of u^c.
+        return SymbolicUtils.term(^, u, c)
+    end
+    return u^numerator(c)
 end
 
 function has_complex_constant(node)
@@ -844,7 +872,7 @@ end
 
 function linear_radical_change(f, x, extended::Bool = false)
     SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
@@ -1263,22 +1291,21 @@ function integrate_risch(
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
         max_radical_residue_degree::Integer = 4
     )
-    c = _risch_numeric_constant(f)
-    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
     return try
-        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp)(f)
-        isequal(collapsed, f) || (f = collapsed)
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient)(f)
+        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; maketerm = preserve_fractional_power_term)(f)
+        c = _risch_numeric_constant(collapsed)
+        c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; maketerm = preserve_fractional_power_term)(collapsed)
         p, funs, vars, args = try
             analyze_expr(exact_f, x)
         catch e
             e isa NotImplementedError || rethrow()
-            result = integrate_linear_radicals(f, x; max_residue_degree = max_radical_residue_degree)
-            if result === nothing && iscall(f) && operation(f) in (*, /)
-                result = integrate_factor_substitution(f, x; max_residue_degree = max_radical_residue_degree)
+            result = integrate_linear_radicals(collapsed, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing && iscall(collapsed) && operation(collapsed) in (*, /)
+                result = integrate_factor_substitution(collapsed, x; max_residue_degree = max_radical_residue_degree)
             end
             if result === nothing
-                result = integrate_full_linear_radicals(f, x; useQQBar)
+                result = integrate_full_linear_radicals(collapsed, x; useQQBar)
             end
             result === nothing && rethrow()
             return result
