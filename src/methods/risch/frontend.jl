@@ -167,6 +167,31 @@ function tan2sincos(f::K, arg::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal
     # variable t representing tan(arg) to a SymbolicUtils expression which is
     # a quotient in which both numerator and denominator are linear combinations
     # of expressions of the form cos(2*j*arg) or sin(2*j*arg) where j is an integer >=0.
+    ps, qs, rs, ss = tan_fourier_coefficients(f)
+
+    arg2 = 2 * arg
+    num = subst_tower(ps[1], vars, h - 1)
+    for j in 2:length(ps)
+        num += subst_tower(ps[j], vars, h - 1) * cos((j - 1) * arg2)
+    end
+    for j in 2:length(qs)
+        num += subst_tower(qs[j], vars, h - 1) * sin((j - 1) * arg2)
+    end
+    den = subst_tower(rs[1], vars, h - 1)
+    for j in 2:length(rs)
+        den += subst_tower(rs[j], vars, h - 1) * cos((j - 1) * arg2)
+    end
+    for j in 2:length(ss)
+        den += subst_tower(ss[j], vars, h - 1) * sin((j - 1) * arg2)
+    end
+    # `/` not `//`: under SymbolicUtils v4 there is no `//` method for two
+    # `BasicSymbolic{SymReal}` operands; `/` produces the same symbolic
+    # rational expression.
+    return num / den
+end
+
+function tan_fourier_coefficients(f::K) where
+    {T <: FieldElement, P <: PolyRingElem{T}, K <: FracElem{P}}
     k = base_ring(base_ring(parent(f)))
     kz, I = polynomial_ring(k, :I)
     kI = generic_residue_field(kz, I^2 + 1)[1]
@@ -195,26 +220,7 @@ function tan2sincos(f::K, arg::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal
     qs = -convolution(bs, cs, -1, output_size = N) + convolution(as, ds, -1, output_size = N)
     rs = convolution(cs, cs, +1, output_size = N) + convolution(ds, ds, +1, output_size = N)
     ss = 2 * convolution(cs, ds, -1)
-
-    arg2 = 2 * arg
-    num = subst_tower(ps[1], vars, h - 1)
-    for j in 2:length(ps)
-        num += subst_tower(ps[j], vars, h - 1) * cos((j - 1) * arg2)
-    end
-    for j in 2:length(qs)
-        num += subst_tower(qs[j], vars, h - 1) * sin((j - 1) * arg2)
-    end
-    den = subst_tower(rs[1], vars, h - 1)
-    for j in 2:length(rs)
-        den += subst_tower(rs[j], vars, h - 1) * cos((j - 1) * arg2)
-    end
-    for j in 2:length(ss)
-        den += subst_tower(ss[j], vars, h - 1) * sin((j - 1) * arg2)
-    end
-    # `/` not `//`: under SymbolicUtils v4 there is no `//` method for two
-    # `BasicSymbolic{SymReal}` operands; `/` produces the same symbolic
-    # rational expression.
-    return num / den
+    return ps, qs, rs, ss
 end
 
 function subst_tower(f::F, vars::Vector, h::Int) where
@@ -295,7 +301,7 @@ function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
         return pole_log_primitive(t.coeff, t.arg, first(subs))
     end
     arg = subst_tower(t.arg, subs)
-    real_logs && t.op === log && (arg = abs(arg))
+    real_logs && t.op === log && SymbolicUtils.symtype(arg) <: Real && (arg = abs(arg))
     return subst_tower(t.coeff, subs) * t.op(arg)
 end
 
@@ -304,6 +310,111 @@ function subst_tower(ts::Vector{Term}, subs::Vector; real_logs::Bool = false)
         return 0
     end
     return sum([subst_tower(t, subs, real_logs) for t in ts])
+end
+
+# p(tan(angle)) * cos(angle)^2 is -cos(2 * angle) for p = t^2 - 1, giving 2, and
+# 1 for p = t^2 + 1, giving `nothing`.
+function tangent_log_multiple(p)
+    t = gen(parent(p))
+    q = divexact(p, leading_coefficient(p))
+    q == t^2 + 1 && return nothing
+    q == t^2 - 1 && return 2
+    throw(NotImplementedError("commensurate tangent logarithm of $p is not supported"))
+end
+
+# Refuses increments of one order that cancel between terms by more than a factor of 16,
+# unless the primitive's `value` at that point is itself that large.
+function check_tangent_increments(increments, value = Nemo.QQ(0))
+    total = abs(sum(increments; init = Nemo.QQ(0)))
+    sum(abs, increments; init = Nemo.QQ(0)) <= 16 * max(total, abs(value)) ||
+        throw(NotImplementedError("commensurate tangent antiderivative has cancelling terms"))
+    return
+end
+
+# The primitive vanishes at angle = 0 term by term: log|cos| is written with `log1p`
+# where |tan| < 1 and cos(2j * angle) - 1 as -2sin(j * angle)^2, so small values are
+# not differences. Elsewhere log|cos| keeps tan^2 from overflowing near poles.
+function subst_tangent_primitive(terms, subs, D)
+    result = zero(first(subs))
+    angle = arguments(subs[2])[1]
+    BD = BaseDerivation(D)
+    isconst_coefficient(c) = isconstant(c, BD)
+    rational(c) = c isa Nemo.QQFieldElem ? c : constantize(c, BD)
+    # Twice the logarithm: halving it in floating point would round a subnormal tan^2,
+    # so the half goes into the exact coefficient.
+    function twice_log_abs_cos(k)
+        u = tan(k * angle)
+        return ifelse(abs(u) < 1, -log1p(u^2), 2 * log(abs(cos(k * angle))))
+    end
+    # Taylor coefficients at θ = 0 of θ and of θ^2.
+    first_order = Nemo.QQFieldElem[]
+    second_order = Nemo.QQFieldElem[]
+    # The values of the harmonic terms and their derivatives at θ = π / 2period,
+    # where `period` is the gcd of the harmonics.
+    chart_values = Nemo.QQFieldElem[]
+    chart_slopes = Nemo.QQFieldElem[]
+    rationals = []
+    chart_residue = zero(constant_field(D))
+    for term in terms
+        iszero(term.arg) && continue
+        if height(parent(term.arg)) < 2
+            throw(NotImplementedError("commensurate tangent antiderivative has a term outside the tangent extension"))
+        elseif term isa IdTerm
+            p, q = numerator(term.arg), denominator(term.arg)
+            all(isconst_coefficient, Iterators.flatten((coefficients(p), coefficients(q)))) ||
+                throw(NotImplementedError("commensurate tangent antiderivative has variable coefficients"))
+            push!(rationals, term.arg)
+        elseif term.op == log
+            p = term.arg
+            all(isconst_coefficient, coefficients(p)) ||
+                throw(NotImplementedError("commensurate tangent logarithm has variable coefficients"))
+            k = tangent_log_multiple(p)
+            if k !== nothing
+                c = subst_tower(term.coeff, subs) * (1 // 2)
+                result += c * twice_log_abs_cos(k)
+                push!(second_order, -k^2 * rational(term.coeff) // 2)
+            end
+            chart_residue += degree(p) * term.coeff
+        else
+            throw(NotImplementedError("commensurate tangent antiderivative may have a branch discontinuity"))
+        end
+    end
+    if !isempty(rationals)
+        f = sum(rationals)
+        p, q = numerator(f), denominator(f)
+        # Only a trigonometric polynomial in the Fourier basis is evaluated stably.
+        degree(p) <= degree(q) &&
+            q == leading_coefficient(q) * (1 + gen(parent(q))^2)^(degree(q) ÷ 2) ||
+            throw(NotImplementedError("commensurate tangent rational term is not supported"))
+        if degree(q) > 0
+            # The denominator of a trigonometric polynomial is the constant rs[1].
+            ps, qs, rs, _ = tan_fourier_coefficients(f)
+            harmonics = [(j, -2 * ps[j + 1] // rs[1], qs[j + 1] // rs[1]) for j in 1:(length(ps) - 1)]
+            filter!(((_, a, b),) -> !iszero(a) || !iszero(b), harmonics)
+            period = reduce(gcd, first.(harmonics); init = 0)
+            for (j, a, b) in harmonics
+                result += subst_tower(a, subs, 1) * sin(j * angle)^2 +
+                    subst_tower(b, subs, 1) * sin(2j * angle)
+                slope = 2j * rational(b)
+                push!(first_order, slope)
+                push!(second_order, j^2 * rational(a))
+                odd = isodd(j ÷ period)
+                odd && push!(chart_values, rational(a))
+                push!(chart_slopes, odd ? -slope : slope)
+            end
+        end
+    end
+    # Cancelling the common cosine powers before substitution removes chart poles.
+    if !iszero(chart_residue)
+        result -= subst_tower(chart_residue, subs) * (1 // 2) * twice_log_abs_cos(1)
+        push!(second_order, rational(chart_residue) // 2)
+    end
+    # Terms that cancel at θ = 0 or θ = π / 2period lose the primitive's digits there.
+    check_tangent_increments(first_order)
+    check_tangent_increments(second_order)
+    check_tangent_increments(chart_values)
+    check_tangent_increments(chart_slopes, sum(chart_values; init = Nemo.QQ(0)))
+    return result
 end
 
 struct UpdatedArgList <: Exception end
@@ -436,8 +547,8 @@ function fresh_tower_symbol!(used_names::Set{Symbol}, start::Int = 1)
     return
 end
 
-function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
-    tanArgs = []
+function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; merged_tangents = Ref(false))
+    tanArgs = (; angles = Any[], merged = merged_tangents)
     expArgs = []
     reserved_names = reserved_symbol_names(f, (x,))
     restart = true
@@ -462,7 +573,7 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
+        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -517,19 +628,20 @@ function analyze_expr(
     elseif op == tan
         # Handle tan function
         a = arguments(f)[1]
-        i = findfirst(x -> is_rational_multiple(a, x), tanArgs)
+        i = findfirst(x -> is_rational_multiple(a, x), tanArgs.angles)
         n = 1
         if i === nothing
-            push!(tanArgs, a)
+            push!(tanArgs.angles, a)
         else
-            n, d = commensurate_order(rational_multiple(a, tanArgs[i]))
+            n, d = commensurate_order(rational_multiple(a, tanArgs.angles[i]))
             if d != 1
-                tanArgs[i] = 1 // d * tanArgs[i]
+                tanArgs.angles[i] = divide_tangent_argument(tanArgs.angles[i], d)
                 throw(UpdatedArgList())
             end
         end
         if n != 1
-            f_new = tan_nx(n, tanArgs[i])
+            tanArgs.merged[] = true
+            f_new = tan_nx(n, tanArgs.angles[i])
             return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
@@ -560,20 +672,20 @@ function analyze_expr(
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sin # transform to half angle format
-        a = arguments(f)[1]
-        f_new = 2 * tan(1 // 2 * a) / (1 + tan(1 // 2 * a)^2)
+        t = tan(divide_tangent_argument(arguments(f)[1], 2))
+        f_new = 2 * t / (1 + t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cos
-        a = arguments(f)[1]
-        f_new = (1 - tan(1 // 2 * a)^2) / (1 + tan(1 // 2 * a)^2)
+        t = tan(divide_tangent_argument(arguments(f)[1], 2))
+        f_new = (1 - t^2) / (1 + t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csc # 1/sin
-        a = arguments(f)[1]
-        f_new = 1 // 2 * (1 + tan(1 // 2 * a)^2) / tan(1 // 2 * a)
+        t = tan(divide_tangent_argument(arguments(f)[1], 2))
+        f_new = 1 // 2 * (1 + t^2) / t
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sec # 1/cos
-        a = arguments(f)[1]
-        f_new = (1 + tan(1 // 2 * a)^2) / (1 - tan(1 // 2 * a)^2)
+        t = tan(divide_tangent_argument(arguments(f)[1], 2))
+        f_new = (1 + t^2) / (1 - t^2)
         return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cot
         a = arguments(f)[1]
@@ -603,7 +715,7 @@ function analyze_expr(
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs::Vector, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -640,6 +752,27 @@ is_rational_multiple(a, b) = try
     true
 catch
     false
+end
+
+function divide_tangent_argument(a, divisor::Integer)
+    coefficient = 1
+    angle = a
+    if SymbolicUtils.ismul(a)
+        factors = arguments(a)
+        scale = SymbolicUtils.unwrap_const(first(factors))
+        if scale isa Union{Integer, Rational}
+            coefficient = scale
+            angle = prod(Iterators.drop(factors, 1))
+        end
+    end
+    # Keep unsigned angles in signed arithmetic when the half-angle formula subtracts terms.
+    quotient = try
+        Rational{Int}(coefficient) // Int(divisor)
+    catch e
+        e isa Union{OverflowError, InexactError} || rethrow()
+        big(coefficient) // big(divisor)
+    end
+    return quotient * angle
 end
 
 function commensurate_order(ratio)
@@ -1332,8 +1465,9 @@ function integrate_risch(
         collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; maketerm = preserve_fractional_power_term)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
+        merged_tangents = Ref(false)
         p, funs, vars, args = try
-            analyze_expr(collapsed, x)
+            analyze_expr(collapsed, x; merged_tangents)
         catch e
             e isa NotImplementedError || rethrow()
             rewritten = !isequal(collapsed, exact_f)
@@ -1370,7 +1504,16 @@ function integrate_risch(
         p = transform_mpoly_to_tower(p_mpoly + Z, gs)
         try
             g, r, ρ = Integrate(p, D)
-            g = subst_tower(g, funs)
+            real_tangent = merged_tangents[] && length(funs) == 2
+            if ρ > 0 && real_tangent && !useQQBar
+                # The renderer handles only trigonometric polynomials and certain logs.
+                try
+                    return subst_tangent_primitive(g, funs, D)
+                catch e
+                    e isa NotImplementedError || rethrow()
+                end
+            end
+            g = subst_tower(g, funs; real_logs = real_tangent)
             if SymbolicUtils.isadd(g)
                 g -= sum(
                     (
