@@ -503,12 +503,11 @@ function analyze_expr(
         if i === nothing
             push!(expArgs, a)
         else
-            n = rational_multiple(a, expArgs[i])
-            if !isone(denominator(n)) # n not an integer
-                expArgs[i] = 1 // denominator(n) * expArgs[i]
+            n, d = commensurate_order(rational_multiple(a, expArgs[i]))
+            if d != 1
+                expArgs[i] = 1 // d * expArgs[i]
                 throw(UpdatedArgList())
             end
-            n = numerator(n)
         end
         if n != 1
             f_new = exp(expArgs[i])^n
@@ -523,12 +522,11 @@ function analyze_expr(
         if i === nothing
             push!(tanArgs, a)
         else
-            n = rational_multiple(a, tanArgs[i])
-            if !isone(denominator(n)) # n not an integer
-                tanArgs[i] = 1 // denominator(n) * tanArgs[i]
+            n, d = commensurate_order(rational_multiple(a, tanArgs[i]))
+            if d != 1
+                tanArgs[i] = 1 // d * tanArgs[i]
                 throw(UpdatedArgList())
             end
-            n = numerator(n)
         end
         if n != 1
             f_new = tan_nx(n, tanArgs[i])
@@ -632,7 +630,7 @@ end
 # end
 
 function rational_multiple(a, b)
-    q = SymbolicUtils.simplify(a / b)
+    q = SymbolicUtils.unwrap_const(SymbolicUtils.simplify(a / b))
     q isa Integer || q isa Rational || error("not a rational multiple")
     return q
 end
@@ -644,19 +642,29 @@ catch
     false
 end
 
-function tan_nx(n::Int, x)
+function commensurate_order(ratio)
+    n, d = numerator(ratio), denominator(ratio)
+    # Check before refinement and on every restart. Tangent multiples expand in
+    # the frontend, and exponential powers become dense in the tower.
+    max_order = 64
+    -max_order <= n <= max_order && 1 <= d <= max_order ||
+        throw(NotImplementedError("commensurate argument order exceeds $max_order"))
+    return Int(n), Int(d)
+end
+
+function tan_nx(n::Integer, x)
     sign_n = sign(n)
     n = abs(n)
     a = zero(x)
     s = +1
     for k in 1:2:n
-        a += s * binomial(n, k) * tan(x)^k
+        a += s * binomial(big(n), k) * tan(x)^k
         s = -s
     end
     b = zero(x)
     s = +1
     for k in 0:2:n
-        b += s * binomial(n, k) * tan(x)^k
+        b += s * binomial(big(n), k) * tan(x)^k
         s = -s
     end
     return sign_n * a / b
