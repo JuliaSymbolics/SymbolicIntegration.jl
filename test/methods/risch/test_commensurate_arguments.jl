@@ -20,7 +20,9 @@ using SymbolicUtils
         exp(2x) / (1 + exp(x)),
         exp(6x) / (1 + exp(4x)),
         exp(x / 2) / (1 + exp(x)),
+        exp(0.1x) / (1 + exp(0.2x)),
         sinh(2x) / cosh(x),
+        cos(0.1x) + cos(0.2x),
         cos(x) * tan(x),
         sin(2x) * sin(x),
         cos(x) * cos(2x),
@@ -41,5 +43,28 @@ using SymbolicUtils
                 @test abs(f(v)) < 1.0e-8
             end
         end
+    end
+end
+
+@testset "[Risch] Commensurate argument expansion bounds" begin
+    @variables x
+    strict = RischMethod(catch_errors = false)
+    default = RischMethod()
+    message = "commensurate argument order exceeds 64"
+
+    @test SymbolicIntegration.commensurate_order(-64 // 63) == (-64, 63)
+    @test_throws message SymbolicIntegration.commensurate_order(typemin(Int))
+    @test_throws message SymbolicIntegration.commensurate_order(1 // 65)
+
+    for integrand in (
+            cos(0.1x) + cos(0.3x),
+            exp(0.1x) + exp(0.3x),
+            cos(x) + cos((100 // 101) * x),
+            exp(x) + exp(x / 65),
+            exp(x) + exp(x / 8) + exp(x / 9),
+            cos(x) + cos(x / 8) + cos(x / 9),
+        )
+        @test_throws message integrate(integrand, x, strict)
+        @test isequal(integrate(integrand, x, default), SymbolicIntegration.∫(integrand, x))
     end
 end

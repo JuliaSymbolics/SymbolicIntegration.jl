@@ -503,12 +503,11 @@ function analyze_expr(
         if i === nothing
             push!(expArgs, a)
         else
-            n = rational_multiple(a, expArgs[i])
-            if !isone(denominator(n)) # n not an integer
-                expArgs[i] = 1 // denominator(n) * expArgs[i]
+            n, d = commensurate_order(rational_multiple(a, expArgs[i]))
+            if d != 1
+                expArgs[i] = 1 // d * expArgs[i]
                 throw(UpdatedArgList())
             end
-            n = numerator(n)
         end
         if n != 1
             f_new = exp(expArgs[i])^n
@@ -523,12 +522,11 @@ function analyze_expr(
         if i === nothing
             push!(tanArgs, a)
         else
-            n = rational_multiple(a, tanArgs[i])
-            if !isone(denominator(n)) # n not an integer
-                tanArgs[i] = 1 // denominator(n) * tanArgs[i]
+            n, d = commensurate_order(rational_multiple(a, tanArgs[i]))
+            if d != 1
+                tanArgs[i] = 1 // d * tanArgs[i]
                 throw(UpdatedArgList())
             end
-            n = numerator(n)
         end
         if n != 1
             f_new = tan_nx(n, tanArgs[i])
@@ -642,6 +640,16 @@ is_rational_multiple(a, b) = try
     true
 catch
     false
+end
+
+function commensurate_order(ratio)
+    n, d = numerator(ratio), denominator(ratio)
+    # Check before refinement and on every restart. Tangent multiples expand in
+    # the frontend, and exponential powers become dense in the tower.
+    max_order = 64
+    -max_order <= n <= max_order && 1 <= d <= max_order ||
+        throw(NotImplementedError("commensurate argument order exceeds $max_order"))
+    return Int(n), Int(d)
 end
 
 function tan_nx(n::Integer, x)

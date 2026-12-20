@@ -272,6 +272,13 @@ integrate(cos(x), x)            # Transformed to exponential form
 integrate(tan(x), x)            # Uses differential field extension
 ```
 
+When exponential or trigonometric arguments are rational multiples, Risch can
+represent them with a shared generator. The numerator and denominator of each
+reduced ratio must have magnitude at most 64, including after a generator is
+refined. A larger order leaves the integral unevaluated with `catch_errors=true`
+and raises `NotImplementedError` in strict mode. Risch uses the exact binary
+values of floating-point coefficients when computing these ratios.
+
 `RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
 which jumps at zero. Antiderivatives involving `acot` are valid on intervals
 where its argument does not cross zero; integration constants can be chosen
