@@ -1322,11 +1322,13 @@ function integrate_risch(
             rewritten = !isequal(collapsed, exact_f)
             fallback = rewritten ? collapsed : f
             result = integrate_linear_radicals(fallback, x; max_residue_degree = max_radical_residue_degree)
-            # Derivative-factor substitution can distribute a fractional power
-            # when it substitutes the radicand back into the primitive.
-            if result === nothing && iscall(fallback) && operation(fallback) in (*, /) &&
-                    !(rewritten && contains_fractional_power(fallback))
-                result = integrate_factor_substitution(fallback, x; max_residue_degree = max_radical_residue_degree)
+            if result === nothing
+                # Use the original expression if back-substitution could
+                # distribute a rewritten fractional power.
+                factor_input = rewritten && contains_fractional_power(fallback) ? f : fallback
+                if iscall(factor_input) && operation(factor_input) in (*, /)
+                    result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                end
             end
             if result === nothing
                 result = integrate_full_linear_radicals(fallback, x; useQQBar)
