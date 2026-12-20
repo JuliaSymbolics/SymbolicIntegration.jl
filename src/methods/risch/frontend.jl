@@ -851,7 +851,7 @@ end
 
 struct AlgebraicNumbersInvolved <: Exception end
 
-function collect_radicals!(radicals, f, x, extended::Bool = false)
+function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     f = unwrap_const(f)
     f isa Union{Integer, Rational} && return isfinite(f)
     isequal(f, x) && return true
@@ -859,16 +859,16 @@ function collect_radicals!(radicals, f, x, extended::Bool = false)
     iscall(f) || return false
     op, args = operation(f), arguments(f)
     if extended && op === cos
-        return collect_radicals!(radicals, only(args), x, extended)
+        return collect_radicals!(radicals, only(args), x, extended, transcendental)
     end
     if op in (+, *, /)
-        return all(arg -> collect_radicals!(radicals, arg, x, extended), args)
+        return all(arg -> collect_radicals!(radicals, arg, x, extended, transcendental), args)
     end
     exponent = if op === (^)
         value = unwrap_const(args[2])
         if value isa Integer
             extended && !(0 <= value <= 6) && return false
-            return collect_radicals!(radicals, args[1], x, extended)
+            return collect_radicals!(radicals, args[1], x, extended, transcendental)
         end
         value
     elseif op === sqrt
@@ -876,17 +876,18 @@ function collect_radicals!(radicals, f, x, extended::Bool = false)
     elseif op === cbrt
         1 // 3
     else
-        return false
+        return transcendental && op in (exp, log, sin, cos, atan) && length(args) == 1 &&
+            collect_radicals!(radicals, only(args), x, extended, true)
     end
     radicals === nothing && return false
     exponent isa Rational && isfinite(exponent) || return false
     base = args[1]
-    collect_radicals!(nothing, base, x, extended) || return false
+    collect_radicals!(nothing, base, x, extended, false) || return false
     radicals[f] = (base, exponent)
     return true
 end
 
-function linear_radical_change(f, x, extended::Bool = false)
+function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
     SymbolicUtils.issym(x) || return nothing
     normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
@@ -897,7 +898,7 @@ function linear_radical_change(f, x, extended::Bool = false)
     end
     f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
-    collect_radicals!(radicals, f, x, extended) && !isempty(radicals) || return nothing
+    collect_radicals!(radicals, f, x, extended, transcendental) && !isempty(radicals) || return nothing
     radicand, _ = first(values(radicals))
     affine = Symbolics.linear_expansion(radicand, x)
     slope, intercept, linear = affine
@@ -947,6 +948,14 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer)
     rational = transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
+end
+
+function integrate_transcendental_linear_radicals(f, x; useQQBar)
+    change = linear_radical_change(f, x; transcendental = true)
+    change === nothing && return nothing
+    integral = integrate_risch(change.transformed, x; useQQBar)
+    contains_int(integral) && return nothing
+    return substitute(integral, Dict(x => change.root); fold = Val(false))
 end
 
 function integrate_radical_polynomial(f, x)
@@ -1332,6 +1341,9 @@ function integrate_risch(
             end
             if result === nothing
                 result = integrate_full_linear_radicals(fallback, x; useQQBar)
+            end
+            if result === nothing
+                result = integrate_transcendental_linear_radicals(f, x; useQQBar)
             end
             result === nothing && rethrow()
             return result
