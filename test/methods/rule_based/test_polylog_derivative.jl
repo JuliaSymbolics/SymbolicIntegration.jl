@@ -15,6 +15,32 @@ has_differential(expr) = any_call(op -> op isa Differential, expr)
 has_reli(expr) = any_call(op -> op === PolyLog.reli, expr)
 has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_primitive, expr)
 
+function euler_derivative_reference(order, t, a, rate, weighted)
+    tb, ab, rb = BigFloat(t), BigFloat(a), BigFloat(rate)
+    scale = inv(ab)
+    if iszero(tb)
+        order == 2 && return (weighted ? scale : -scale) / 2
+        order == 3 && return scale * rb / 6
+    end
+    f(x) = begin
+        ux = rb * x
+        v = x / (ab * expm1(ux))
+        weighted ? v * exp(ux) : v
+    end
+    fp(x) = begin
+        ux = rb * x
+        em = expm1(ux)
+        eu = exp(ux)
+        base = (em - x * rb * eu) / (ab * em^2)
+        weighted ? base * eu + f(x) * rb : base
+    end
+    if order == 2
+        return fp(tb)
+    end
+    h = BigFloat(10)^(-20)
+    return (fp(tb + h) - fp(tb - h)) / (2h)
+end
+
 @testset "PolyLog.reli symbolic derivatives" begin
     @variables x a k
     method = RuleBasedMethod()
@@ -33,12 +59,20 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
         for t in (-1.5, -0.7, 0.7, 1.5)
             @test dF(t) ≈ t / (-expm1(-t)) rtol = 1.0e-12
         end
+        for t in (-700.0, -710.0)
+            ref = setprecision(BigFloat, 256) do
+                tb = BigFloat(t)
+                tb * exp(tb) / expm1(tb)
+            end
+            @test dF(t) > 0
+            @test dF(t) ≈ Float64(ref) rtol = 1.0e-12
+        end
     end
 
     @testset "RuleBased integrals with dilogarithmic antiderivatives" begin
         cases = (
             (log(x) / (1 + x), has_reli, t -> log(t) / (1 + t), (0.3, 0.7, 2.5)),
-            (x / (exp(x) - 1), has_euler, t -> t / expm1(t), (-0.6, 0.7)),
+            (x / (exp(x) - 1), has_euler, t -> t / expm1(t), (-0.6, 0.7, 700.0, 710.0)),
             (x / (exp(x) + 1), has_reli, t -> t / (exp(t) + 1), (-0.6, 0.7)),
             (x * exp(x) / (2exp(x) - 1), has_reli, t -> t / (2 - exp(-t)), (-1.5, 0.7)),
             (atanh(x) / x, has_reli, t -> atanh(t) / t, (-0.5, 0.5)),
@@ -54,7 +88,16 @@ has_euler(expr) = any_call(op -> op === SymbolicIntegration.removable_euler_prim
             )
             dF = Symbolics.build_function(D, x; expression = Val(false))
             for t in points
-                @test dF(t) ≈ reference(t) rtol = 1.0e-12
+                if abs(t) >= 700
+                    ref = setprecision(BigFloat, 256) do
+                        tb = BigFloat(t)
+                        tb / expm1(tb)
+                    end
+                    @test dF(t) > 0
+                    @test dF(t) ≈ Float64(ref) rtol = 1.0e-12
+                else
+                    @test dF(t) ≈ reference(t) rtol = 1.0e-12
+                end
             end
         end
     end
@@ -144,11 +187,14 @@ end
         F = integrate((weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a), x, method)
         D = Symbolics.derivative(F, x)
         D2 = Symbolics.derivative(D, x)
+        D3 = Symbolics.derivative(D2, x)
         @test has_euler(F)
         @test !has_differential(D)
         @test !has_differential(D2)
-        @test !has_differential(Symbolics.derivative(D2, x))
-        dF, d2F = (Symbolics.build_function(e, x, a, k; expression = Val(false)) for e in (D, D2))
+        @test !has_differential(D3)
+        dF, d2F, d3F = (
+            Symbolics.build_function(e, x, a, k; expression = Val(false)) for e in (D, D2, D3)
+        )
         for rate in (2, -2, UInt(2), 3 // 7, 2.5f0)
             r = Float64(rate)
             integrand(t) = t / (3 * expm1(r * t)) * (weighted ? exp(r * t) : 1)
@@ -156,6 +202,18 @@ end
             for t in (-0.6, 0.7)
                 @test dF(t, 3, rate) ≈ integrand(t) rtol = 1.0e-12
                 @test d2F(t, 3, rate) ≈ (integrand(t + h) - integrand(t - h)) / (2h) rtol = 1.0e-8
+            end
+            @test d2F(0.0, 3, rate) ≈ (weighted ? 1 : -1) / 6
+            @test d3F(0.0, 3, rate) ≈ r / 18
+            for t in (0.0, 1.0e-17, -1.0e-17, 1.0e-9, -1.0e-9, 1.0e-8, -1.0e-8)
+                ref2, ref3 = setprecision(BigFloat, 256) do
+                    euler_derivative_reference(2, t, 3, rate, weighted),
+                        euler_derivative_reference(3, t, 3, rate, weighted)
+                end
+                @test isfinite(d2F(t, 3, rate))
+                @test isfinite(d3F(t, 3, rate))
+                @test d2F(t, 3, rate) ≈ Float64(ref2) rtol = 1.0e-12 atol = 1.0e-14
+                @test d3F(t, 3, rate) ≈ Float64(ref3) rtol = 1.0e-12 atol = 1.0e-14
             end
         end
     end

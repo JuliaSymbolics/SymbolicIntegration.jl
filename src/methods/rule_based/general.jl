@@ -112,22 +112,110 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
 
+function euler_mul_exp_neg(x, u)
+    iszero(x) && return zero(x) * zero(u)
+    return copysign(exp(log(abs(x)) - u), x)
+end
+
+function euler_div_expm1(numer, u)
+    u > zero(u) && return -euler_mul_exp_neg(numer, u) / expm1(-u)
+    return numer / expm1(u)
+end
+
 function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
     u = (weighted ? -rate : rate) * x
     iszero(u) && return scale / rate
-    return x / (weighted ? -expm1(u) : expm1(u)) * scale
+    q = euler_div_expm1(x, u)
+    return (weighted ? -q : q) * scale
 end
 @register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
+
+function euler_bernoulli_numbers(m, ::Type{T}) where {T <: AbstractFloat}
+    B = Vector{T}(undef, m + 1)
+    B[1] = one(T)
+    m == 0 && return B
+    B[2] = -one(T) / 2
+    for n in 2:m
+        if isodd(n)
+            B[n + 1] = zero(T)
+            continue
+        end
+        s = zero(T)
+        c = one(T)
+        np1 = n + 1
+        for k in 0:(n - 1)
+            s += c * B[k + 1]
+            c *= T(np1 - k) / T(k + 1)
+        end
+        B[n + 1] = -s / T(np1)
+    end
+    return B
+end
+
+function euler_bernoulli_series_derivative(order, t)
+    T = typeof(t)
+    iszero(t) && return euler_bernoulli_numbers(order, T)[order + 1]
+    maxn = max(32, precision(T) ÷ 2)
+    B = euler_bernoulli_numbers(order + maxn, T)
+    s = B[order + 1]
+    pow = one(T)
+    fact = one(T)
+    for n in 1:maxn
+        pow *= t
+        fact *= n
+        term = B[n + order + 1] * pow / fact
+        s_new = s + term
+        s_new == s && n > order + 4 && return s
+        s = s_new
+    end
+    return s
+end
+
+function euler_bernoulli_derivative(order, t)
+    abs(t) <= one(t) / 2 && return euler_bernoulli_series_derivative(order, t)
+    ds = Vector{typeof(t)}(undef, order + 1)
+    ds[1] = euler_div_expm1(t, t)
+    r = t > zero(t) ? inv(-expm1(-t)) : exp(t) / expm1(t)
+    order == 0 && return ds[1]
+    ds[2] = ds[1] * (inv(t) - r)
+    for n in 2:order
+        s = zero(t)
+        c = oftype(t, n)
+        for k in 1:n
+            s += c * ds[n - k + 1]
+            k < n && (c *= (n - k) / (k + 1))
+        end
+        ds[n + 1] = -r * s
+    end
+    return ds[order + 1]
+end
+
+function removable_euler_integrand_derivative(
+        order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
+    )
+    order == 0 && return removable_euler_integrand(x, rate, weighted, d, b)
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    bp = euler_bernoulli_derivative(order, rate * x)
+    weighted && order == 1 && (bp += one(bp))
+    return scale * rate^(order - 1) * bp
+end
+@register_symbolic removable_euler_integrand_derivative(
+    order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
+)
 
 @register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 begin
     removable_euler_integrand(x, rate, SymbolicUtils.unwrap_const(weighted), d, b)
 end
-# Written with the integrand itself so that no parameter arithmetic happens symbolically.
 @register_derivative removable_euler_integrand(x, rate, weighted, d, b) 1 begin
-    w = SymbolicUtils.unwrap_const(weighted)
-    removable_euler_integrand(x, rate, w, d, b) *
-        (1 - removable_euler_integrand(x, rate, !w, rate, 1)) / x
+    removable_euler_integrand_derivative(
+        1, x, rate, SymbolicUtils.unwrap_const(weighted), d, b
+    )
+end
+@register_derivative removable_euler_integrand_derivative(order, x, rate, weighted, d, b) 2 begin
+    removable_euler_integrand_derivative(
+        SymbolicUtils.unwrap_const(order) + 1, x, rate, weighted, d, b
+    )
 end
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
