@@ -592,3 +592,44 @@ end
         @test ForwardDiff.derivative(f, 0.5) ≈ (Float64(π) + 2c * 0.5) / (c + π * 0.5 + c * 0.5^2)
     end
 end
+
+@testset "Rounded quadratic stationary points" begin
+    @variables x
+    a = -2.4674011002723404
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 2x) / (a + π * x - x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        for point in (d / 2, nextfloat(d / 2))
+            dual = f(ForwardDiff.Dual(point, 1.0))
+            reference = setprecision(BigFloat, 512) do
+                A, B, D, X = BigFloat.((a, π, d, point))
+                (D - 2X) / (A + B * X - X^2)
+            end
+            @test isapprox(ForwardDiff.value(dual), f(point); rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], reference; rtol = 1.0e-8, atol = 1.0e-12)
+        end
+        F = integrate((d - 6x) / (-3 + π * x - 3x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        root = Rational{BigInt}(d) / 6
+        slope = df(root)
+        @test slope isa BigFloat
+        @test iszero(slope)
+        nearby = root + 1 // big(10)^20
+        reference = setprecision(BigFloat, 512) do
+            B, D, X = BigFloat.((π, d, nearby))
+            (D - 6X) / (-3 + B * X - 3X^2)
+        end
+        @test isfinite(df(nearby))
+        @test isapprox(df(nearby), reference; rtol = big"1e-30")
+    end
+end
+
+@testset "Rounded quadratic zero enclosures" begin
+    R = SymbolicIntegration.Nemo.ArbField(256; cached = false)
+    small = R("0 +/- 1e-330")
+    wide = R("0 +/- 1e-320")
+    @test SymbolicIntegration.quadratic_ball_accurate(small, Float64, 53)
+    @test !SymbolicIntegration.quadratic_ball_accurate(wide, Float64, 53)
+    @test !SymbolicIntegration.quadratic_ball_accurate(small, BigFloat, 256)
+end

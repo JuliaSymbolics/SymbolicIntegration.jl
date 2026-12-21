@@ -1226,9 +1226,12 @@ end
 function evaluate_rounded_quadratic(order, a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
     isfinite(x) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
     T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(d), typeof(e))
+    exact_numerator = x isa Real && order > 0 ?
+        Rational{BigInt}(d) + Rational{BigInt}(e) * Rational{BigInt}(x) : nothing
+    order == 1 && !isnothing(exact_numerator) && iszero(exact_numerator) && return zero(T)
     target = precision(T)
     p = target + 32
-    while true
+    for _ in 1:8
         R = Nemo.ArbField(p; cached = false)
         point = if x isa Complex
             C = Nemo.AcbField(p; cached = false)
@@ -1239,23 +1242,32 @@ function evaluate_rounded_quadratic(order, a, b, c, d, e, x::Union{QuadraticExac
         value = rounded_quadratic_order_value(
             order, quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
             quadratic_exact_ball(R, c), quadratic_exact_ball(R, d),
-            quadratic_exact_ball(R, e), point
+            quadratic_exact_ball(R, e), point,
+            isnothing(exact_numerator) ? nothing : quadratic_exact_ball(R, exact_numerator)
         )
         parts = value isa Nemo.AcbFieldElem ? (real(value), imag(value)) : (value,)
-        if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, parts)
+        if all(v -> quadratic_ball_accurate(v, T, target), parts)
             rounded = map(v -> T === BigFloat ? BigFloat(v) : T(Float64(v)), parts)
             return x isa Complex ? complex(rounded...) : only(rounded)
         end
         p *= 2
     end
-    return
+    error("rounded quadratic evaluation did not converge")
 end
 
-function rounded_quadratic_order_value(order, a, b, c, d, e, x)
+function quadratic_ball_accurate(v, T, target)
+    isfinite(v) || return false
+    Nemo.accuracy_bits(v) >= target + 16 && return true
+    iszero(v) && return true
+    T === BigFloat && return false
+    return iszero(T(BigFloat(v, RoundDown))) && iszero(T(BigFloat(v, RoundUp)))
+end
+
+function rounded_quadratic_order_value(order, a, b, c, d, e, x, numerator = nothing)
     order == 0 && return rounded_quadratic_value(a, b, c, d, e, x)
     q = (c * x + b) * x + a
     ratio = (b + 2 * c * x) / q
-    slope = (d + e * x) / q
+    slope = (isnothing(numerator) ? d + e * x : numerator) / q
     order == 1 && return slope
     previous, current = slope, e / q - ratio * slope
     c_over_q = c / q
@@ -1270,7 +1282,7 @@ function rounded_quadratic_generic(order, a, b, c, d, e, x)
     target = max(precision(BigFloat), (v isa BigFloat ? precision(v) : 0 for v in (a, c, d, e))...)
     p = max(256, target + 32)
     coefficients = nothing
-    while true
+    for _ in 1:8
         R = Nemo.ArbField(p; cached = false)
         A, B, C, D, E = quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
             quadratic_exact_ball(R, c), quadratic_exact_ball(R, d), quadratic_exact_ball(R, e)
@@ -1279,18 +1291,25 @@ function rounded_quadratic_generic(order, a, b, c, d, e, x)
         discriminant = 4A * C - B^2
         if discriminant > 0
             root = sqrt(discriminant)
-            values = (A, B, C, D, E, scale, residual, root)
+            center = -B / (2C)
+            anchor = Float64(center)
+            isfinite(anchor) || (anchor = BigFloat(center))
+            offset = center - quadratic_exact_ball(R, anchor)
+            height = A - B^2 / (4C)
+            values = (A, B, C, D, E, scale, residual, root, offset, height)
             if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, values)
-                coefficients = map(v -> T(BigFloat(v)), values)
+                coefficients = (T(anchor), map(v -> T(BigFloat(v)), values)...)
                 break
             end
         end
         p *= 2
     end
-    A, B, C, D, E, scale, residual, root = coefficients
+    isnothing(coefficients) && error("rounded quadratic coefficients did not converge")
+    anchor, A, B, C, D, E, scale, residual, root, offset, height = coefficients
     order != 0 && return rounded_quadratic_order_value(order, A, B, C, D, E, x)
-    q = (C * x + B) * x + A
-    return scale * log(-q) + residual * (2 / root) * atan((2C * x + B) / root)
+    shifted = (x - anchor) - offset
+    q = C * shifted^2 + height
+    return scale * log(-q) + residual * (2 / root) * atan(2C * shifted / root)
 end
 
 evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
