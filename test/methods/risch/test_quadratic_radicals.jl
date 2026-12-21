@@ -455,6 +455,64 @@ end
     end
 end
 
+@testset "Declined quadratic fallback runs once" begin
+    active_project = Base.active_project()
+    project_root = active_project === nothing ? dirname(dirname(dirname(@__DIR__))) : dirname(active_project)
+    child_code = """
+    using SymbolicIntegration, Symbolics
+    @variables x
+    calls = Ref(0)
+    function SymbolicIntegration.integrate_quadratic_radicals(
+            f::SymbolicUtils.BasicSymbolic, variable::SymbolicUtils.BasicSymbolic;
+            max_residue_degree::Integer
+        )
+        calls[] += 1
+        return invoke(
+            SymbolicIntegration.integrate_quadratic_radicals, Tuple{Any, Any},
+            f, variable; max_residue_degree
+        )
+    end
+    integrand = inv((x + sqrt(x^2 + 1))^4 + 1 // big(10)^16)
+    result = integrate(integrand, x, RischMethod())
+    println("DEFAULT_CALLS=", calls[])
+    println("DEFAULT_DECLINED=", SymbolicIntegration.contains_int(Symbolics.unwrap(result)))
+    calls[] = 0
+    strict_threw = Ref(false)
+    try
+        integrate(integrand, x, RischMethod(catch_errors = false))
+    catch err
+        strict_threw[] = err isa SymbolicIntegration.NotImplementedError
+    end
+    println("STRICT_CALLS=", calls[])
+    println("STRICT_THREW=", strict_threw[])
+    """
+    mktempdir() do dir
+        script = joinpath(dir, "child.jl")
+        write(script, child_code)
+        out_path = joinpath(dir, "stdout.txt")
+        err_path = joinpath(dir, "stderr.txt")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(project_root) $(script)`
+        out_io = open(out_path, "w")
+        err_io = open(err_path, "w")
+        proc = run(pipeline(cmd; stdout = out_io, stderr = err_io); wait = false)
+        close(out_io)
+        close(err_io)
+        timedwait(() -> process_exited(proc), 180.0; pollint = 0.5)
+        timed_out = !process_exited(proc)
+        if timed_out
+            kill(proc)
+            wait(proc)
+        end
+        output = read(out_path, String)
+        @test !timed_out
+        @test success(proc)
+        @test occursin("DEFAULT_CALLS=1", output)
+        @test occursin("DEFAULT_DECLINED=true", output)
+        @test occursin("STRICT_CALLS=1", output)
+        @test occursin("STRICT_THREW=true", output)
+    end
+end
+
 @testset "Euler rational terms at repeated poles" begin
     @variables x s
     value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))

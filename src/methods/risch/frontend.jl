@@ -1982,9 +1982,6 @@ function integrate_risch(
             if result === nothing
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
-            if result === nothing
-                result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
-            end
             result === nothing && rethrow()
             return result
         end
