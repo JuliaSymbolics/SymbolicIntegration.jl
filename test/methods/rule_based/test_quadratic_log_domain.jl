@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using ForwardDiff
 using SymbolicUtils: @syms
 
 @testset "Quadratic logarithm domain" begin
@@ -542,4 +543,52 @@ end
     @test SymbolicIntegration.rule3(rule, log(abs(1 + z * x)), x) === nothing
     marked = SymbolicIntegration.SymbolicUtils.setmetadata(u, SymbolicIntegration.ComplexSubstitution, (x, x, im * x))
     @test SymbolicIntegration.rule3(rule, log(abs(1 + marked)), marked) === nothing
+end
+
+@testset "Rounded quadratic compiled derivatives" begin
+    @variables x
+    a = -2.4674011002723404
+    point = Float64(π) / 2 + 1.0e-8
+    reference = setprecision(BigFloat, 512) do
+        A, B, D, X = BigFloat.((a, π, Float64(π), point))
+        (D - 2X) / (A + B * X - X^2)
+    end
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) - 2x) / (a + π * x - x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        @test isapprox(df(point), reference; rtol = 1.0e-8)
+        D = Differential(x)
+        dF = Symbolics.expand_derivatives(D(F))
+        ddF = Symbolics.expand_derivatives(D(dF))
+        dddF = Symbolics.expand_derivatives(D(ddF))
+        refs = setprecision(BigFloat, 512) do
+            A, B, N, X = BigFloat.((a, π, Float64(π), 0.5))
+            q = A + B * X - X^2
+            n = N - 2X
+            qp = B - 2X
+            (-2 / q - n * qp / q^2, 4qp / q^2 + 2n / q^2 + 2n * qp^2 / q^3)
+        end
+        for (expr, ref) in zip((ddF, dddF), refs)
+            derivative = Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+            @test isapprox(derivative(0.5), ref; rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "Rounded quadratic integer coefficients" begin
+    @variables x
+    c = -(Int64(1) << 31)
+    ref = setprecision(BigFloat, 512) do
+        A, B, D, X = BigFloat.((c, π, Float64(π), π))
+        scale = one(A)
+        root = sqrt(4A^2 - B^2)
+        scale * log(-(A + B * X + A * X^2)) + (D - B) * (2 / root) * atan((2A * X + B) / root)
+    end
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) + 2c * x) / (c + π * x + c * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        @test isfinite(f(π))
+        @test isapprox(f(π), ref; rtol = 1.0e-12)
+        @test ForwardDiff.derivative(f, 0.5) ≈ (Float64(π) + 2c * 0.5) / (c + π * 0.5 + c * 0.5^2)
+    end
 end

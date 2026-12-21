@@ -1223,8 +1223,8 @@ function rounded_quadratic_value(a, b, c, d, e, x)
     return scale * log(-q) + residual * (2 / root) * atan((2 * c * x + b) / root)
 end
 
-function evaluate_rounded_quadratic(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
-    isfinite(x) || return rounded_quadratic_value(a, b, c, d, e, x)
+function evaluate_rounded_quadratic(order, a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
+    isfinite(x) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
     T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(d), typeof(e))
     target = precision(T)
     p = target + 32
@@ -1236,8 +1236,8 @@ function evaluate_rounded_quadratic(a, b, c, d, e, x::Union{QuadraticExactReal, 
         else
             quadratic_exact_ball(R, x)
         end
-        value = rounded_quadratic_value(
-            quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+        value = rounded_quadratic_order_value(
+            order, quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
             quadratic_exact_ball(R, c), quadratic_exact_ball(R, d),
             quadratic_exact_ball(R, e), point
         )
@@ -1251,10 +1251,55 @@ function evaluate_rounded_quadratic(a, b, c, d, e, x::Union{QuadraticExactReal, 
     return
 end
 
-evaluate_rounded_quadratic(a, b, c, d, e, x) = rounded_quadratic_value(a, b, c, d, e, x)
-rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(a, b, c, d, e, x)
+function rounded_quadratic_order_value(order, a, b, c, d, e, x)
+    order == 0 && return rounded_quadratic_value(a, b, c, d, e, x)
+    q = (c * x + b) * x + a
+    ratio = (b + 2 * c * x) / q
+    slope = (d + e * x) / q
+    order == 1 && return slope
+    previous, current = slope, e / q - ratio * slope
+    c_over_q = c / q
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return current
+end
+
+function rounded_quadratic_generic(order, a, b, c, d, e, x)
+    T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
+    target = max(precision(BigFloat), (v isa BigFloat ? precision(v) : 0 for v in (a, c, d, e))...)
+    p = max(256, target + 32)
+    coefficients = nothing
+    while true
+        R = Nemo.ArbField(p; cached = false)
+        A, B, C, D, E = quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d), quadratic_exact_ball(R, e)
+        scale = E / (2C)
+        residual = D - scale * B
+        discriminant = 4A * C - B^2
+        if discriminant > 0
+            root = sqrt(discriminant)
+            values = (A, B, C, D, E, scale, residual, root)
+            if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, values)
+                coefficients = map(v -> T(BigFloat(v)), values)
+                break
+            end
+        end
+        p *= 2
+    end
+    A, B, C, D, E, scale, residual, root = coefficients
+    order != 0 && return rounded_quadratic_order_value(order, A, B, C, D, E, x)
+    q = (C * x + B) * x + A
+    return scale * log(-q) + residual * (2 / root) * atan((2C * x + B) / root)
+end
+
+evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
+rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(0, a, b, c, d, e, x)
+rounded_quadratic_derivative(a, b, c, d, e, x, order) = evaluate_rounded_quadratic(order, a, b, c, d, e, x)
 @register_symbolic rounded_quadratic_primitive(a, b, c, d, e, x)
-Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 (d + e * x) / (a + b * x + c * x^2)
+@register_symbolic rounded_quadratic_derivative(a, b, c, d, e, x, order)
+Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
+Symbolics.@register_derivative rounded_quadratic_derivative(a, b, c, d, e, x, order) 6 rounded_quadratic_derivative(a, b, c, d, e, x, order + 1)
 
 function quadratic_log_value(order, a, b, c, e, x)
     s = (c * x + b) * x
