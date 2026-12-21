@@ -80,6 +80,16 @@ end
     end
 end
 
+@testset "[Risch] log/exp collapse inside Differential" begin
+    @variables x t u(t)
+    D = Differential(t)
+    integrand = 1 / (1 + x^2) + D(log(exp(u))) - D(u)
+    for catch_errors in (true, false)
+        result = integrate(integrand, x, RischMethod(; catch_errors))
+        @test isequal(result, atan(x))
+    end
+end
+
 @testset "[Risch] exact coefficients during log/exp collapse" begin
     @variables x
     # 10 times the exact binary value of 0.1 is 1 + 2^-54.

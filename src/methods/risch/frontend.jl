@@ -1181,7 +1181,14 @@ function integrate_radical_polynomial(f, x)
 end
 
 function integrate_full_linear_radicals(f, x; useQQBar)
-    SymbolicUtils.issym(x) || return nothing
+    if !SymbolicUtils.issym(x)
+        iscall(x) && operation(x) === getindex && iscall(f) && operation(f) === cos || return nothing
+        coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:radical); type = Real)
+        scalar_integrand = substitute(f, Dict(x => coordinate); fold = Val(false))
+        result = integrate_full_linear_radicals(scalar_integrand, coordinate; useQQBar)
+        result === nothing && return nothing
+        return substitute(result, Dict(coordinate => x); fold = Val(false))
+    end
     change = linear_radical_change(f, x, true)
     change === nothing && return nothing
     (; original, transformed, radicand, root, slope, intercept, radicals) = change
@@ -1608,7 +1615,8 @@ function integrate_risch(
         max_radical_residue_degree::Integer = 4
     )
     c = _risch_numeric_constant(f)
-    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
+    scalar_x = SymbolicUtils.issym(x)
+    c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
     _is_risch_symbolic_constant(f, x) && return f * x
     return try
         is_risch_variable(x) ||
@@ -1620,10 +1628,13 @@ function integrate_risch(
             exact_float_coefficient; filter = node -> !is_opaque_risch_atom(node), maketerm = preserve_fractional_power_term
         )(f)
         collapsed = SymbolicUtils.Rewriters.Postwalk(
-            collapse_log_exp; filter = node -> !is_opaque_risch_atom(node), maketerm = preserve_fractional_power_term
+            collapse_log_exp;
+            filter = node -> !is_opaque_risch_atom(node) ||
+                (scalar_x && iscall(node) && operation(node) isa Symbolics.Differential),
+            maketerm = preserve_fractional_power_term
         )(exact_f)
         c = _risch_numeric_constant(collapsed)
-        c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
+        c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
         p, funs, vars, args = try
             analyze_expr(collapsed, x; merged_tangents)
