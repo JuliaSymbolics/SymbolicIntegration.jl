@@ -24,6 +24,8 @@ import Nemo
         ("nonreal residues", 1 / (1 + (x + sqrt(x^2 + 1) - 2)^2), (-3.0, 0.0, 1.0, 4.0)),
         ("irrational scale with nonreal residues", 1 / (1 + (x + sqrt(2x^2 + 1) - 2)^2), (-3.0, 0.0, 3.0)),
         ("negative half-integer power", (x^2 + 1)^(-3 // 2), (-2.0, -0.5, 0.0, 0.5, 2.0)),
+        ("perfect square across its zero", sqrt(x^2 - 2x + 1), (-4.0, 0.9, 1.0, 1.1, 4.0)),
+        ("perfect square with an inactive pole", 1 / (x + sqrt(x^2 - 2x + 1)), (-4.0, 1 // 2, 1.0, 1.5, 4.0)),
     )
 
     unsupported = (
@@ -60,6 +62,49 @@ import Nemo
             end
         end
     end
+
+    @testset "Repeated complex poles at the matching point" begin
+        setprecision(256) do
+            s = sqrt(x^2 - 2x + 1)
+            integrand(q) = 1 / (x + s) + (q^2 + (x + s - 1)^2)^(-8)
+            f = integrand(1 // 10^6)
+            for meth in ((), (RischMethod(),))
+                @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(f, x, meth...)))
+            end
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+
+            q = 1 // 10
+            A = (big(1) // big(2)^15 - big(1) // big(4)^15) / 30
+            lower = log(BigFloat(5) / 3) / 2 + (1 - 2q^2) * A
+            upper = log(BigFloat(5) / 3) / 2 + A
+            for meth in ((), (RischMethod(),), (RischMethod(catch_errors = false),))
+                F = integrate(integrand(q), x, meth...)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                compiled = Symbolics.build_function(F, x; expression = Val(false))
+                for value in (t -> evaluate(F, t), compiled)
+                    increment = value(big(3)) - value(big(2))
+                    @test lower < increment < upper
+                end
+            end
+        end
+    end
+
+    method = RischMethod(catch_errors = false)
+    @testset "Perfect square at its zero" begin
+        result = integrate(1 / (x + sqrt(x^2 - 2x + 1)), x, method)
+        step = 1 // 10_000
+        @test (evaluate(result, 1) - evaluate(result, 1 - step)) / step ≈ 1
+    end
+
+    s = sqrt(x^2 - 2x + 1)
+    @testset "$reason" for (reason, integrand) in (
+            ("Large branch-matching offset", 1 / (x + s) + (s + 1 // 10^6)^(-16)),
+            ("Unequal one-sided limits at the vertex", 1 / (x + s) + s / (x - 1)),
+        )
+        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x, RischMethod())))
+        @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(integrand, x)))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
+    end
 end
 
 @testset "Quadratic radicand classes" begin
@@ -75,7 +120,7 @@ end
         ("no zero, a > 0, rational scale", x^2 + 2x + 5, (true, true), 0.5),
         ("no zero, a > 0, irrational scale", 2x^2 + 1, (true, true), 0.5),
         ("no zero, a < 0", -x^2 - 1, (false, false), nothing),
-        ("repeated zero, a > 0", x^2 - 2x + 1, (false, false), nothing),
+        ("repeated zero, a > 0", x^2 - 2x + 1, (false, true), 2.0),
         ("repeated zero, a < 0", -x^2 + 2x - 1, (false, false), nothing),
         ("repeated zero, center not a binary float", 9x^2 - 6x + 1, (false, false), nothing),
         ("no zero, binary center, narrow vertex", x^2 - 2x + (1 + 1 // big(10)^300), (true, false), 1.5),
@@ -172,6 +217,7 @@ end
     @testset "Grouped conjugate residues" begin
         cases = (
             ("distinct roots", (1 + x / s) * r(u), BigFloat(3 // 4), -72 // 25),
+            ("repeated root", r(x + sqrt(x^2)), BigFloat(1), -9 // 5),
         )
         for (label, integrand, point, expected) in cases, methods in ((), (RischMethod(),))
             @testset "$label $methods" begin
@@ -188,6 +234,7 @@ end
         widths = (1 // 10^10, 1 // 10^11)
         cases = (
             ("distinct roots", u, 1 + x / s, 2, (0.75, 0.750000003)),
+            ("repeated root", sqrt(x^2), 1, 3, (3.0, 3.000000003)),
         )
         for (label, parameter, jacobian, center, (a, b)) in cases, width in widths
             @testset "$label $width" begin
@@ -219,6 +266,29 @@ end
                 setprecision(512) do
                     point = BigFloat(1)
                     @test isapprox(value_at(derivative(primitive), point), value_at(integrand, point); rtol = 64eps(point))
+                end
+            end
+        end
+    end
+
+    @testset "Repeated-root matching at increased precision" begin
+        for a in (1, 2, 4)
+            @testset "scale squared $a" begin
+                integrand = 1 / (2 + sqrt(a * x^2))
+                primitive = setprecision(256) do
+                    integrate(integrand, x, RischMethod())
+                end
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+                setprecision(512) do
+                    h = BigFloat("1e-100")
+                    scale = sqrt(BigFloat(a))
+                    expected = log1p(scale * h / 2) / scale
+                    at_root = value_at(primitive, zero(h))
+                    @test iszero(at_root)
+                    for side in (-1, 1)
+                        increment = side * (value_at(primitive, side * h) - at_root)
+                        @test isapprox(increment, expected; rtol = big"1e-45")
+                    end
                 end
             end
         end
@@ -263,6 +333,25 @@ end
                     ((parameter(t) - center)^power + width)
                 log_ratio(t) = log1p((parameter(t) - center)^power / width)
                 check_primitive(f, (a, a + step), integrand, (l, r) -> log_ratio(r) - log_ratio(l); rtol = 1.0e-6)
+            end
+        end
+    end
+
+    @testset "Rational terms at repeated roots" begin
+        for (scale, center, width, step, power) in (
+                    (1, 3, 1 // 10^10, 1.0e-6, 2),
+                    (2, 5, 1 // 10^10, 5.0e-6, 2),
+                    (1, 3, 1 // 10^16, 1.0e-4, 4),
+                ), side in (-1, 1)
+            @testset "scale=$scale, power=$power, side=$side" begin
+                q = sqrt(scale^2 * x^2) - center
+                f = power * q^(power - 1) / (q^power + width)^2
+                q_at(t) = scale * abs(t) - center
+                p_at(t) = q_at(t)^power + width
+                integrand(t) = power * q_at(t)^(power - 1) / p_at(t)^2
+                increment(l, r) = (inv(p_at(l)) - inv(p_at(r))) / (side * scale)
+                a = side * center / scale
+                check_primitive(f, minmax(a, a + side * step), integrand, increment; rtol = 1.0e-6)
             end
         end
     end
@@ -339,6 +428,19 @@ end
         end
     end
 
+    @testset "Polynomial numerators over a power of a linear factor" begin
+        for n in (2, 5, 9, 13)
+            @testset "n=$n" begin
+                closed_form(y) = (y^n - y + 1) / (y + 1)^(n + 1)
+                g(y) = ((y + 1) * (n * y^(n - 1) - 1) - (n + 1) * (y^n - y + 1)) / (y + 1)^(n + 2)
+                primitive = integrate(g(sqrt(x^2)), x, RischMethod(catch_errors = false))
+                @test iszero(count_calls(SymbolicIntegration.algebraic_root_value, Symbolics.unwrap(primitive)))
+                increment(a, b) = sign(b) * (closed_form(abs(b)) - closed_form(abs(a)))
+                check_primitive(primitive, t -> g(abs(t)), ((-1.5, -0.5), (0.5, 1.5)), increment)
+            end
+        end
+    end
+
     @testset "Residue degree limit" begin
         f = 1 / (1 + (x + sqrt(x^2 + 1) - 2)^2)
         @test !SymbolicIntegration.contains_int(
@@ -353,13 +455,76 @@ end
     end
 end
 
+@testset "Declined quadratic fallback runs once" begin
+    active_project = Base.active_project()
+    project_root = active_project === nothing ? dirname(dirname(dirname(@__DIR__))) : dirname(active_project)
+    child_code = """
+    using SymbolicIntegration, Symbolics
+    @variables x
+    calls = Ref(0)
+    function SymbolicIntegration.integrate_quadratic_radicals(
+            f::SymbolicUtils.BasicSymbolic, variable::SymbolicUtils.BasicSymbolic;
+            max_residue_degree::Integer
+        )
+        calls[] += 1
+        return invoke(
+            SymbolicIntegration.integrate_quadratic_radicals, Tuple{Any, Any},
+            f, variable; max_residue_degree
+        )
+    end
+    integrand = inv((x + sqrt(x^2 + 1))^4 + 1 // big(10)^16)
+    result = integrate(integrand, x, RischMethod())
+    println("DEFAULT_CALLS=", calls[])
+    println("DEFAULT_DECLINED=", SymbolicIntegration.contains_int(Symbolics.unwrap(result)))
+    calls[] = 0
+    strict_threw = Ref(false)
+    try
+        integrate(integrand, x, RischMethod(catch_errors = false))
+    catch err
+        strict_threw[] = err isa SymbolicIntegration.NotImplementedError
+    end
+    println("STRICT_CALLS=", calls[])
+    println("STRICT_THREW=", strict_threw[])
+    """
+    mktempdir() do dir
+        script = joinpath(dir, "child.jl")
+        write(script, child_code)
+        out_path = joinpath(dir, "stdout.txt")
+        err_path = joinpath(dir, "stderr.txt")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(project_root) $(script)`
+        out_io = open(out_path, "w")
+        err_io = open(err_path, "w")
+        proc = run(pipeline(cmd; stdout = out_io, stderr = err_io); wait = false)
+        close(out_io)
+        close(err_io)
+        timedwait(() -> process_exited(proc), 180.0; pollint = 0.5)
+        timed_out = !process_exited(proc)
+        if timed_out
+            kill(proc)
+            wait(proc)
+        end
+        output = read(out_path, String)
+        @test !timed_out
+        @test success(proc)
+        @test occursin("DEFAULT_CALLS=1", output)
+        @test occursin("DEFAULT_DECLINED=true", output)
+        @test occursin("STRICT_CALLS=1", output)
+        @test occursin("STRICT_THREW=true", output)
+    end
+end
+
 @testset "Euler rational terms at repeated poles" begin
     @variables x s
     value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
     derivative_in_x(P, qx) = substitute(Symbolics.derivative(P, s), Dict(s => qx)) * Symbolics.derivative(qx, x)
     # Integrates the derivative of P(q(x)) and returns whether it was accepted; an accepted
     # primitive must match the increment of P and the integrand at Float64 points.
-    function accurate_or_declined(P, qx, a, b)
+    function accurate_or_declined(P, qx, a, b; vertex_parameter = nothing)
+        if vertex_parameter !== nothing
+            # Remove the slope at the vertex while preserving the poles.
+            slope = Symbolics.value(substitute(Symbolics.derivative(P, s), Dict(s => big(vertex_parameter)); fold = Val(true)))
+            P -= slope * (s - vertex_parameter)
+        end
         integrand = derivative_in_x(P, qx)
         F = try
             integrate(integrand, x, RischMethod(catch_errors = false))
@@ -380,14 +545,16 @@ end
         return true
     end
 
-    # q(x), the point where q = 0, and the side of it to step to.
+    # q(x), the point where q = 0, the side to step to, and q at the vertex if present.
     branches = (
-        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1),
+        ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1, -3),
+        ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1, -3),
+        ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1, nothing),
     )
-    @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side) in branches,
+    @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side, vertex_parameter) in branches,
             k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
         # The numerator s^j vanishes to order j at the peak of width sqrt(w).
-        accepted = accurate_or_declined(s^j / ((s^2 + w)^k * (s^2 + 1)), qx, minmax(x0, x0 + side * 1.0e-6)...)
+        accepted = accurate_or_declined(s^j / ((s^2 + w)^k * (s^2 + 1)), qx, minmax(x0, x0 + side * 1.0e-6)...; vertex_parameter)
         w == 1 // 2 && @test accepted
         w == 1 // 10^10 && k >= 4 && @test !accepted
     end
@@ -395,6 +562,8 @@ end
     @testset "inactive real poles, k=$k" for k in (7, 9)
         P = 1 / ((s + 1)^k * (s + 1 + 1 // 2^17)^k)
         @test accurate_or_declined(P, x + sqrt(1 + x^2), -0.25, 0.5)
+        @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25; vertex_parameter = 0)
+        @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125; vertex_parameter = 0)
     end
 end
 
@@ -539,16 +708,25 @@ end
     du = 1 + x / s
     peak(t, c, h) = 1 / ((t - c)^2 + h^2)
     euler_peak(c, h, u = c) = (t -> atan((t + sqrt(1 + t^2) - c) / h) / h, (u - 1 // u) / 2)
-    # The Euler parameter is u = x + s > 0.
+    # The Euler parameter is u = x + s > 0, or x on each side of the repeated zero of x^2.
     # Poles of the integrand in u at c ± i*h are declined when h <= 2^-20 |c|, and so are real
     # poles in the range of u and poles more than 2^10 times nearer to 0 or farther from it than
     # the vertex half-width. Accepted rows give the primitive, the peak points in x and a width.
     rows = (
         ("real pole at x = 3/4", 1 / (x + s - 2), nothing),
+        ("real pole at the vertex", 1 / sqrt(x^2 - 2x + 1), nothing),
         ("real pole of the rational part", 1 / ((x - 1) * s), nothing),
+        ("singular for x < 0", 1 / (x + sqrt(x^2)), nothing),
+        ("singular for x > 0", 1 / (x - sqrt(x^2)), nothing),
         ("peak at u = 2, h = 2^-19", du * peak(x + s, 2, 1 // big(2)^19), nothing),
+        ("peak at |x| = 3, h = 3 * 2^-20", peak(sqrt(x^2), 3, 3 // big(2)^20), nothing),
         ("peak at u = 2, h = 2^-18", du * peak(x + s, 2, 1 // big(2)^18), (euler_peak(2, 1 // big(2)^18)..., 1 // big(2)^18)),
+        (
+            "peak at |x| = 3, h = 3 * 2^-19", peak(sqrt(x^2), 3, 3 // big(2)^19),
+            (t -> sign(t) * atan((abs(t) - 3) / (3 // big(2)^19)) / (3 // big(2)^19), (3, -3), 3 // big(2)^19),
+        ),
         ("pole pair at u = -2, h = 10^-30", du * peak(x + s, -2, 1 // big(10)^30), nothing),
+        ("pole pair at |x| = -3, h = 3 * 2^-20", peak(sqrt(x^2), -3, 3 // big(2)^20), nothing),
         ("poles at |u| = 2^-11", du * peak(x + s, 0, 1 // big(2)^11), nothing),
         ("poles at |u| = 2^11", du * peak(x + s, 0, big(2)^11), nothing),
         ("pole pair at u = -2, h = 1/2", du * peak(x + s, -2, 1 // 2), (euler_peak(-2, 1 // 2)..., 1)),
@@ -715,6 +893,87 @@ end
             @test iszero(primitive(t))
         end
         @test isapprox(slope(0.75), -8 // 125; rtol = 1.0e-14)
+    end
+end
+
+@testset "Repeated-root primitives near a high-order zero" begin
+    @variables x
+    value_at(f, t) = Symbolics.value(substitute(f, Dict(x => t); fold = Val(true)))
+    function check_evaluator(eval_fn, deval, f, rhs_lo, rhs_hi, lhs_val, rhs_slope, lhs_slope)
+        setprecision(256) do
+            h = BigFloat("1e-8")
+            @test iszero(eval_fn(zero(h)))
+            right_inc = eval_fn(h) - eval_fn(zero(h))
+            @test rhs_lo(h) < right_inc < rhs_hi(h)
+            left_inc = eval_fn(-h) - eval_fn(zero(h))
+            @test isapprox(left_inc, lhs_val(h); rtol = 64eps(BigFloat))
+
+            t = ldexp(BigFloat(1), -512)
+            @test isapprox(eval_fn(t) - eval_fn(zero(t)), t^11 / 11; rtol = 64eps(BigFloat))
+            @test isapprox(eval_fn(-t) - eval_fn(zero(t)), -t^11 / 11; rtol = 64eps(BigFloat))
+
+            @test iszero(deval(zero(h)))
+            @test isapprox(deval(h), rhs_slope(h); rtol = 64eps(BigFloat))
+            @test isapprox(deval(-h), lhs_slope(h); rtol = 64eps(BigFloat))
+        end
+        setprecision(256) do
+            h64 = BigFloat(1.0e-8)
+            right_inc64 = eval_fn(1.0e-8) - eval_fn(0.0)
+            @test rhs_lo(h64) < right_inc64 < rhs_hi(h64)
+        end
+    end
+
+    @testset "Mixed radical with logarithmic remainder" begin
+        f = x^10 / (1 + x + sqrt(x^2))
+        for meth in ((), (RischMethod(),), (RischMethod(catch_errors = false),))
+            F = integrate(f, x, meth...)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            dF = Symbolics.derivative(F, x)
+            compiled = Symbolics.build_function(F, x; expression = Val(false))
+            dcompiled = Symbolics.build_function(dF, x; expression = Val(false))
+            for (eval_fn, deval) in (
+                    (t -> value_at(F, t), t -> value_at(dF, t)),
+                    (compiled, dcompiled),
+                )
+                check_evaluator(
+                    eval_fn,
+                    deval,
+                    f,
+                    h -> h^11 / (11 * (1 + 2h)),
+                    h -> h^11 / 11,
+                    h -> -h^11 / 11,
+                    h -> h^10 / (1 + 2h),
+                    h -> (-h)^10,
+                )
+            end
+        end
+    end
+
+    @testset "Purely rational repeated-root primitive" begin
+        g = x^10 / (1 + x + sqrt(x^2))^12
+        for meth in ((), (RischMethod(catch_errors = false),))
+            F = integrate(g, x, meth...)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            dF = Symbolics.derivative(F, x)
+            compiled = Symbolics.build_function(F, x; expression = Val(false))
+            dcompiled = Symbolics.build_function(dF, x; expression = Val(false))
+            for (eval_fn, deval) in (
+                    (t -> value_at(F, t), t -> value_at(dF, t)),
+                    (compiled, dcompiled),
+                )
+                setprecision(256) do
+                    h = BigFloat("1e-8")
+                    @test iszero(eval_fn(zero(h)))
+                    right_inc = eval_fn(h) - eval_fn(zero(h))
+                    @test h^11 / (11 * (1 + 2h)^12) < right_inc < h^11 / 11
+                    left_inc = eval_fn(-h) - eval_fn(zero(h))
+                    @test isapprox(left_inc, -h^11 / 11; rtol = 64eps(BigFloat))
+                    @test iszero(deval(zero(h)))
+                    @test isapprox(deval(h), h^10 / (1 + 2h)^12; rtol = 64eps(BigFloat))
+                    @test isapprox(deval(-h), (-h)^10; rtol = 64eps(BigFloat))
+                end
+            end
+        end
     end
 end
 
