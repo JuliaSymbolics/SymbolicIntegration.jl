@@ -88,6 +88,14 @@ end
         result = integrate(integrand, x, RischMethod(; catch_errors))
         @test isequal(result, atan(x))
     end
+
+    a = 1 + u^2
+    for (exponent, power) in ((2 // 1, a^2), (1 // 2, a^(1 // 2)))
+        for c in (Float64(exponent), exponent), catch_errors in (true, false)
+            f = 1 / (1 + x^2) + D(exp(c * log(a))) - D(power)
+            @test isequal(integrate(f, x, RischMethod(; catch_errors)), atan(x))
+        end
+    end
 end
 
 @testset "[Risch] exact coefficients during log/exp collapse" begin

@@ -168,7 +168,13 @@ end
     end
 
     @testset "Unsupported extra symbols and invalid integration variables" begin
+        @variables cb(..)
+        D = Differential(t)
+        base = 1 + u^2
+        scaled = exp(2.0 * log(base))
         unsupported_cases = (
+            ("opaque callback", 1 / (1 + x^2) + cb(scaled) - cb(base^2), x),
+            ("Differential with indexed coordinate", 1 / (1 + xs[1]^2) + D(scaled) - D(base^2), xs[1]),
             ("extra indexed variable", 1 / (1 + xs[1]^2) + xs[2], xs[1]),
             ("extra scalar symbol", 1 / (1 + xs[1]^2) + a, xs[1]),
             ("composite sum variable", 1 / (1 + (xs[1] + 1)^2), xs[1] + 1),

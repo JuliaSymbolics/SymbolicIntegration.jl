@@ -1967,16 +1967,13 @@ function integrate_risch(
             throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
         SymbolicUtils.iscall(x) && has_distinct_risch_atom(f, x) &&
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
-        # Keep recognized atomic variables opaque during rewriting.
-        exact_f = SymbolicUtils.Rewriters.Postwalk(
-            exact_float_coefficient; filter = node -> !is_opaque_risch_atom(node), maketerm = preserve_fractional_power_term
-        )(f)
-        collapsed = SymbolicUtils.Rewriters.Postwalk(
-            collapse_log_exp;
+        walk_options = (;
             filter = node -> !is_opaque_risch_atom(node) ||
                 (scalar_x && iscall(node) && operation(node) isa Symbolics.Differential),
-            maketerm = preserve_fractional_power_term
-        )(exact_f)
+            maketerm = preserve_fractional_power_term,
+        )
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)
+        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; walk_options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
