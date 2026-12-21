@@ -33,7 +33,7 @@ end
     end
 
     @testset "Supported variable forms" begin
-        for v in (xs[1], xs[2], A[1, 2], u, us[1], Num(xs[k]))
+        for v in (xs[1], xs[2], A[1, 2], u, us[1], Num(getindex(Symbolics.unwrap(xs), Symbolics.unwrap(k))))
             @testset "$(v)" begin
                 result = integrate(1 / (1 + v^2), v, strict)
                 @test result isa Num
@@ -203,6 +203,51 @@ end
         )
         @test_nowarn R(FloatOnlyCallback(0.8))
     end
+
+    @testset "Callback argument identity" begin
+        @variables cb(..)[1:2]
+        float_atom = cb(0.5)[1]
+        rational_atom = cb(1 // 2)[1]
+        for (var, other) in ((float_atom, rational_atom), (rational_atom, float_atom))
+            integrand = 1 / (1 + other^2)
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, var, strict)
+            uneval = integrate(integrand, var, relaxed)
+            @test uneval isa Num
+            @test isequal(
+                Symbolics.unwrap(uneval),
+                SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(var)),
+            )
+        end
+        result = integrate(1 / (1 + float_atom^2), float_atom, strict)
+        @test result isa Num
+        @test isequal(result, atan(float_atom))
+        dresult = Symbolics.derivative(result, float_atom)
+        R = Symbolics.build_function(result, cb; expression = Val(false))
+        dR = Symbolics.build_function(dresult, cb; expression = Val(false))
+        for y in (0.25, 0.75)
+            callback = IndexedCallback(y)
+            @test isapprox(R(callback), atan(y); rtol = 1.0e-12)
+            @test isapprox(dR(callback), 1 / (1 + y^2); rtol = 1.0e-12)
+        end
+        slope = Symbolics.value(Symbolics.substitute(dresult, Dict(float_atom => 0.2); fold = Val(true)))
+        @test isapprox(Float64(slope), 1 / (1 + 0.2^2); rtol = 1.0e-12)
+    end
+
+    @testset "Indexed callback derivative-factor substitution" begin
+        @variables cb(..)[1:2] s
+        v = cb(sqrt(s)^3)[1]
+        f = cos(2v) * sqrt(4 - sin(2v))
+        result = integrate(f, v, strict)
+        @test result isa Num
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        @test isequal(collect(Symbolics.get_variables(result)), [Symbolics.unwrap(v)])
+        dv = Symbolics.expand_derivatives(Differential(v)(result))
+        for q in (0.25, 1.0)
+            slope = Symbolics.value(Symbolics.substitute(dv, Dict(v => q); fold = Val(true)))
+            @test isapprox(Float64(slope), cos(2q) * sqrt(4 - sin(2q)); rtol = 1.0e-12, atol = 1.0e-12)
+        end
+    end
+
     @testset "Indexed variables with frontend rewrites" begin
         v = xs[1]
         cases = (

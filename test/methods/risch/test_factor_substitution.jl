@@ -73,8 +73,13 @@
             end
             return widen(t)
         end
-        ux = Symbolics.unwrap(x)
-        scalar_widen(t) = SymbolicIntegration.widen_substitution_constants(t, ux)
+        function scalar_widen(t)
+            widen = Symbolics.SymbolicUtils.Rewriters.Postwalk() do s
+                c = Symbolics.SymbolicUtils.unwrap_const(s)
+                return c isa Union{Integer, Rational} ? big(c) : nothing
+            end
+            return widen(t)
+        end
         for _ in 1:5
             original_widen(radicand)
             scalar_widen(radicand)

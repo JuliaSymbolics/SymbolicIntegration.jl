@@ -435,6 +435,49 @@ function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}
     return length(vars) == 1 && isequal(first(vars), x)
 end
 
+function risch_literal_value(node)
+    node isa Number && return node
+    if node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.isconst(node)
+        value = SymbolicUtils.unwrap_const(node)
+        return value isa Number ? value : nothing
+    end
+    return nothing
+end
+
+function same_risch_atom(a, b)
+    a === b && return true
+    literal_a = risch_literal_value(a)
+    literal_b = risch_literal_value(b)
+    if literal_a !== nothing || literal_b !== nothing
+        return literal_a !== nothing && literal_b !== nothing &&
+            typeof(literal_a) === typeof(literal_b) && isequal(literal_a, literal_b)
+    end
+    (a isa SymbolicUtils.BasicSymbolic && b isa SymbolicUtils.BasicSymbolic) || return false
+    if SymbolicUtils.issym(a) || SymbolicUtils.issym(b)
+        return SymbolicUtils.issym(a) && SymbolicUtils.issym(b) && isequal(a, b)
+    end
+    SymbolicUtils.iscall(a) && SymbolicUtils.iscall(b) || return false
+    SymbolicUtils.operation(a) === SymbolicUtils.operation(b) || return false
+    args_a = SymbolicUtils.arguments(a)
+    args_b = SymbolicUtils.arguments(b)
+    length(args_a) == length(args_b) || return false
+    for i in eachindex(args_a, args_b)
+        same_risch_atom(args_a[i], args_b[i]) || return false
+    end
+    return true
+end
+
+function has_distinct_risch_atom(node, x)
+    risch_literal_value(node) !== nothing && return false
+    node isa Number && return false
+    isequal(node, x) && return !same_risch_atom(node, x)
+    node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.iscall(node) || return false
+    for arg in SymbolicUtils.arguments(node)
+        has_distinct_risch_atom(arg, x) && return true
+    end
+    return false
+end
+
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
 function contains_fractional_power(node)
@@ -582,7 +625,7 @@ function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
         args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
-    if isequal(f, funs[1])
+    if same_risch_atom(f, funs[1])
         return vars[1]
     end
     if SymbolicUtils.issym(f)
@@ -700,7 +743,7 @@ function analyze_expr(
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(v -> isequal(v, f), funs)
+    i = findfirst(v -> same_risch_atom(v, f), funs)
     if i !== nothing
         return vars[i]
     end
@@ -813,7 +856,7 @@ function tan_nx(n::Integer, x)
 end
 
 function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector)
-    i = findfirst(v -> isequal(v, f), vars)
+    i = findfirst(v -> same_risch_atom(v, f), vars)
     if i !== nothing
         return vars_mpoly[i]
     end
@@ -1005,7 +1048,7 @@ struct AlgebraicNumbersInvolved <: Exception end
 function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     f = unwrap_const(f)
     f isa Union{Integer, Rational} && return isfinite(f)
-    isequal(f, x) && return true
+    same_risch_atom(f, x) && return true
     extended && f isa typeof(x) && SymbolicUtils.issym(f) && return true
     iscall(f) || return false
     op, args = operation(f), arguments(f)
@@ -1040,7 +1083,7 @@ end
 
 function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
     is_risch_variable(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; filter = term -> !same_risch_atom(term, x), maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
@@ -1561,12 +1604,14 @@ function integrate_risch(
     return try
         is_risch_variable(x) ||
             throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
+        has_distinct_risch_atom(f, x) &&
+            throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
         # Keep the integration variable's subtree atomic so its argument types are preserved.
         exact_f = SymbolicUtils.Rewriters.Postwalk(
-            exact_float_coefficient; filter = node -> !isequal(node, x), maketerm = preserve_fractional_power_term
+            exact_float_coefficient; filter = node -> !same_risch_atom(node, x), maketerm = preserve_fractional_power_term
         )(f)
         collapsed = SymbolicUtils.Rewriters.Postwalk(
-            collapse_log_exp; filter = node -> !isequal(node, x), maketerm = preserve_fractional_power_term
+            collapse_log_exp; filter = node -> !same_risch_atom(node, x), maketerm = preserve_fractional_power_term
         )(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
