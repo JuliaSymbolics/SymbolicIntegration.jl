@@ -80,21 +80,30 @@ end
     end
 end
 
-@testset "[Risch] log/exp collapse inside Differential" begin
-    @variables x t u(t)
-    D = Differential(t)
-    integrand = 1 / (1 + x^2) + D(log(exp(u))) - D(u)
-    for catch_errors in (true, false)
-        result = integrate(integrand, x, RischMethod(; catch_errors))
-        @test isequal(result, atan(x))
+@testset "[Risch] log/exp collapse inside derivative operators" begin
+    @variables x t u(t) cb(..)
+    operators = if isdefined(Symbolics, :NormalDerivative)
+        (Differential(t), Symbolics.NormalDerivative(Symbolics.DomainSets.UnitInterval()))
+    else
+        (Differential(t),)
     end
-
     a = 1 + u^2
-    for (exponent, power) in ((2 // 1, a^2), (1 // 2, a^(1 // 2)))
-        for c in (Float64(exponent), exponent), catch_errors in (true, false)
-            f = 1 / (1 + x^2) + D(exp(c * log(a))) - D(power)
-            @test isequal(integrate(f, x, RischMethod(; catch_errors)), atan(x))
+    @testset "$D" for D in operators
+        integrand = 1 / (1 + x^2) + D(log(exp(u))) - D(u)
+        for catch_errors in (true, false)
+            method = RischMethod(; catch_errors)
+            @test isequal(integrate(integrand, x, method), atan(x))
+            for (exponent, power) in ((2 // 1, a^2), (1 // 2, a^(1 // 2))), c in (Float64(exponent), exponent)
+                f = 1 / (1 + x^2) + D(exp(c * log(a))) - D(power)
+                @test isequal(integrate(f, x, method), atan(x))
+            end
         end
+        opaque = 1 / (1 + x^2) + D(cb(log(exp(t)))) - D(cb(t))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(opaque, x, RischMethod(catch_errors = false))
+        @test isequal(
+            Symbolics.unwrap(integrate(opaque, x, RischMethod())),
+            SymbolicIntegration.∫(Symbolics.unwrap(opaque), Symbolics.unwrap(x)),
+        )
     end
 end
 

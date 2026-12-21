@@ -388,14 +388,29 @@ end
 
         h128 = horner_poly(x, 128)
         h256 = horner_poly(x, 256)
-        uh128 = Symbolics.unwrap(h128)
-        uh256 = Symbolics.unwrap(h256)
-        uxs = Symbolics.unwrap(xs[1])
-        SymbolicIntegration.has_distinct_risch_atom(uh128, uxs)
-        SymbolicIntegration.has_distinct_risch_atom(uh256, uxs)
-        scan128 = minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(uh128, uxs)) for _ in 1:5)
-        scan256 = minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(uh256, uxs)) for _ in 1:5)
-        @test scan256 <= 2.5 * scan128
+        function scan_allocations(f, v)
+            node, coord = Symbolics.unwrap(f), Symbolics.unwrap(v)
+            @test !SymbolicIntegration.has_distinct_risch_atom(node, coord)
+            return minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(node, coord)) for _ in 1:5)
+        end
+        @test scan_allocations(h256, xs[1]) <= 2.5 * scan_allocations(h128, xs[1])
+
+        @testset "Shared linear-fractional recurrence" begin
+            v = xs[1]
+            shared_fraction(n) = foldl((g, _) -> (g + 1) / (g + 2), 1:n; init = v)
+            g10, g14 = shared_fraction(10), shared_fraction(14)
+            @test scan_allocations(g14, v) <= 2.5 * scan_allocations(g10, v)
+            result = integrate(g10, v, strict)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            slope = Symbolics.build_function(Symbolics.derivative(result, v), v; expression = Val(false))
+            for point in (0.25, 0.75)
+                p, q = point, 1
+                for _ in 1:10
+                    p, q = p + q, p + 2q
+                end
+                @test isapprox(slope(point), p / q; rtol = 1.0e-10)
+            end
+        end
 
         hres256 = integrate(h256, x, strict)
         @test !SymbolicIntegration.contains_int(Symbolics.unwrap(hres256))

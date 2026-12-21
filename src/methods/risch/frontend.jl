@@ -444,7 +444,7 @@ function risch_literal_value(node)
     return nothing
 end
 
-function same_risch_atom(a, b)
+function same_risch_atom(a, b)::Bool
     a === b && return true
     literal_a = risch_literal_value(a)
     literal_b = risch_literal_value(b)
@@ -472,9 +472,11 @@ function is_opaque_risch_atom(node)
     return is_risch_variable(node)
 end
 
-function has_distinct_risch_atom(node, x)
+function has_distinct_risch_atom(node, x, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}())::Bool
     risch_literal_value(node) !== nothing && return false
     node isa Number && return false
+    haskey(seen, node) && return false
+    seen[node] = nothing
     if is_opaque_risch_atom(node)
         same_risch_atom(node, x) && return false
         return SymbolicUtils.iscall(node)
@@ -482,10 +484,13 @@ function has_distinct_risch_atom(node, x)
     isequal(node, x) && return !same_risch_atom(node, x)
     node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.iscall(node) || return false
     for arg in SymbolicUtils.arguments(node)
-        has_distinct_risch_atom(arg, x) && return true
+        has_distinct_risch_atom(arg, x, seen) && return true
     end
     return false
 end
+
+is_risch_derivative(op) = op isa Symbolics.Differential ||
+    (isdefined(Symbolics, :NormalDerivative) && op isa Symbolics.NormalDerivative)
 
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
@@ -2026,7 +2031,7 @@ function integrate_risch(
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
         walk_options = (;
             filter = node -> !is_opaque_risch_atom(node) ||
-                (scalar_x && iscall(node) && operation(node) isa Symbolics.Differential),
+                (scalar_x && iscall(node) && is_risch_derivative(operation(node))),
             maketerm = preserve_fractional_power_term,
         )
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)

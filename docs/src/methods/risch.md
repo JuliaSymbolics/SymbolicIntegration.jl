@@ -385,7 +385,8 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 ## Limitations
 
 When integrating with respect to a plain symbol, Risch converts floating-point
-coefficients and simplifies log-exp pairs inside `Differential` expressions.
+coefficients and simplifies log-exp pairs inside `Differential` and, when
+available, `NormalDerivative` expressions.
 Both rewrites leave runtime callback arguments intact.
 
 The Risch method, following Bronstein's book, does not handle:
