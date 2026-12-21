@@ -68,3 +68,22 @@ end
         @test isequal(integrate(integrand, x, default), SymbolicIntegration.∫(integrand, x))
     end
 end
+
+@testset "[Risch] Mixed float and rational tower coefficients" begin
+    @variables x
+    strict = RischMethod(catch_errors = false)
+    cases = (
+        (sin(x) * tan(0.5x), 1 - cos(x)),
+        (log(0.5x)^2 + log((1 // 2) * x), log(x / 2)^2 + log(x / 2)),
+    )
+    for (integrand, expected_derivative) in cases
+        result = integrate(integrand, x, strict)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        residual = Symbolics.build_function(
+            Symbolics.derivative(result, x) - expected_derivative, x; expression = Val(false)
+        )
+        for point in (0.25, 0.7, 1.3)
+            @test abs(residual(point)) < 1.0e-8
+        end
+    end
+end

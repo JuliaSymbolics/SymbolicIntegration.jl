@@ -59,6 +59,27 @@ end
     end
 end
 
+@testset "Exact dependent and differential affine cosine" begin
+    @variables t u(t)
+    for v in (u, Differential(t)(u))
+        for (offset, point) in ((-1 // 10, 0.1), (-3 // 10, 0.3))
+            radicand = offset + Rational{BigInt}(point)
+            result = integrate(cos(sqrt(offset + v)), v, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            derivative = Symbolics.derivative(result, v)
+            evaluate = Symbolics.build_function(derivative, v; expression = Val(false))
+            substitutions = Dict(v => point)
+            if radicand < 0
+                @test_throws DomainError evaluate(point)
+                @test_throws DomainError Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+            else
+                @test evaluate(point) == 1.0
+                @test Symbolics.value(substitute(derivative, substitutions; fold = Val(true))) == 1.0
+            end
+        end
+    end
+end
+
 @testset "Risch integration after a square-root substitution" begin
     @variables x a b A B
     value_at(expr, substitutions) = Symbolics.value(substitute(expr, substitutions; fold = Val(true)))

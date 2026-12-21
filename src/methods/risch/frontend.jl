@@ -752,7 +752,7 @@ function analyze_expr(
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(v -> same_risch_atom(v, f), funs)
+    i = findfirst(j -> j > 1 && isequal(funs[j], f), eachindex(funs))
     if i !== nothing
         return vars[i]
     end
@@ -1198,7 +1198,7 @@ end
 
 function integrate_full_linear_radicals(f, x; useQQBar)
     if !SymbolicUtils.issym(x)
-        iscall(x) && operation(x) === getindex && iscall(f) && operation(f) === cos || return nothing
+        is_risch_variable(x) && iscall(f) && operation(f) === cos || return nothing
         coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:radical); type = Real)
         scalar_integrand = substitute(f, Dict(x => coordinate); fold = Val(false))
         result = integrate_full_linear_radicals(scalar_integrand, coordinate; useQQBar)
