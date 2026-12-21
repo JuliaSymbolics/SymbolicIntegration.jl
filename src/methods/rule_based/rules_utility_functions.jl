@@ -58,6 +58,45 @@ end
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
+# Logarithm in the antiderivative of `1 / u` for `u` affine in the integration variable.
+# `log(abs(u))` is real on both sides of the pole but is not an antiderivative for complex
+# `u`, so it requires `u` and its substitutions to be real.
+# The rule engine uses real-only functions, so mark the placeholder's eventual
+# domain without changing its type during recursive integration.
+struct ComplexSubstitution end
+
+function complex_substitution_marker(u)
+    u = SymbolicUtils.unwrap(u)
+    u isa SymbolicUtils.BasicSymbolic || return nothing
+    context = SymbolicUtils.getmetadata(u, ComplexSubstitution, nothing)
+    context === nothing || return (u, context)
+    if iscall(u)
+        for arg in arguments(u)
+            marker = complex_substitution_marker(arg)
+            marker === nothing || return marker
+        end
+    end
+    return nothing
+end
+
+function provably_real_substitution(u)
+    SymbolicUtils.symtype(u) <: Real && return true
+    u = SymbolicUtils.unwrap(u)
+    u isa SymbolicUtils.BasicSymbolic && iscall(u) || return false
+    operation(u) === abs && return true
+    return operation(u) in (+, -, *, /) && all(provably_real_substitution, arguments(u))
+end
+
+function real_after_substitution(u)
+    marker = complex_substitution_marker(u)
+    marker === nothing && return provably_real_substitution(u)
+    variable, (original, from, to) = marker
+    restored = substitute(u, variable => original)
+    return real_after_substitution(substitute(restored, from => to))
+end
+
+reciprocal_log(u) = real_after_substitution(u) ? log(abs(u)) : log(u)
+
 function negative_definite_quadratic(a, b, c)
     a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
     all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
@@ -560,10 +599,18 @@ function int_and_subst(
         printstyled(replace(string(from), string(int_var) => "u") * " = " * string(to), "\n"; color = :light_blue)
     end
 
-    result = integrate_rule_based(integrand, int_var; verbose = VERBOSE)
+    recursive_integrand, recursive_var, recursive_from = integrand, int_var, from
+    if SymbolicUtils.symtype(int_var) <: Real && !real_after_substitution(to)
+        recursive_var = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:substitution); type = Real)
+        recursive_var = SymbolicUtils.setmetadata(recursive_var, ComplexSubstitution, (int_var, from, to))
+        recursive_integrand = substitute(integrand, int_var => recursive_var)
+        recursive_from = substitute(from, int_var => recursive_var)
+    end
+    result = integrate_rule_based(recursive_integrand, recursive_var; verbose = VERBOSE)
     push!(SILENCE, rule_from_identifier) # this is needed to not print again rule_from_identifier after the return of this function
     if !contains_int(result)
-        return substitute(result, from => to)
+        result = substitute(result, recursive_from => to)
+        return recursive_var === int_var ? result : substitute(result, recursive_var => int_var)
     end
     VERBOSE && println("Integral not solved")
     # substitute_after_int is a placeholder symbolic function

@@ -132,7 +132,10 @@ end
 
 # test all tests in the testfile path. expects it to be
 # an array called `data` of tuples of the form:
-# (integrand, result, integration_var, number[, comparison_options])
+# (integrand, result, integration_var, number[, comparison_options or rule_based_result])
+# A `NamedTuple` fifth field holds comparison options. Any other fifth field
+# replaces `result` for RuleBasedMethod, which returns `log(abs(u))` for the
+# reciprocal of a real affine `u`.
 function test_from_file(path)
     println("Testing from file: ", relpath(path))
     !isfile(path) && error("Test set file not found: ", relpath(path))
@@ -152,10 +155,19 @@ function test_from_file(path)
 
     for tuple in file_tests
         integrand, reference, variable = tuple
-        options = length(tuple) == 5 ? tuple[5] : (;)
+        options = (;)
+        rule_based_result = reference
+        if length(tuple) >= 5
+            extra = tuple[5]
+            if extra isa NamedTuple
+                options = extra
+            else
+                rule_based_result = extra
+            end
+        end
         push!(input_exprs, string(integrand))
         elapsed_time, result_code = tests_single_integral(
-            integrand, variable, reference, RuleBasedMethod();
+            integrand, variable, rule_based_result, RuleBasedMethod();
             compare_derivatives = get(options, :compare_derivatives, false)
         )
         push!(result_codes_rb, result_code)
