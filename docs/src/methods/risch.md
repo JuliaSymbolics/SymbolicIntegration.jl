@@ -288,7 +288,7 @@ poles. The integrand is declined when
   a conjugate pair, of which at least one has a logarithm in the antiderivative.
   Here `h` is the vertex half-width, or zero at a repeated zero of the radicand.
   At a repeated zero, the product also includes `(max(1, |r|)/|r|)^(m - 1)`
-  for each real pole `r` of multiplicity `m > 1` outside the branch's range.
+  for each pole `r` of multiplicity `m > 1` outside the branch's range.
   This accounts for subtracting the primitive's value at `u = 0` to match
   the branches.
 
@@ -356,6 +356,25 @@ integrate(sin(x), x)            # Transformed to exponential form
 integrate(cos(x), x)            # Transformed to exponential form  
 integrate(tan(x), x)            # Uses differential field extension
 ```
+
+When exponential or trigonometric arguments are rational multiples, Risch can
+represent them with a shared generator. The numerator and denominator of each
+reduced ratio must have magnitude at most 64, including after a generator is
+refined. A larger order leaves the integral unevaluated with `catch_errors=true`
+and raises `NotImplementedError` in strict mode. Risch uses the exact binary
+values of floating-point coefficients when computing these ratios.
+
+For a shared tangent generator, a primitive consisting of a trigonometric
+polynomial and supported logarithms can vanish term by term at the origin.
+For example, the antiderivative of `tan(x) + tan(2x)` uses
+real logarithms of `abs(cos(x))` and `abs(cos(2x))`. Near zero it uses `log1p`
+to preserve small values. The primitive of `sin(x) + sin(2x)` uses squared sines
+for the same reason.
+
+Other primitives use the general tower substitution. Precision can still be
+lost when terms cancel or when differences of nearby primitive values are taken
+far from a zero. Squared sines and tangents can lose precision or underflow in
+the subnormal range before the coefficient scales them.
 
 `RischMethod` also supports `acot`. Julia defines `acot(x)` as `atan(1/x)`,
 which jumps at zero. Antiderivatives involving `acot` are valid on intervals

@@ -63,6 +63,32 @@ import Nemo
         end
     end
 
+    @testset "Repeated complex poles at the matching point" begin
+        setprecision(256) do
+            s = sqrt(x^2 - 2x + 1)
+            integrand(q) = 1 / (x + s) + (q^2 + (x + s - 1)^2)^(-8)
+            f = integrand(1 // 10^6)
+            for meth in ((), (RischMethod(),))
+                @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(f, x, meth...)))
+            end
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+
+            q = 1 // 10
+            A = (big(1) // big(2)^15 - big(1) // big(4)^15) / 30
+            lower = log(BigFloat(5) / 3) / 2 + (1 - 2q^2) * A
+            upper = log(BigFloat(5) / 3) / 2 + A
+            for meth in ((), (RischMethod(),), (RischMethod(catch_errors = false),))
+                F = integrate(integrand(q), x, meth...)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                compiled = Symbolics.build_function(F, x; expression = Val(false))
+                for value in (t -> evaluate(F, t), compiled)
+                    increment = value(big(3)) - value(big(2))
+                    @test lower < increment < upper
+                end
+            end
+        end
+    end
+
     method = RischMethod(catch_errors = false)
     @testset "Perfect square at its zero" begin
         result = integrate(1 / (x + sqrt(x^2 - 2x + 1)), x, method)
