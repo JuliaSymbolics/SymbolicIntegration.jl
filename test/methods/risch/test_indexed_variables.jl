@@ -327,4 +327,78 @@ end
         end
     end
 
+    @testset "Scalar integration with cancelling and uncancelled foreign atoms" begin
+        @variables a[1:2]
+        for foreign in (u, a[1])
+            cancelling = 1 / (1 + x^2) + log(exp(foreign)) - foreign
+            for mode in (strict, relaxed)
+                result = integrate(cancelling, x, mode)
+                @test result isa Num
+                @test isequal(result, atan(x))
+            end
+
+            uncancelled = 1 / (1 + x^2) + foreign
+            @test_throws SymbolicIntegration.NotImplementedError integrate(uncancelled, x, strict)
+            uneval = integrate(uncancelled, x, relaxed)
+            @test uneval isa Num
+            @test isequal(
+                Symbolics.unwrap(uneval),
+                SymbolicIntegration.∫(Symbolics.unwrap(uncancelled), Symbolics.unwrap(x)),
+            )
+        end
+    end
+
+    @testset "Atom classification and linear-time scaling" begin
+        @variables cb(..)[1:2] n::Int
+        for var in (x, xs[1], A[1, 2], u, us[1], cb(n)[1], Differential(t)(x), Differential(t)(u))
+            @test SymbolicIntegration.is_risch_variable(Symbolics.unwrap(var))
+        end
+        for nonvar in (sin(x), x + 1, exp(x), (xs + xs)[1], Num(1))
+            unw = Symbolics.unwrap(nonvar)
+            unw isa SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal} &&
+                @test !SymbolicIntegration.is_risch_variable(unw)
+        end
+
+        nested_pair(v, depth) = foldl((acc, _) -> log(exp(acc)), 1:depth; init = v)
+        horner_poly(v, deg) = foldl((acc, _) -> 1 + v * acc, 1:deg; init = Num(1))
+
+        for v in (x, xs[1])
+            n128 = nested_pair(v, 128)
+            n256 = nested_pair(v, 256)
+            integrate(n128, v, strict)
+            integrate(n256, v, strict)
+            alloc128 = minimum(@allocated(integrate(n128, v, strict)) for _ in 1:5)
+            alloc256 = minimum(@allocated(integrate(n256, v, strict)) for _ in 1:5)
+            @test alloc256 <= 2.5 * alloc128
+
+            res256 = integrate(n256, v, strict)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(res256))
+            dres256 = Symbolics.derivative(res256, v)
+            for point in (0.25, 0.75)
+                slope = Symbolics.value(Symbolics.substitute(dres256, Dict(v => point); fold = Val(true)))
+                @test isapprox(Float64(slope), point; rtol = 1.0e-12)
+            end
+        end
+
+        h128 = horner_poly(x, 128)
+        h256 = horner_poly(x, 256)
+        uh128 = Symbolics.unwrap(h128)
+        uh256 = Symbolics.unwrap(h256)
+        uxs = Symbolics.unwrap(xs[1])
+        SymbolicIntegration.has_distinct_risch_atom(uh128, uxs)
+        SymbolicIntegration.has_distinct_risch_atom(uh256, uxs)
+        scan128 = minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(uh128, uxs)) for _ in 1:5)
+        scan256 = minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(uh256, uxs)) for _ in 1:5)
+        @test scan256 <= 2.5 * scan128
+
+        hres256 = integrate(h256, x, strict)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(hres256))
+        dhres256 = Symbolics.derivative(hres256, x)
+        for point in (0.25, 0.5)
+            expected_val = sum(point^k for k in 0:256)
+            slope = Symbolics.value(Symbolics.substitute(dhres256, Dict(x => point); fold = Val(true)))
+            @test isapprox(Float64(slope), expected_val; rtol = 1.0e-10)
+        end
+    end
+
 end

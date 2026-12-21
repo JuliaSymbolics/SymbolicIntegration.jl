@@ -431,7 +431,7 @@ end
 function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     SymbolicUtils.issym(x) && return true
     SymbolicUtils.iscall(x) || return false
-    vars = Symbolics.get_variables(x)
+    vars = Symbolics.get_variables(x; recurse = Returns(false))
     return length(vars) == 1 && isequal(first(vars), x)
 end
 
@@ -1613,7 +1613,7 @@ function integrate_risch(
     return try
         is_risch_variable(x) ||
             throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
-        has_distinct_risch_atom(f, x) &&
+        SymbolicUtils.iscall(x) && has_distinct_risch_atom(f, x) &&
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
         # Keep recognized atomic variables opaque during rewriting.
         exact_f = SymbolicUtils.Rewriters.Postwalk(
