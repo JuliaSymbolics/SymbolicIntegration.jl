@@ -214,6 +214,29 @@ precise_quadratic_log(u) = SymbolicIntegration.contains_op(SymbolicIntegration.l
     end
 end
 
+@testset "Rounded numerator real primitive" begin
+    @variables x
+    q = -3 + π * x - 2x^2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) - 4x) / q, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        @test isfinite(f(0.0))
+        setprecision(BigFloat, 256) do
+            t, h = big"0.0", big"1e-30"
+            slope = (f(t + h) - f(t - h)) / (2h)
+            @test isapprox(slope, -BigFloat(Float64(π)) / 3; rtol = big"1e-20")
+        end
+    end
+    for a in (-3, -2.4674011002723404)
+        q = a + π * x - x^2
+        F = integrate((Float64(π) - 2x) / q, x, RuleBasedMethod())
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        point, h = 0.5 + 0.2im, 1.0e-5
+        @test isfinite(f(point))
+        @test (f(point + h) - f(point - h)) / (2h) ≈ (Float64(π) - 2point) / (a + π * point - point^2) rtol = 1.0e-8
+    end
+end
+
 @testset "Rounded named-constant numerators" begin
     @variables x
     for args in ((), (RuleBasedMethod(),)), catch_errors in (true, false)
@@ -234,6 +257,25 @@ end
                 reference = (BigFloat(numerator) - 2t) / (BigFloat(c₀) + BigFloat(π) * t - t^2)
                 @test (!exact && !isfinite(slope)) || isapprox(slope, reference; rtol = big"1e-20")
             end
+        end
+    end
+end
+
+@testset "Rounded numerator near the vertex" begin
+    @variables x
+    a = -2.4674011002723404
+    q = a + π * x - x^2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false), scale in (1, 2)
+        F = integrate((scale * Float64(π) - 2scale * x) / q, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        setprecision(BigFloat, 256) do
+            t = BigFloat(π) / 2 + big"1e-17"
+            h = big"1e-36"
+            slope = (f(t + h) - f(t - h)) / (2h)
+            reference = scale * (BigFloat(Float64(π)) - 2t) / (BigFloat(a) + BigFloat(π) * t - t^2)
+            @test isfinite(f(t))
+            @test isfinite(slope)
+            @test isapprox(slope, reference; rtol = big"1e-20")
         end
     end
 end

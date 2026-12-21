@@ -1203,6 +1203,59 @@ function trinomial_log_primitive(a, b, c, d, e, x)
     return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
 end
 
+function trinomial_log_fallback(a, b, c, d, e, x)
+    A, B, C, D, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(d), unwrap_const(e)
+    if (B === π || B === ℯ) &&
+            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C, D, E)) && C < 0
+        R = Nemo.ArbField(256; cached = false)
+        if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
+            return rounded_quadratic_primitive(A, B, C, D, E, x)
+        end
+    end
+    return d * log(a + b * x + c * x^2) ⨸ b
+end
+
+function rounded_quadratic_value(a, b, c, d, e, x)
+    q = (c * x + b) * x + a
+    scale = e / (2 * c)
+    residual = d - scale * b
+    root = sqrt(4 * a * c - b^2)
+    return scale * log(-q) + residual * (2 / root) * atan((2 * c * x + b) / root)
+end
+
+function evaluate_rounded_quadratic(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
+    isfinite(x) || return rounded_quadratic_value(a, b, c, d, e, x)
+    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(d), typeof(e))
+    target = precision(T)
+    p = target + 32
+    while true
+        R = Nemo.ArbField(p; cached = false)
+        point = if x isa Complex
+            C = Nemo.AcbField(p; cached = false)
+            C(quadratic_exact_ball(R, real(x)), quadratic_exact_ball(R, imag(x)))
+        else
+            quadratic_exact_ball(R, x)
+        end
+        value = rounded_quadratic_value(
+            quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d),
+            quadratic_exact_ball(R, e), point
+        )
+        parts = value isa Nemo.AcbFieldElem ? (real(value), imag(value)) : (value,)
+        if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, parts)
+            rounded = map(v -> T === BigFloat ? BigFloat(v) : T(Float64(v)), parts)
+            return x isa Complex ? complex(rounded...) : only(rounded)
+        end
+        p *= 2
+    end
+    return
+end
+
+evaluate_rounded_quadratic(a, b, c, d, e, x) = rounded_quadratic_value(a, b, c, d, e, x)
+rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(a, b, c, d, e, x)
+@register_symbolic rounded_quadratic_primitive(a, b, c, d, e, x)
+Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 (d + e * x) / (a + b * x + c * x^2)
+
 function quadratic_log_value(order, a, b, c, e, x)
     s = (c * x + b) * x
     q = a + s

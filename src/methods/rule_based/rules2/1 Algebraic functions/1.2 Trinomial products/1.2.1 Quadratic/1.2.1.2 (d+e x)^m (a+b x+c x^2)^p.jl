@@ -35,7 +35,7 @@ file_rules = [
                 eq(2 * (~c) * (~d) - (~b) * (~e), 0) ?
                 exact_quadratic_log_match((~a), (~b), (~c), (~d), (~e)) ?
                 trinomial_log_primitive((~a), (~b), (~c), (~d), (~e), (~x)) :
-                (~d) * log((~a) + (~b) * (~x) + (~c) * (~x)^2) ⨸ (~b) : nothing
+                trinomial_log_fallback((~a), (~b), (~c), (~d), (~e), (~x)) : nothing
         ),
     )
 
