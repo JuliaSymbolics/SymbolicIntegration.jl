@@ -130,6 +130,16 @@ function rational_monomial(v)
         end
         return (r, Tuple(atoms))
     end
+    if iscall(v) && operation(v) === /
+        args = arguments(v)
+        length(args) == 2 || return nothing
+        num = rational_monomial(args[1])
+        den = rational_monomial(args[2])
+        (num === nothing || den === nothing) && return nothing
+        (rn, kn), (rd, kd) = num, den
+        isempty(kd) && isfinite(rd) && !iszero(rd) || return nothing
+        return (rn / rd, kn)
+    end
     v isa Union{Integer, Rational, AbstractFloat} && isfinite(v) || return nothing
     return (Rational{BigInt}(v), ())
 end
@@ -139,10 +149,13 @@ end
 
 Whether `d + e*x` is proven exactly proportional to the derivative of
 `a + b*x + c*x^2`, i.e. `2*c*d == b*e`, when `a`, `b` or `c` is `π` or `ℯ`.
-Each coefficient must be a finite real number, a named constant, or a product of
-those, and the products are compared as a rational multiplier times named
-constants, so a float approximating a named constant never matches it. Returns
-`true` when `a`, `b` and `c` contain no named constant.
+Each coefficient must be a finite real number, a named constant, a product of
+those, or a quotient of such a coefficient by a finite, nonzero rational
+coefficient with no named constants. Quotients divide the rational multipliers
+while retaining the numerator's named constants, and terms are compared as a
+rational multiplier times named constants, so a float approximating a named
+constant never matches it. Returns `true` when `a`, `b` and `c` contain no
+named constant.
 """
 function exact_quadratic_log_match(a, b, c, d, e)
     coeffs = map(unwrap_named_constant, (a, b, c, d, e))

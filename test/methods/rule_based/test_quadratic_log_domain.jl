@@ -199,6 +199,16 @@ precise_quadratic_log(u) = SymbolicIntegration.contains_op(SymbolicIntegration.l
             ((-3, π, -2, 2 * Num(π), -8), true),
             ((-3, ℯ, -2, 2 * Num(ℯ), -8), true),
             ((-3, π, -2, 2Float64(π), -8), false),
+            ((-3, π, -2, Num(π) / 2, -2), true),
+            ((-3, π, -2, (1 // 2) * Num(π), -2), true),
+            ((-3, ℯ, -2, Num(ℯ) / 3, -4 // 3), true),
+            ((-3, π, -2, Num(π) / (2 // 3), -6), true),
+            ((-3, π, -2, Float64(π) / 2, -2), false),
+            ((-3, π, -2, Num(π) / a, -2), false),
+            ((-3, π, -2, Num(π) / Num(ℯ), -2), false),
+            ((-3, π, -2, Num(π) / (2 * Num(ℯ)), -2), false),
+            ((-3, π, -2, Num(π) / Inf, -2), false),
+            ((-3, π, -2, Num(π) / 0, -2), false),
         )
         @test SymbolicIntegration.exact_quadratic_log_match(args...) == expected
     end
@@ -231,24 +241,29 @@ end
 @testset "Scaled named-constant numerators" begin
     @variables x
     q = -3 + π * x - 2x^2
-    integrand = (π - 8x + π) / q
-    for method in (nothing, RuleBasedMethod())
-        result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
-        @test precise_quadratic_log(result)
-        derivative = Symbolics.expand_derivatives(Differential(x)(result))
-        for nanmath in (true, false)
-            f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
-            df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
-            for point in (big"0.5", big"-1.0", big"0.0")
-                ref, dref = setprecision(BigFloat, 512) do
-                    X = BigFloat(point)
-                    Q = -3 + π * X - 2X^2
-                    (2 * log(-Q), 2 * (π - 4X) / Q)
+    for (integrand, scale) in (
+            ((π - 8x + π) / q, 2),
+            (((1 // 2) * Num(π) - 2x) / q, 1 // 2),
+            ((Num(π) / 2 - 2x) / q, 1 // 2),
+        )
+        for method in (nothing, RuleBasedMethod())
+            result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+            @test precise_quadratic_log(result)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+                for point in (big"0.5", big"-1.0", big"0.0")
+                    ref, dref = setprecision(BigFloat, 512) do
+                        X = BigFloat(point)
+                        Q = -3 + π * X - 2X^2
+                        (scale * log(-Q), scale * (π - 4X) / Q)
+                    end
+                    value = f(point)
+                    @test isfinite(value)
+                    @test value ≈ ref
+                    @test df(point) ≈ dref
                 end
-                value = f(point)
-                @test isfinite(value)
-                @test value ≈ ref
-                @test df(point) ≈ dref
             end
         end
     end
