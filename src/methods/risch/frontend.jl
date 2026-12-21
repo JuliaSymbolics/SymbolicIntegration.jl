@@ -467,9 +467,18 @@ function same_risch_atom(a, b)
     return true
 end
 
+function is_opaque_risch_atom(node)
+    node isa SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal} || return false
+    return is_risch_variable(node)
+end
+
 function has_distinct_risch_atom(node, x)
     risch_literal_value(node) !== nothing && return false
     node isa Number && return false
+    if is_opaque_risch_atom(node)
+        same_risch_atom(node, x) && return false
+        return SymbolicUtils.iscall(node)
+    end
     isequal(node, x) && return !same_risch_atom(node, x)
     node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.iscall(node) || return false
     for arg in SymbolicUtils.arguments(node)
@@ -1083,7 +1092,7 @@ end
 
 function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
     is_risch_variable(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; filter = term -> !same_risch_atom(term, x), maketerm = preserve_fractional_power_term) do term
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; filter = term -> !is_opaque_risch_atom(term), maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
@@ -1606,12 +1615,12 @@ function integrate_risch(
             throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
         has_distinct_risch_atom(f, x) &&
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
-        # Keep the integration variable's subtree atomic so its argument types are preserved.
+        # Keep recognized atomic variables opaque during rewriting.
         exact_f = SymbolicUtils.Rewriters.Postwalk(
-            exact_float_coefficient; filter = node -> !same_risch_atom(node, x), maketerm = preserve_fractional_power_term
+            exact_float_coefficient; filter = node -> !is_opaque_risch_atom(node), maketerm = preserve_fractional_power_term
         )(f)
         collapsed = SymbolicUtils.Rewriters.Postwalk(
-            collapse_log_exp; filter = node -> !same_risch_atom(node, x), maketerm = preserve_fractional_power_term
+            collapse_log_exp; filter = node -> !is_opaque_risch_atom(node), maketerm = preserve_fractional_power_term
         )(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))

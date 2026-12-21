@@ -233,6 +233,68 @@ end
         @test isapprox(Float64(slope), 1 / (1 + 0.2^2); rtol = 1.0e-12)
     end
 
+    @testset "Callback log-exp rewrite identity" begin
+        @variables n::Int cb(..)[1:2]
+        v = cb(n)[1]
+        foreign = cb(log(exp(n)))[1]
+        integrand = 1 / (1 + foreign^2)
+        @test !isequal(Symbolics.unwrap(v), Symbolics.unwrap(foreign))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, v, strict)
+        uneval = integrate(integrand, v, relaxed)
+        @test uneval isa Num
+        @test isequal(
+            Symbolics.unwrap(uneval),
+            SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(v)),
+        )
+        result = integrate(1 / (1 + foreign^2), foreign, strict)
+        @test result isa Num
+        @test isequal(result, atan(foreign))
+        dresult = Symbolics.derivative(result, foreign)
+        for point in (0.25, 0.75)
+            slope = Symbolics.value(Symbolics.substitute(dresult, Dict(foreign => point); fold = Val(true)))
+            @test isapprox(Float64(slope), 1 / (1 + point^2); rtol = 1.0e-12)
+        end
+        exterior = integrate(log(exp(v)) * exp(2v), v, strict)
+        @test exterior isa Num
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(exterior))
+        dexterior = Symbolics.derivative(exterior, v)
+        for point in (0.3, 0.8)
+            slope = Symbolics.value(Symbolics.substitute(dexterior, Dict(v => point); fold = Val(true)))
+            @test isapprox(Float64(slope), point * exp(2point); rtol = 1.0e-10, atol = 1.0e-12)
+        end
+    end
+
+    @testset "Callback signed-zero rewrite identity" begin
+        @variables cb(..)[1:2]
+        v = cb(big(0) // big(1))[1]
+        foreign = cb(-0.0)[1]
+        integrand = 1 / (1 + foreign^2)
+        @test !isequal(Symbolics.unwrap(v), Symbolics.unwrap(foreign))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, v, strict)
+        uneval = integrate(integrand, v, relaxed)
+        @test uneval isa Num
+        @test isequal(
+            Symbolics.unwrap(uneval),
+            SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(v)),
+        )
+        result = integrate(1 / (1 + v^2), v, strict)
+        @test result isa Num
+        @test isequal(result, atan(v))
+        dresult = Symbolics.derivative(result, v)
+        for point in (0.25, 0.75)
+            slope = Symbolics.value(Symbolics.substitute(dresult, Dict(v => point); fold = Val(true)))
+            @test isapprox(Float64(slope), 1 / (1 + point^2); rtol = 1.0e-12)
+        end
+        same_float = integrate(1 / (1 + foreign^2), foreign, strict)
+        @test same_float isa Num
+        @test isequal(same_float, atan(foreign))
+        dsame = Symbolics.derivative(same_float, foreign)
+        for point in (0.25, 0.75)
+            slope = Symbolics.value(Symbolics.substitute(dsame, Dict(foreign => point); fold = Val(true)))
+            @test isapprox(Float64(slope), 1 / (1 + point^2); rtol = 1.0e-12)
+        end
+    end
+
     @testset "Indexed callback derivative-factor substitution" begin
         @variables cb(..)[1:2] s
         v = cb(sqrt(s)^3)[1]
