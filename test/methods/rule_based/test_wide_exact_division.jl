@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using SymbolicUtils: term
 
 @testset "Wide exact division" begin
     divide = SymbolicIntegration.:⨸
@@ -32,5 +33,14 @@ using Symbolics
                 @test isapprox(slope, integrand(point); rtol = 1.0e-8)
             end
         end
+    end
+
+    n = 10^16
+    held_ratio = n * Num(term(-, term(/, n + 1, n), 1))
+    compile(g) = Symbolics.build_function(g, x; expression = Val(false))
+    for method in (nothing, RuleBasedMethod())
+        F = isnothing(method) ? integrate(held_ratio, x) : integrate(held_ratio, x, method)
+        @test compile(F)(BigFloat(3)) == 3
+        @test compile(Symbolics.derivative(F, x))(BigFloat(3)) == 1
     end
 end
