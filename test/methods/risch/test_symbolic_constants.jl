@@ -115,8 +115,8 @@ end
     end
 
     @testset "Opaque, stateful, and capturing calls remain on normal Risch path" begin
-        ibound_x = Symbolics.Integral(t in Symbolics.ClosedInterval(Num(0), x))(t)
-        ibound_a = Symbolics.Integral(t in Symbolics.ClosedInterval(Num(0), a))(t)
+        ibound_x = Symbolics.Integral(t in (Num(0), x))(t)
+        ibound_a = Symbolics.Integral(t in (Num(0), a))(t)
         opaque_cases = (
             ibound_x,
             ibound_x + a,
