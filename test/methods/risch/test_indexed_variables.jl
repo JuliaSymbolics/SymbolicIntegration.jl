@@ -203,4 +203,21 @@ end
         )
         @test_nowarn R(FloatOnlyCallback(0.8))
     end
+    @testset "Indexed variables with frontend rewrites" begin
+        v = xs[1]
+        cases = (
+            (log(exp(v)) * exp(2v), y -> y * exp(2y)),
+            (exp(v) / (1 + exp(2v)), y -> exp(y) / (1 + exp(2y))),
+            (2v * sqrt(1 + log(exp(v^2))), y -> 2y * sqrt(1 + y^2)),
+        )
+        for (f, expected) in cases
+            result = integrate(f, v, strict)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            slope = Symbolics.build_function(Symbolics.derivative(result, v), v; expression = Val(false))
+            for point in (0.3, 0.8)
+                @test isapprox(slope(point), expected(point); rtol = 1.0e-10, atol = 1.0e-12)
+            end
+        end
+    end
+
 end

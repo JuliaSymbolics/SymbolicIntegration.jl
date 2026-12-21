@@ -136,12 +136,16 @@ end
             include("methods/risch/test_algorithm_internals.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_log_exp_collapse.jl")
+            include("methods/risch/test_commensurate_arguments.jl")
+            include("methods/risch/test_real_harmonic_primitives.jl")
             include("methods/risch/test_atan2.jl")
             include("methods/risch/test_log_trig_stackoverflow.jl")
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
             include("methods/risch/test_algebraic_residues.jl")
             include("methods/risch/test_indexed_variables.jl")
+            include("methods/risch/test_symbolic_constants.jl")
             include("methods/risch/test_tower_symbol_collision.jl")
 
             # test internals of rulebased methods
