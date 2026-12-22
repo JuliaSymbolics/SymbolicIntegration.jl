@@ -44,7 +44,7 @@ function substitution_monomial_degree(f, x)
     isequal(f, x) && return 1
     iscall(f) && operation(f) === (^) || return nothing
     base, exponent = arguments(f)
-    n = exact_integer_exponent(unwrap_const(exponent))
+    n = exact_integer_value(unwrap_const(exponent))
     return isequal(base, x) && n !== nothing && n > 0 ? n : nothing
 end
 
@@ -80,7 +80,7 @@ function substitution_argument(f, x)
     isequal(f, x) && return true
     iscall(f) || return false
     op, args = operation(f), arguments(f)
-    op === (^) && exact_integer_exponent(unwrap_const(args[2])) === nothing && return false
+    op === (^) && exact_integer_value(unwrap_const(args[2])) === nothing && return false
     op in (+, *, /, ^, sqrt, cbrt, sin, cos, exp, log) || return false
     return all(a -> substitution_argument(a, x), args)
 end

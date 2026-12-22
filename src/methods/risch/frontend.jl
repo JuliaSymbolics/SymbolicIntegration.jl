@@ -427,14 +427,15 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
-function exact_integer_exponent(value)
-    if value isa Integer
-        return -typemax(Int) <= value <= typemax(Int) ? Int(value) : nothing
-    elseif value isa Rational && isone(denominator(value))
-        n = numerator(value)
-        return -typemax(Int) <= n <= typemax(Int) ? Int(n) : nothing
-    end
+function exact_integer_value(value)
+    value isa Integer && return value
+    value isa Rational && isone(denominator(value)) && return numerator(value)
     return nothing
+end
+
+function exact_integer_exponent(value)
+    n = exact_integer_value(value)
+    return n !== nothing && -typemax(Int) <= n <= typemax(Int) ? Int(n) : nothing
 end
 
 # A symbolic base keeps the integer type the exponent was written in, since

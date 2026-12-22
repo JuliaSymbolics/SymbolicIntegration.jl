@@ -87,6 +87,30 @@
         @test slope(selected) ≈ cos(1.5) * sqrt(4 - sin(1.5))
     end
 
+    @testset "Exponents wider than Int" begin
+        wide = big(2)^64
+        small = big(8)
+        cases = (
+            ("monomial radicand", n -> x^(n - 1) * sqrt(1 + x^n), n -> sqrt(big(2.0))),
+            ("derivative-factor radicand", n -> (2 + n * x^(n - 1)) * sqrt(2x + x^n), n -> (2 + n) * sqrt(big(3.0))),
+        )
+        for (name, build, expected) in cases, n in (small, wide)
+            for (label, exponent) in (("integer", n), ("denominator-one rational", n // 1))
+                integrand = build(exponent)
+                label == "denominator-one rational" && @test occursin("//1", string(integrand))
+                for catch_errors in (false, true)
+                    @testset "$name, n = $n, $label, catch_errors=$catch_errors" begin
+                        result = integrate(integrand, x, RischMethod(; catch_errors))
+                        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+                        slope = Symbolics.value(substitute(derivative, Dict(x => big(1)); fold = Val(true)))
+                        @test slope ≈ expected(n)
+                    end
+                end
+            end
+        end
+    end
+
     # The factor substitution declines these; the Euler substitution of the radicand applies.
     euler = (
         (sqrt(1 + x^2), t -> sqrt(1 + t^2)),
