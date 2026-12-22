@@ -817,3 +817,14 @@ end
         @test_throws SymbolicIntegration.NotImplementedError SymbolicIntegration.affine_slope(z + px^2 + pa, 2)
     end
 end
+
+@testset "Risch parameterized path declines non-symbol coordinates" begin
+    @variables a t u(t) xs[1:1]
+    strict = RischMethod(catch_errors = false)
+    relaxed = RischMethod(catch_errors = true)
+    for v in (xs[1], u, Differential(t)(u)), f in (1 / (v + a), a * v, a * exp(a * v), a)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, v, strict)
+        unevaluated = integrate(f, v, relaxed)
+        @test isequal(Symbolics.unwrap(unevaluated), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(v)))
+    end
+end
