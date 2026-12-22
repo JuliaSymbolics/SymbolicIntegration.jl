@@ -25,7 +25,7 @@ function substitution_factors!(factors, f, inverse::Bool = false)
     if iscall(f)
         op = operation(f)
         if op === (*)
-            scalar = Rational{BigInt}(1)
+            scalar = 1 // 1
             for arg in arguments(f)
                 c = substitution_factors!(factors, arg, inverse)
                 c === nothing && return nothing
@@ -42,7 +42,7 @@ function substitution_factors!(factors, f, inverse::Bool = false)
         end
     end
     push!(factors, (f, inverse))
-    return Rational{BigInt}(1)
+    return 1 // 1
 end
 
 function substitution_factor_ratio(f, d, x)
@@ -172,29 +172,29 @@ function substitution_radicand(f, inverse::Bool)
     return nothing
 end
 
-function scan_substitution_structure(f, x, inverse::Bool = false)::Int
+function scan_substitution_structure(f, x, inverse::Bool = false, found::Bool = false)::Int
     if SymbolicUtils.isconst(f)
         c = unwrap_const(f)
-        return is_exact_finite_number(c) && !iszero(c) ? 0 : -1
+        return is_exact_finite_number(c) && !iszero(c) ? Int(found) : -1
     end
-    iscall(f) || return 0
+    iscall(f) || return Int(found)
     op = operation(f)
     if op === (*)
-        found = 0
         for arg in arguments(f)
-            status = scan_substitution_structure(arg, x, inverse)
+            status = scan_substitution_structure(arg, x, inverse, found)
             status < 0 && return -1
-            status > 0 && (found = 1)
+            status > 0 && (found = true)
         end
-        return found
+        return Int(found)
     elseif op === (/)
         args = arguments(f)
-        s1 = scan_substitution_structure(args[1], x, inverse)
+        s1 = scan_substitution_structure(args[1], x, inverse, found)
         s1 < 0 && return -1
-        s2 = scan_substitution_structure(args[2], x, !inverse)
+        s2 = scan_substitution_structure(args[2], x, !inverse, s1 > 0)
         s2 < 0 && return -1
-        return (s1 > 0 || s2 > 0) ? 1 : 0
+        return s2
     end
+    found && return 1
     radicand = substitution_radicand(f, inverse)
     return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x) ? 1 : 0
 end
