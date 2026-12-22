@@ -537,26 +537,61 @@ function collapse_log_exp(node)
     return branch_preserving_power(only(arguments(l)), c)
 end
 
-function collapse_callback_argument(arg)
-    iscall(arg) || return arg
-    op = operation(arg)
-    op === log || op === exp || return arg
-    inner = only(arguments(arg))
-    iscall(inner) && operation(inner) === (op === log ? exp : log) || return arg
+const _RISCH_CALLBACK_FLOAT = Union{Float16, Float32, Float64, BigFloat}
+
+function callback_log_exp_value(op, args)
+    (op === log || op === exp) && length(args) == 1 || return nothing
+    inner = only(args)
+    iscall(inner) && operation(inner) === (op === log ? exp : log) || return nothing
+    length(arguments(inner)) == 1 && metadata(inner) === nothing || return nothing
     value = only(arguments(inner))
-    # Both elementary functions preserve the runtime type of these real values.
-    SymbolicUtils.symtype(value) <: Union{Float16, Float32, Float64, BigFloat} || return arg
-    return something(collapse_log_exp(arg), arg)
+    # On their common real domain, both functions preserve these floating types.
+    SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT || return nothing
+    return value
 end
 
-function collapse_scalar_log_exp(node)
-    iscall(node) || return nothing
-    op = operation(node)
-    if SymbolicUtils.issym(op) && SymbolicUtils.symtype(node) <: Real
+function collapse_callback_argument(node, cache)
+    iscall(node) || return node
+    return get!(cache, node) do
+        type = SymbolicUtils.symtype(node)
+        shape = SymbolicUtils.shape(node)
+        type <: Real && shape isa AbstractVector && isempty(shape) || return node
+        op = operation(node)
+        (SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS) || return node
         args = arguments(node)
-        rewritten = map(collapse_callback_argument, args)
-        all(i -> args[i] === rewritten[i], eachindex(args)) && return nothing
-        return maketerm(typeof(node), op, rewritten, metadata(node); type = SymbolicUtils.symtype(node))
+        rewritten = map(arg -> collapse_callback_argument(arg, cache), args)
+        meta = metadata(node)
+        if meta === nothing
+            value = callback_log_exp_value(op, rewritten)
+            if value !== nothing && SymbolicUtils.symtype(value) <: type && isequal(SymbolicUtils.shape(value), shape)
+                return value
+            end
+        end
+        all(i -> args[i] === rewritten[i], eachindex(args)) && return node
+        if SymbolicUtils.isterm(node)
+            return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, rewritten; type, shape, metadata = meta)
+        end
+        result = maketerm(typeof(node), op, rewritten, meta; type)
+        result_type = SymbolicUtils.symtype(result)
+        iscall(result) && result_type <: type && isequal(SymbolicUtils.shape(result), shape) &&
+            isequal(metadata(result), meta) || return node
+        if op === (/)
+            # Keep the original division domain when its operands simplify.
+            return operation(result) === op && all(i -> arguments(result)[i] === rewritten[i], eachindex(args)) ? result : node
+        end
+        operation(result) === op && length(arguments(result)) == length(args) && return result
+        # Canonical addition can collect equal terms, as in t + t becoming 2t.
+        op === (+) && length(args) == 2 && rewritten[1] === rewritten[2] &&
+            SymbolicUtils.ismul(result) && result_type <: _RISCH_CALLBACK_FLOAT &&
+            SymbolicUtils.symtype(rewritten[1]) === result_type && return result
+        return node
+    end
+end
+
+function collapse_scalar_log_exp(node, callback_cache)
+    iscall(node) || return nothing
+    if SymbolicUtils.issym(operation(node)) && SymbolicUtils.symtype(node) <: Real
+        return collapse_callback_argument(node, callback_cache)
     end
     return collapse_log_exp(node)
 end
@@ -2032,7 +2067,12 @@ function integrate_risch(
         filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
         options = (; filter, maketerm = preserve_fractional_power_term)
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; options...)(f)
-        rewrite = non_symbol_coordinate ? collapse_log_exp : collapse_scalar_log_exp
+        rewrite = if non_symbol_coordinate
+            collapse_log_exp
+        else
+            callback_cache = IdDict{typeof(f), typeof(f)}()
+            node -> collapse_scalar_log_exp(node, callback_cache)
+        end
         collapsed = SymbolicUtils.Rewriters.Postwalk(rewrite; options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))

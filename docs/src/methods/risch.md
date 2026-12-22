@@ -395,8 +395,9 @@ For plain-symbol integration, exact coefficient conversion and log-exp simplific
 reach symbolic operators through array indices and record fields. Dependent calls
 and their projections are opaque to coefficient conversion. Log-exp simplification
 can also collapse type-preserving inverse pairs in unprojected scalar dependent-call
-arguments, such as `log(exp(t))` for `t::Float64`, subject to the usual real-domain
-conditions. Non-symbol integration coordinates stay opaque.
+arguments, including inside scalar arithmetic and nested scalar dependent calls.
+For example, `log(exp(t))` can collapse for `t::Float64` on its usual real
+domain. Non-symbol integration coordinates stay opaque.
 
 The Risch method, following Bronstein's book, does not handle:
 

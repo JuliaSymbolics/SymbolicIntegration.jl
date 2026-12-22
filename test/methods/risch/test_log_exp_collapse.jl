@@ -152,30 +152,53 @@ end
 end
 
 @testset "[Risch] log/exp collapse inside scalar dependent calls" begin
-    @variables x t::Float64 n::Int cb(..)
+    @variables x t::Float64 n::Int cb(..) cb2(..) vec_cb(..)[1:2]
     rational = 1 / (1 + x^2)
     pure_callback(z::Float64) = z * z + 1
-    for (arg, sample) in ((log(exp(t)), 0.0), (exp(log(t)), 1.0))
-        f = rational + cb(arg) - cb(t)
-        integrand = build_function(f, x, t, cb; expression = Val(false))
+    cases = (
+        (cb(log(exp(t))), cb(t)),
+        (cb(exp(log(t))), cb(t)),
+        (cb(1 + log(exp(t))), cb(1 + t)),
+        (cb(sin(log(exp(t)))), cb(sin(t))),
+        (cb(log(exp(t)) + t), cb(2t)),
+        (cb(log(exp(log(exp(t))))), cb(t)),
+        (cb(1 + exp(log(t))), cb(1 + t)),
+        (cb2(cb(log(exp(t)))), cb2(cb(t))),
+        (cb2(cb(1 + log(exp(t)))), cb2(cb(1 + t))),
+    )
+    for (lhs, rhs) in cases
+        f = rational + lhs - rhs
+        integrand = build_function(f, x, t, cb, cb2; expression = Val(false))
         for catch_errors in (true, false)
             result = integrate(f, x, RischMethod(; catch_errors))
             @test isequal(result, atan(x))
             slope = build_function(Symbolics.derivative(result, x), x; expression = Val(false))
-            @test slope(0.75) ≈ integrand(0.75, sample, pure_callback)
+            for (point, sample) in ((0.75, 2.0), (-0.25, 1.0))
+                @test slope(point) ≈ integrand(point, sample, pure_callback, pure_callback)
+            end
         end
     end
 
     typed_callback(::Float64) = 0.25
     typed_callback(::Int) = 1.5
-    f = rational + cb(log(exp(n))) - cb(n)
-    integrand = build_function(f, x, n, cb; expression = Val(false))
-    @test integrand(0.75, 0, typed_callback) ≈ 0.64 + 0.25 - 1.5
-    @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
-    @test isequal(
-        Symbolics.unwrap(integrate(f, x, RischMethod())),
-        SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
+    typed_cases = (
+        (rational + cb(log(exp(n))) - cb(n), n, 0),
+        (rational + cb2(cb(1 + log(exp(n)))) - cb2(cb(1 + n)), n, 0),
+        (rational + cb(1 + log(exp(t)) - t) - cb(1), t, 2.0),
     )
+    for (f, arg, sample) in typed_cases
+        integrand = build_function(f, x, arg, cb, cb2; expression = Val(false))
+        outer(z::Float64) = z
+        @test integrand(0.75, sample, typed_callback, outer) ≈ 0.64 + 0.25 - 1.5
+    end
+    projected = rational + cb(vec_cb(1 + log(exp(t)))[1]) - cb(vec_cb(1 + t)[1])
+    for f in (first.(typed_cases)..., projected)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        @test isequal(
+            Symbolics.unwrap(integrate(f, x, RischMethod())),
+            SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
+        )
+    end
 end
 
 @testset "[Risch] exact coefficients during log/exp collapse" begin
