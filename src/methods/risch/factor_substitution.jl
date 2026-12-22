@@ -9,11 +9,6 @@
     return op !== (*) && op !== (/)
 end
 
-function widen_exact_constants(t)
-    c = unwrap_const(t)
-    return c isa Union{Integer, Rational} ? big(c) : nothing
-end
-
 function substitution_factors!(factors, f::Number, inverse::Bool = false)
     is_exact_finite_number(f) && !iszero(f) || return nothing
     scalar = Rational{BigInt}(f)
@@ -177,7 +172,7 @@ function substitution_radicand(f, inverse::Bool)
     return nothing
 end
 
-function scan_substitution_structure(f, inverse::Bool = false)::Int
+function scan_substitution_structure(f, x, inverse::Bool = false)::Int
     if SymbolicUtils.isconst(f)
         c = unwrap_const(f)
         return is_exact_finite_number(c) && !iszero(c) ? 0 : -1
@@ -187,21 +182,21 @@ function scan_substitution_structure(f, inverse::Bool = false)::Int
     if op === (*)
         found = 0
         for arg in arguments(f)
-            status = scan_substitution_structure(arg, inverse)
+            status = scan_substitution_structure(arg, x, inverse)
             status < 0 && return -1
             status > 0 && (found = 1)
         end
         return found
     elseif op === (/)
         args = arguments(f)
-        s1 = scan_substitution_structure(args[1], inverse)
+        s1 = scan_substitution_structure(args[1], x, inverse)
         s1 < 0 && return -1
-        s2 = scan_substitution_structure(args[2], !inverse)
+        s2 = scan_substitution_structure(args[2], x, !inverse)
         s2 < 0 && return -1
         return (s1 > 0 || s2 > 0) ? 1 : 0
     end
     radicand = substitution_radicand(f, inverse)
-    return radicand !== nothing && iscall(radicand) ? 1 : 0
+    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x) ? 1 : 0
 end
 
 function substitution_scale(factors, derivative_factors, x)
@@ -261,6 +256,16 @@ function integrate_substituted_radical(radical, radicand, inverse::Bool, coeffic
     return substitute(result, Dict(x => radicand); fold = Val(true))
 end
 
+function widen_substitution_constant(s)
+    c = unwrap_const(s)
+    return c isa Union{Integer, Rational} ? big(c) : nothing
+end
+
+function widen_substitution_constants(t, x)
+    filter = SymbolicUtils.issym(x) ? Returns(true) : node -> !isequal(node, x)
+    return SymbolicUtils.Rewriters.Postwalk(widen_substitution_constant; filter)(t)
+end
+
 function integrate_factor_substitution(f, x; max_residue_degree)
     SymbolicUtils.issym(x) || return nothing
 
@@ -301,7 +306,7 @@ function integrate_factor_substitution(f, x; max_residue_degree)
         end
     end
 
-    scan_substitution_structure(f) > 0 || return nothing
+    scan_substitution_structure(f, x) > 0 || return nothing
     factors = Tuple{typeof(x), Bool}[]
     scalar = substitution_factors!(factors, f)
     (scalar === nothing || length(factors) < 2) && return nothing
@@ -321,10 +326,7 @@ function integrate_factor_substitution(f, x; max_residue_degree)
             scale = Rational{BigInt}(1)
         else
             substitution_argument(radicand, x) || continue
-            d = Symbolics.derivative(
-                Symbolics.wrap(SymbolicUtils.Rewriters.Postwalk(widen_exact_constants)(radicand)),
-                Symbolics.wrap(x),
-            )
+            d = Symbolics.derivative(Symbolics.wrap(widen_substitution_constants(radicand, x)), Symbolics.wrap(x))
             if derivative_factors === nothing
                 derivative_factors = empty(factors)
             else
