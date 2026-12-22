@@ -806,3 +806,119 @@ end
         end
     end
 end
+
+@testset "Named quadratic prepared dual evaluation" begin
+    @variables x
+    e = -2 * Float64(ℯ) / Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true)
+        F = integrate((ℯ + e * x) / (-3 + π * x - x^2), x, args...)
+        @test SymbolicIntegration.contains_op(SymbolicIntegration.rounded_quadratic_prepared, F)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+        for t in (0.1, 0.5, 0.9)
+            prim, slope, curv = setprecision(BigFloat, 512) do
+                A, B, C, D, E, X = BigFloat.((-3, π, -1, ℯ, e, t))
+                q = A + B * X + C * X^2
+                n = D + E * X
+                scale = E / (2C)
+                root = sqrt(4A * C - B^2)
+                (
+                    scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root),
+                    n / q,
+                    (E * q - n * (B + 2C * X)) / q^2,
+                )
+            end
+            @test isapprox(f(t), prim; rtol = 1.0e-12)
+            @test isapprox(df(t), slope; rtol = 1.0e-12)
+            dual = f(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(dual), prim; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], slope; rtol = 1.0e-12)
+            ddual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(ddual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(ddual)[1], curv; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(f, 200)
+        @test (@allocated quadratic_dual_batch(f, 200)) < 256 * 200
+        quadratic_dual_batch(df, 200)
+        @test (@allocated quadratic_dual_batch(df, 200)) < 256 * 200
+    end
+    a_vertex = -2.4674011002723404
+    vertex = Float64(π) / 2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true)
+        F = integrate((ℯ + e * x) / (a_vertex + π * x - x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        for t in (prevfloat(vertex), vertex, nextfloat(vertex))
+            slope, curv = setprecision(BigFloat, 512) do
+                A, B, C, D, E, X = BigFloat.((a_vertex, π, -1, ℯ, e, t))
+                q = A + B * X + C * X^2
+                n = D + E * X
+                (n / q, (E * q - n * (B + 2C * X)) / q^2)
+            end
+            ddual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(ddual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(ddual)[1], curv; rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "Float32 promotion with named quadratic coefficients" begin
+    @variables x
+    consume(y::Float32) = y
+    a, b, c, d = -3.0f0, π, -1.0f0, ℯ
+    e = -2.0f0 * Float32(d) / Float32(b)
+    point = 0.5f0
+    prim_ref, slope_ref, curv_ref = setprecision(BigFloat, 512) do
+        A, B, C, D, E, X = BigFloat.((a, b, c, d, e, point))
+        q = A + B * X + C * X^2
+        n = D + E * X
+        scale = E / (2C)
+        root = sqrt(4A * C - B^2)
+        (
+            scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root),
+            n / q,
+            (E * q - n * (B + 2C * X)) / q^2,
+        )
+    end
+    @test Float32(slope_ref) === -1.1035147f0
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true), expr_mode in (false, true)
+        F = integrate((d + e * x) / (a + b * x + c * x^2), x, args...)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        build_fn(expr) = expr_mode ?
+            Core.eval(@__MODULE__, Symbolics.build_function(expr, x; expression = Val(true), nanmath)) :
+            Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+        f = build_fn(F)
+        df = build_fn(dF)
+        val = f(point)
+        @test val isa Float32
+        @test abs(val - Float32(prim_ref)) <= 2eps(Float32(prim_ref))
+        slope = df(point)
+        @test slope isa Float32
+        @test consume(slope) === slope
+        @test abs(slope - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        dual = f(ForwardDiff.Dual(point, 1.0f0))
+        @test ForwardDiff.value(dual) isa Float32
+        @test ForwardDiff.partials(dual)[1] isa Float32
+        @test abs(ForwardDiff.value(dual) - Float32(prim_ref)) <= 2eps(Float32(prim_ref))
+        @test abs(ForwardDiff.partials(dual)[1] - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        ddual = df(ForwardDiff.Dual(point, 1.0f0))
+        @test ForwardDiff.value(ddual) isa Float32
+        @test ForwardDiff.partials(ddual)[1] isa Float32
+        @test abs(ForwardDiff.value(ddual) - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        @test abs(ForwardDiff.partials(ddual)[1] - Float32(curv_ref)) <= 2eps(abs(Float32(curv_ref)))
+        @test f(0.5) isa Float64 && df(0.5) isa Float64
+        @test f(big"0.5") isa BigFloat && df(big"0.5") isa BigFloat
+    end
+    F_int = Num(SymbolicIntegration.trinomial_log_fallback(-3, π, -1, ℯ, e, Symbolics.value(x)))
+    df_int = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F_int)), x; expression = Val(false), nanmath = false)
+    @test df_int(0.5f0) isa Float32
+    F_div = integrate((Num(π) / 3 - (2 / 3) * x) / (-3 + π * x - x^2), x, RuleBasedMethod())
+    df_div = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F_div)), x; expression = Val(false), nanmath = false)
+    @test df_div(0.5f0) isa Float64
+    d_big = SymbolicIntegration.SymbolicUtils.term(*, BigFloat(2), ℯ)
+    e_big = -4 * BigFloat(ℯ) / BigFloat(π)
+    F_big = integrate((Num(d_big) + e_big * x) / (-3 + π * x - x^2), x, RuleBasedMethod())
+    f_big = Symbolics.build_function(F_big, x; expression = Val(false), nanmath = false)
+    @test f_big(0.5f0) isa BigFloat
+    @test ForwardDiff.value(f_big(ForwardDiff.Dual(big"0.5", big"1.0"))) isa BigFloat
+end
