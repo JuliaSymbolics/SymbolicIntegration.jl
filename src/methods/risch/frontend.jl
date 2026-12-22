@@ -89,6 +89,17 @@ end
 
 to_symb(t::QQFieldElem) = to_symb(Rational(t))
 
+# `simplify` narrows a radicand to a machine integer, whose `sqrt` generated code
+# evaluates in `Float64` whatever the precision of its input. A `BigInt` one keeps it.
+function widen_radicands(ex)
+    SymbolicUtils.iscall(ex) || return ex
+    op, args = SymbolicUtils.operation(ex), SymbolicUtils.arguments(ex)
+    op === sqrt && return SymbolicUtils.term(sqrt, big(SymbolicUtils.unwrap_const(only(args))))
+    return op(map(widen_radicands, args)...)
+end
+
+exact_sqrt(y) = widen_radicands(SymbolicUtils.simplify(SymbolicUtils.term(sqrt, y)))
+
 function to_symb(t::QQBarFieldElem)
     if degree(t) == 1
         return to_symb(Rational{BigInt}(t))
@@ -98,14 +109,14 @@ function to_symb(t::QQBarFieldElem)
     if degree(f) == 2 && iszero(coeff(f, 1))
         y = to_symb(-coeff(f, 0) // coeff(f, 2))
         if y >= 0
-            term_sqrt = SymbolicUtils.simplify(SymbolicUtils.term(sqrt, y))
+            term_sqrt = exact_sqrt(y)
             if t == maximum(conjugates(t))
                 return term_sqrt
             else
                 return -term_sqrt
             end
         else
-            term_sqrt = SymbolicUtils.simplify(SymbolicUtils.term(sqrt, -y))
+            term_sqrt = exact_sqrt(-y)
             if imag(t) == maximum(imag.(conjugates(t)))
                 return term_sqrt * im
             else

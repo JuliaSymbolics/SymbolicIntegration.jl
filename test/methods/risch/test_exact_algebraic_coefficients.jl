@@ -2,6 +2,7 @@ using Test
 using SymbolicIntegration
 using Symbolics
 using SymbolicUtils
+using Nemo: Nemo, algebraic_closure
 
 # A rational function whose partial fraction decomposition needs an algebraic
 # extension must keep its coefficients exact: the roots of `x^2 - 2` belong in
@@ -102,6 +103,42 @@ end
             result = integrate(f, x, RischMethod())
             residual = Symbolics.expand_derivatives(D(result)) - f
             @test !contains_inexact_number(Symbolics.simplify(residual; expand = true))
+        end
+    end
+
+    @testset "Generated functions keep the precision of their input" begin
+        generated(ex) = Symbolics.build_function(ex, x; expression = Val(false))
+
+        # `sqrt(1.5)` lies just inside the pole of 1/(2x^2 - 3).
+        F = integrate(1 / (2x^2 - 3), x, RischMethod(catch_errors = false))
+        point = sqrt(1.5)
+        @test 2 * big(point)^2 < 3
+        @test isfinite(generated(F)(point))
+        @test isfinite(generated(Symbolics.derivative(F, x))(point))
+
+        setprecision(BigFloat, 256) do
+            F = integrate(1 / (x^2 + 2), x, RischMethod(catch_errors = false))
+            point = big(1) / big(8)
+            expected = atan(point / sqrt(big(2))) / sqrt(big(2))
+            @test abs(generated(F)(point) - expected) <= 64 * eps(big(1.0))
+        end
+    end
+
+    @testset "Both conjugates of a square root convert exactly" begin
+        QQBar = algebraic_closure(Nemo.QQ)
+        setprecision(BigFloat, 256) do
+            for n in (2, 12, 6 // 49), sign in (1, -1)
+                root = big(sign) * sqrt(big(n))
+                q = QQBar(numerator(n)) / QQBar(denominator(n))
+                value = Symbolics.build_function(
+                    SymbolicIntegration.to_symb(sign * sqrt(q)), x; expression = Val(false)
+                )(0)
+                @test abs(value - root) <= 64 * eps(big(1.0))
+                value = Symbolics.build_function(
+                    SymbolicIntegration.to_symb(sign * sqrt(-q)), x; expression = Val(false)
+                )(0)
+                @test abs(value - root * im) <= 64 * eps(big(1.0))
+            end
         end
     end
 end
