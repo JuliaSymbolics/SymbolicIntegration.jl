@@ -480,6 +480,18 @@ end
         @test direct(Float16.((0, 1 / 16, 2, 1 / 2))...) == dF(Float16.((0, 1 / 16, 2, 1 / 2))...)
     end
 
+    @testset "parameter derivatives of the scaled pair" begin
+        primitive = integrate(1 / (a * (x + b)) + 3 / (a * (x + c)), x, strict)
+        point = (0.5, 2.0, 1.5, 2.5)
+        reference(xv, av, bv, cv) = (log(abs(xv + bv)) + 3log(abs(xv + cv))) / av
+        for (v, i) in ((a, 2), (b, 3), (c, 4))
+            dp = compiled(expand_derivatives(Differential(v)(primitive)))
+            h = 1.0e-6
+            shifted(sign) = ntuple(j -> j == i ? point[j] + sign * h : point[j], 4)
+            @test isapprox(dp(point...), (reference(shifted(1)...) - reference(shifted(-1)...)) / 2h; rtol = 1.0e-6)
+        end
+    end
+
     @testset "other working types keep their type" begin
         values = (0, 2.0^-30, 2, 1 / 2)
         g32 = Float32(2)^100 / (a * (Float32(1 / 16) * x + b)) + Float32(2)^100 / (a * (Float32(1 / 16) * x + c))
