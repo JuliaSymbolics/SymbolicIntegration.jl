@@ -1,8 +1,6 @@
 using Test
 using SymbolicIntegration
 using Symbolics
-import Nemo
-import SymbolicUtils
 
 @testset "Near-square quartic antiderivatives" begin
     @variables x
@@ -21,23 +19,13 @@ import SymbolicUtils
         ("nonzero radical in the rule", (5 - x^2) / ordinary, methods),
     )
 
-    # Retain enough precision to differentiate the cancelling logarithms near zero.
-    real_field = Nemo.ArbField(precision(BigFloat))
-    numeric_roots = SymbolicUtils.Postwalk() do term
-        if SymbolicUtils.iscall(term) && SymbolicUtils.operation(term) === SymbolicIntegration.Root
-            return BigFloat(real_field(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term)))))
-        end
-        return term
-    end
-
     evaluate(f) = Symbolics.build_function(f, x; expression = Val(false))
     @testset "$name" for (name, integrand, apis) in cases
         @testset "$method" for (method, args) in apis
             result = integrate(integrand, x, args...)
             @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
-            primitive = Num(numeric_roots(Symbolics.unwrap(result)))
-            value = evaluate(primitive)
-            slope = evaluate(Symbolics.derivative(primitive, x))
+            value = evaluate(result)
+            slope = evaluate(Symbolics.derivative(result, x))
             expected = evaluate(integrand)
             for point in BigFloat.((-25000, -1 // 4, 1, 9000))
                 @test isfinite(value(point))
