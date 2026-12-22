@@ -69,6 +69,27 @@ struct TypedRead end
         end
     end
 
+    @testset "Held mixed coefficients" begin
+        for v in (x, xs[1])
+            product = Num(SymbolicUtils.term(*, 0.1, Symbolics.unwrap(v), 10.0; type = Real))
+            f = (Int64(1) << 54) * (product - v)
+            evaluate = Symbolics.build_function(f, v; expression = Val(false))
+            points = (BigFloat("0.75"), BigFloat("-0.75"))
+            reference(point) = (BigFloat(0.1) * 10 - 1) * big(2)^54 * point
+            for point in points
+                @test evaluate(point) == reference(point)
+            end
+            for method in (strict, relaxed)
+                primitive = integrate(f, v, method)
+                derivative = Symbolics.derivative(primitive, v)
+                evaluate_slope = Symbolics.build_function(derivative, v; expression = Val(false))
+                for point in points
+                    @test evaluate_slope(point) == reference(point)
+                end
+            end
+        end
+    end
+
     @testset "Risch backend parity with scalar variable" begin
         v = xs[1]
         integrand_cases = (

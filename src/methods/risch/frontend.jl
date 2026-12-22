@@ -2042,6 +2042,26 @@ function _is_risch_symbolic_constant(f, x)
     return _risch_x_independent_check(f, x, IdDict{Any, Bool}()) === true
 end
 
+function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}) where {T}
+    iscall(node) || return node
+    isequal(node, x) && return coordinate
+    SymbolicUtils.default_substitute_filter(node) || return node
+    return get!(cache, node) do
+        args = arguments(node)
+        all(SymbolicUtils.isconst, args) && return node
+        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache), args)
+        all(i -> args[i] === replaced[i], eachindex(args)) && return node
+        op, meta = operation(node), metadata(node)
+        if SymbolicUtils.isterm(node)
+            # Keep held arithmetic intact until the exact-coefficient pass.
+            return SymbolicUtils.Term{SymbolicUtils.SymReal}(
+                op, replaced; type = SymbolicUtils.symtype(node), shape = SymbolicUtils.shape(node), metadata = meta
+            )
+        end
+        return maketerm(T, op, replaced, meta)
+    end
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
@@ -2055,13 +2075,13 @@ function integrate_risch(
             is_risch_variable(x) && !has_distinct_risch_atom(f, x) ||
                 throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
             coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
-            # Keep held constant arithmetic and explicitly shaped algebraic residues intact.
-            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
-            scalar = substitute(f, Dict(x => coordinate); fold = Val(false), filterer)
+            scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}())
             result = integrate_risch(
                 scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
                 catchNotImplementedError = false, catchAlgorithmFailedError = false
             )
+            # Keep explicitly shaped algebraic residues intact.
+            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
             return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
         end
         filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
