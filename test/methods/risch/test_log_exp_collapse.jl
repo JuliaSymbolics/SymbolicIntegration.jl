@@ -151,6 +151,33 @@ end
     end
 end
 
+@testset "[Risch] log/exp collapse inside scalar dependent calls" begin
+    @variables x t::Float64 n::Int cb(..)
+    rational = 1 / (1 + x^2)
+    pure_callback(z::Float64) = z * z + 1
+    for (arg, sample) in ((log(exp(t)), 0.0), (exp(log(t)), 1.0))
+        f = rational + cb(arg) - cb(t)
+        integrand = build_function(f, x, t, cb; expression = Val(false))
+        for catch_errors in (true, false)
+            result = integrate(f, x, RischMethod(; catch_errors))
+            @test isequal(result, atan(x))
+            slope = build_function(Symbolics.derivative(result, x), x; expression = Val(false))
+            @test slope(0.75) ≈ integrand(0.75, sample, pure_callback)
+        end
+    end
+
+    typed_callback(::Float64) = 0.25
+    typed_callback(::Int) = 1.5
+    f = rational + cb(log(exp(n))) - cb(n)
+    integrand = build_function(f, x, n, cb; expression = Val(false))
+    @test integrand(0.75, 0, typed_callback) ≈ 0.64 + 0.25 - 1.5
+    @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    @test isequal(
+        Symbolics.unwrap(integrate(f, x, RischMethod())),
+        SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
+    )
+end
+
 @testset "[Risch] exact coefficients during log/exp collapse" begin
     @variables x
     # 10 times the exact binary value of 0.1 is 1 + 2^-54.

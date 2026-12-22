@@ -14,6 +14,19 @@ struct FloatOnlyCallback
 end
 (c::FloatOnlyCallback)(::Float64) = [c.y, 2.0]
 
+struct NumericCast <: SymbolicUtils.Operator end
+(op::NumericCast)(v::Num, ::Type{T}) where {T <: Real} =
+    Num(SymbolicUtils.term(op, Symbolics.unwrap(v); type = T))
+
+function SymbolicUtils.Code.function_to_expr(::NumericCast, node, state)
+    arg = SymbolicUtils.Code.toexpr(only(SymbolicUtils.arguments(node)), state)
+    return Expr(:call, SymbolicUtils.symtype(node), arg)
+end
+
+struct TypedRead end
+(::TypedRead)(::Float64) = [0.25, 0.0]
+(::TypedRead)(::Int) = [1.5, 0.0]
+
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
     relaxed = RischMethod(catch_errors = true)
@@ -237,6 +250,31 @@ end
         end
         slope = Symbolics.value(Symbolics.substitute(dresult, Dict(float_atom => 0.2); fold = Val(true)))
         @test isapprox(Float64(slope), 1 / (1 + 0.2^2); rtol = 1.0e-12)
+    end
+
+    @testset "Callback arguments with different symbolic result types" begin
+        @variables sensor(..)[1:2] sample_id
+        cast = NumericCast()
+        v = sensor(cast(sample_id, Float64))[1]
+        other = sensor(cast(sample_id, Int))[1]
+        f = 1 / (1 + other^2)
+        evaluate(g) = Symbolics.build_function(g, sample_id, sensor; expression = Val(false))(1, TypedRead())
+        @test evaluate(v) == 0.25
+        @test evaluate(other) == 1.5
+        @test evaluate(f) ≈ 1 / (1 + 1.5^2)
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, v, strict)
+        @test isequal(
+            Symbolics.unwrap(integrate(f, v, relaxed)),
+            SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(v)),
+        )
+        for method in (strict, relaxed)
+            @test isequal(integrate(1 / (1 + v^2), v, method), atan(v))
+        end
+
+        shaped(n) = SymbolicUtils.term(
+            cast, Symbolics.unwrap(sample_id); type = Vector{Real}, shape = SymbolicUtils.ShapeVecT((1:n,))
+        )
+        @test !SymbolicIntegration.same_risch_atom(shaped(2), shaped(3))
     end
 
     @testset "Callback log-exp rewrite identity" begin

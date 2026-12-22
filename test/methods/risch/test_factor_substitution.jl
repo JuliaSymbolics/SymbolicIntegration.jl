@@ -64,30 +64,27 @@
         end
     end
 
-    @testset "scalar widening allocation" begin
-        radicand = Symbolics.unwrap(4 - sin(2x))
-        function original_widen(t)
-            widen = Symbolics.SymbolicUtils.Rewriters.Postwalk() do s
-                c = Symbolics.SymbolicUtils.unwrap_const(s)
-                return c isa Union{Integer, Rational} ? big(c) : nothing
-            end
-            return widen(t)
+    @testset "Widen constants outside the coordinate" begin
+        @variables xs[1:2] sensor(..)[1:2]
+        v = sensor(1)[1]
+        for coord in (x, xs[1], v)
+            radicand = Symbolics.unwrap(4 - sin(2coord))
+            widened = SymbolicIntegration.widen_substitution_constants(radicand, Symbolics.unwrap(coord))
+            @test isequal(widened, radicand)
+            args = Symbolics.SymbolicUtils.arguments(widened)
+            @test any(a -> Symbolics.SymbolicUtils.unwrap_const(a) isa BigInt, args)
         end
-        function scalar_widen(t)
-            widen = Symbolics.SymbolicUtils.Rewriters.Postwalk() do s
-                c = Symbolics.SymbolicUtils.unwrap_const(s)
-                return c isa Union{Integer, Rational} ? big(c) : nothing
-            end
-            return widen(t)
-        end
-        for _ in 1:5
-            original_widen(radicand)
-            scalar_widen(radicand)
-        end
-        @test isequal(scalar_widen(radicand), original_widen(radicand))
-        original_alloc = minimum(@allocated(original_widen(radicand)) for _ in 1:7)
-        scalar_alloc = minimum(@allocated(scalar_widen(radicand)) for _ in 1:7)
-        @test scalar_alloc <= original_alloc
+        selected(::Int) = [0.75, 0.0]
+        selected(::BigInt) = [1.5, 0.0]
+        radicand = 4 - sin(2v)
+        widened = SymbolicIntegration.widen_substitution_constants(Symbolics.unwrap(radicand), Symbolics.unwrap(v))
+        evaluate = build_function(Num(widened), sensor; expression = Val(false))
+        @test evaluate(selected) ≈ 4 - sin(1.5)
+
+        f = cos(2v) * sqrt(radicand)
+        result = integrate(f, v, RischMethod(catch_errors = false))
+        slope = build_function(Symbolics.derivative(result, v), sensor; expression = Val(false))
+        @test slope(selected) ≈ cos(1.5) * sqrt(4 - sin(1.5))
     end
 
     # The factor substitution declines these; the Euler substitution of the radicand applies.

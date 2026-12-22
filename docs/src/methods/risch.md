@@ -395,9 +395,12 @@ When integrating with respect to a plain symbol, Risch converts floating-point
 coefficients and simplifies log-exp pairs inside `SymbolicUtils.Operator`
 applications, including `Differential` and, when available, `NormalDerivative`.
 Both rewrites reach the operator's arguments through array indices and
-symbolic record fields, including combinations of the two. They stop at
-symbolic dependent-variable calls such as `u(t)` and their array or field
-projections, even when nested inside an operator.
+symbolic record fields, including combinations of the two. Coefficient
+conversion stops at symbolic dependent-variable calls and their projections
+to preserve runtime dispatch. For a scalar dependent call, an argument such as
+`log(exp(t))` with `t::Float64` can simplify to `t` under the same real-domain
+conditions as the standalone rewrite. Array and field projections of
+dependent calls and non-symbol integration coordinates stay opaque.
 
 The Risch method, following Bronstein's book, does not handle:
 

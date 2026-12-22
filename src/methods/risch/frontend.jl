@@ -464,7 +464,10 @@ function same_risch_atom(a, b, matched = nothing)::Bool
         return SymbolicUtils.issym(a) && SymbolicUtils.issym(b) && isequal(a, b)
     end
     SymbolicUtils.iscall(a) && SymbolicUtils.iscall(b) || return false
-    SymbolicUtils.operation(a) === SymbolicUtils.operation(b) || return false
+    typeof(a) === typeof(b) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
+    SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) || return false
+    isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) || return false
+    isequal(SymbolicUtils.operation(a), SymbolicUtils.operation(b)) || return false
     matched === nothing && (matched = IdDict{Tuple{Any, Any}, Nothing}())
     pair = (a, b)
     haskey(matched, pair) && return true
@@ -567,6 +570,30 @@ function collapse_log_exp(node)
     c = SymbolicUtils.unwrap_const(c)
     c isa Union{Integer, Rational} || return nothing
     return branch_preserving_power(only(arguments(l)), c)
+end
+
+function collapse_callback_argument(arg)
+    iscall(arg) || return arg
+    op = operation(arg)
+    op === log || op === exp || return arg
+    inner = only(arguments(arg))
+    iscall(inner) && operation(inner) === (op === log ? exp : log) || return arg
+    value = only(arguments(inner))
+    # Both elementary functions preserve the runtime type of these real values.
+    SymbolicUtils.symtype(value) <: Union{Float16, Float32, Float64, BigFloat} || return arg
+    return something(collapse_log_exp(arg), arg)
+end
+
+function collapse_scalar_log_exp(node)
+    iscall(node) || return nothing
+    op = operation(node)
+    if SymbolicUtils.issym(op) && SymbolicUtils.symtype(node) <: Real
+        args = arguments(node)
+        rewritten = map(collapse_callback_argument, args)
+        all(i -> args[i] === rewritten[i], eachindex(args)) && return nothing
+        return maketerm(typeof(node), op, rewritten, metadata(node); type = SymbolicUtils.symtype(node))
+    end
+    return collapse_log_exp(node)
 end
 
 function has_complex_constant(node)
@@ -2043,7 +2070,8 @@ function integrate_risch(
             maketerm = preserve_fractional_power_term,
         )
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)
-        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; walk_options...)(exact_f)
+        simplify_log_exp = scalar_x ? collapse_scalar_log_exp : collapse_log_exp
+        collapsed = SymbolicUtils.Rewriters.Postwalk(simplify_log_exp; walk_options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
