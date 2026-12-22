@@ -398,11 +398,18 @@ can also collapse type-preserving inverse pairs in unprojected scalar dependent-
 arguments, including inside scalar arithmetic and nested scalar dependent calls,
 while leaving discontinuous operations such as `floor` and scaled-log powers such as
 `exp(2 * log(t))` opaque. For example, `log(exp(t))` can collapse for `t::Float64`
-on its usual real domain. Non-symbol integration coordinates stay opaque, external
-`SymbolicUtils.Operator` terms in coordinates are matched by identity, and inert
-annotations on a direct built-in `getindex` read of a bare array symbol, or on that
-array symbol, are ignored. Annotations nested inside other operations, including
-custom functions whose code generation can inspect them, must match.
+on its usual real domain. Non-symbol integration coordinates stay opaque and external
+`SymbolicUtils.Operator` terms in coordinates are matched by identity.
+
+Callback coordinates and the integrand atoms that must match them are compared by
+structure. Annotations (metadata) are ignored on built-in array reads such as
+`getindex`, on plain symbolic callback calls, and on arithmetic or elementary functions
+of their arguments, because the generated code does not depend on them. This covers an
+annotation on the root read itself, as in `cb(t)[1]` against a labelled `cb(t)[1]`, and
+an annotation on a leaf inside a callback argument. Any other operation, including a
+registered function with its own `function_to_expr` method, can read annotations such as
+`Symbolics.VariableDefaultValue` anywhere in its subtree. Annotations in those subtrees
+must match, and a mismatch leaves the integral unevaluated.
 
 The Risch method, following Bronstein's book, does not handle:
 

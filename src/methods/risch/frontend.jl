@@ -448,18 +448,26 @@ function same_risch_metadata(a, b)
     for (from, to) in ((ma, mb), (mb, ma))
         from === nothing && continue
         for (key, value) in from
-            key === Symbolics.VariableDefaultValue && is_risch_variable(a) && continue
             to !== nothing && haskey(to, key) && to[key] === value || return false
         end
     end
     return true
 end
 
-function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any, Bool}, Nothing}(), exact::Bool = false)::Bool
+# Built-in arithmetic, elementary functions, array reads and plain symbolic calls generate
+# code from their arguments' values alone. Any other operation can have a registered
+# code generator that reads annotations from its subtree.
+is_inert_risch_operation(op) =
+    SymbolicUtils.issym(op) || op === getindex || any(f -> op === f, (+, -, *, /, ^)) ||
+    any(f -> op === f, _RISCH_SCALAR_CONSTANT_OPS)
+
+# `visible` marks a subtree that a registered code generator can inspect. Annotations
+# outside such subtrees do not change the generated code and are ignored.
+function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any, Bool}, Nothing}(), visible::Bool = false)::Bool
     a === b && return true
     if SymbolicUtils.issym(a) && SymbolicUtils.issym(b)
         return Symbol(a) === Symbol(b) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
-            isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && same_risch_metadata(a, b)
+            isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && (!visible || same_risch_metadata(a, b))
     end
     if !iscall(a) || !iscall(b)
         a, b = unwrap_const(a), unwrap_const(b)
@@ -471,23 +479,13 @@ function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any, Bool}, Nothing}(
     (opa === opb || (SymbolicUtils.issym(opa) && same_risch_atom(opa, opb, matched, true))) &&
         SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
         isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
-    pair = (a, b, exact)
+    visible |= !is_inert_risch_operation(opa)
+    pair = (a, b, visible)
     haskey(matched, pair) && return true
     aa, bb = arguments(a), arguments(b)
     length(aa) == length(bb) || return false
-    # Annotations on a direct built-in read, or on its bare array symbol, do not change the
-    # generated lookup. Everything nested under another operation is compared exactly.
-    direct_array_read = !exact && opa === getindex && !isempty(aa) &&
-        SymbolicUtils.issym(first(aa)) && SymbolicUtils.issym(first(bb))
-    if direct_array_read
-        array_a, array_b = first(aa), first(bb)
-        Symbol(array_a) === Symbol(array_b) && SymbolicUtils.symtype(array_a) === SymbolicUtils.symtype(array_b) &&
-            isequal(SymbolicUtils.shape(array_a), SymbolicUtils.shape(array_b)) || return false
-        all(i -> same_risch_atom(aa[i], bb[i], matched, true), 2:length(aa)) || return false
-    else
-        same_risch_metadata(a, b) || return false
-        all(i -> same_risch_atom(aa[i], bb[i], matched, true), eachindex(aa)) || return false
-    end
+    (!visible || same_risch_metadata(a, b)) || return false
+    all(i -> same_risch_atom(aa[i], bb[i], matched, visible), eachindex(aa)) || return false
     matched[pair] = nothing
     return true
 end

@@ -42,6 +42,13 @@ function SymbolicUtils.Code.function_to_expr(::typeof(tagged_read), node, state)
     return :(Float64($(SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Calibration, 0))))
 end
 
+default_read(x) = x
+Symbolics.@register_symbolic default_read(x::Real)::Real
+
+function SymbolicUtils.Code.function_to_expr(::typeof(default_read), node, state)
+    return :(Float64($(SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Symbolics.VariableDefaultValue, 0))))
+end
+
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
     relaxed = RischMethod(catch_errors = true)
@@ -385,12 +392,9 @@ end
 
         other_idx = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(arr[2]), ChannelLabel, "pressure [bar]"))
         other_sym = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(other_arr[1]), ChannelLabel, "pressure [bar]"))
-        proj = sensor(reading)[1]
-        proj_labelled = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(proj), ChannelLabel, "pressure [bar]"))
         for (integrand, coord) in (
                 (inv(1 + p^2), other_idx),
                 (inv(1 + p^2), other_sym),
-                (inv(1 + proj^2), proj_labelled),
             )
             @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, coord, strict)
             uneval = Symbolics.unwrap(integrate(integrand, coord, relaxed))
@@ -441,6 +445,61 @@ end
         )
     end
 
+    @testset "Annotated callback projections" begin
+        @variables reading::Float64 sensor(..)[1:2]
+        label(x, value = :pressure) = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(x), ChannelLabel, value))
+        closed = RischMethod(use_algebraic_closure = true, catch_errors = false)
+        callback(z) = [z + 0.25, 0.0]
+        slope_of(result, v) = Symbolics.build_function(
+            Symbolics.derivative(result, v), reading, sensor; expression = Val(false)
+        )(0.25, callback)
+        value_of(g) = Symbolics.build_function(g, reading, sensor; expression = Val(false))(0.25, callback)
+        function check_projection(integrand, coord)
+            for method in (strict, relaxed, closed)
+                result = integrate(integrand, coord, method)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                @test slope_of(result, coord) ≈ value_of(integrand)
+            end
+        end
+
+        @testset "Annotation on the read" begin
+            for arg in (0.25, reading, reading + 0.0)
+                v = sensor(arg)[1]
+                vtag = label(v)
+                @test value_of(inv(1 + v^2)) ≈ 0.8
+                @test value_of(inv(1 + vtag^2)) ≈ 0.8
+                check_projection(inv(1 + v^2), vtag)
+                check_projection(inv(1 + vtag^2), v)
+                check_projection(inv(1 + vtag^2), label(v, :outlet))
+            end
+        end
+
+        @testset "Annotation on a callback argument" begin
+            for (plain, tagged) in (
+                    (sensor(reading)[1], sensor(label(reading))[1]),
+                    (sensor(reading + 0.0)[1], sensor(label(reading) + 0.0)[1]),
+                    (sensor(sin(reading))[1], sensor(sin(label(reading)))[1]),
+                    (sensor(reading)[1], label(sensor(label(reading))[1])),
+                )
+                check_projection(inv(1 + plain^2), tagged)
+                check_projection(inv(1 + tagged^2), plain)
+                @test !SymbolicIntegration.same_risch_atom(
+                    Symbolics.unwrap(plain), Symbolics.unwrap(sensor(reading + 1.0)[1])
+                )
+            end
+        end
+
+        @testset "Different reads stay distinct" begin
+            v = sensor(reading)[1]
+            for other in (label(sensor(reading)[2]), label(sensor(reading + 1.0)[1]), label(sensor(label(reading) + 1.0)[1]))
+                integrand = inv(1 + v^2)
+                @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, other, strict)
+                uneval = Symbolics.unwrap(integrate(integrand, other, relaxed))
+                @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(other)))
+            end
+        end
+    end
+
     @testset "Custom code generation reading array annotations" begin
         @variables arr[1:2] sensor(..)[1:2]
         p = arr[1]
@@ -463,6 +522,30 @@ end
         for method in (strict, relaxed)
             @test isequal(integrate(g, t1, method), atan(t1))
         end
+    end
+
+    @testset "Custom code generation reading default values" begin
+        @variables s::Float64 sensor(..)[1:2]
+        with_default(n) = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(s), Symbolics.VariableDefaultValue, n))
+        evaluate(g) = Symbolics.build_function(g, sensor; expression = Val(false))(z -> [z, 0.0])
+        t1, t2 = sensor(default_read(with_default(1.25)))[1], sensor(default_read(with_default(2.25)))[1]
+        g = inv(1 + t1^2)
+        @test evaluate(t1) == 1.25
+        @test evaluate(t2) == 2.25
+        @test evaluate(g) == inv(1 + 1.25^2)
+        @test !SymbolicIntegration.same_risch_atom(Symbolics.unwrap(t1), Symbolics.unwrap(t2))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(g, t2, strict)
+        uneval = Symbolics.unwrap(integrate(g, t2, relaxed))
+        @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(g), Symbolics.unwrap(t2)))
+        for method in (strict, relaxed)
+            result = integrate(g, t1, method)
+            @test isequal(result, atan(t1))
+            slope = Symbolics.build_function(Symbolics.derivative(result, t1), sensor; expression = Val(false))
+            @test slope(z -> [z, 0.0]) == inv(1 + 1.25^2)
+        end
+
+        plain1, plain2 = sensor(with_default(1.25))[1], sensor(with_default(2.25))[1]
+        @test SymbolicIntegration.same_risch_atom(Symbolics.unwrap(plain1), Symbolics.unwrap(plain2))
     end
 
     @testset "Callback log-exp rewrite identity" begin
