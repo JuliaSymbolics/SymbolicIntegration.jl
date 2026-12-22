@@ -100,9 +100,19 @@
     end
 
     @testset "Outside the supported products" begin
-        for f in (asin(x)^2, asin(x) / x^2, sqrt(x) * asin(x), sqrt(x) * atan(x), sqrt(x) * log(x), sqrt(x) * log(1 + x))
+        for f in (asin(x)^2, asin(x) / x^2, sqrt(x) * asin(x))
             @test isequal(integrate(f, x, RischMethod()), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+    end
+
+    @testset "Radical times logarithm" begin
+        for f in (sqrt(x) * log(x), sqrt(x) * log(1 + x)), point in (1 // 4, 1 // 2, 3, 9)
+            result = integrate(f, x, RischMethod())
+            @test !SymbolicIntegration.contains_int(result)
+            h = 1.0e-5
+            slope = (evaluate(result, point + h) - evaluate(result, point - h)) / 2h
+            @test slope ≈ evaluate(f, point) rtol = 1.0e-6
         end
     end
 
