@@ -163,6 +163,16 @@ function format_substitution_primitive(f)
     return nothing
 end
 
+function widen_substitution_constant(s)
+    c = unwrap_const(s)
+    return c isa Union{Integer, Rational} ? big(c) : nothing
+end
+
+function widen_substitution_constants(t, x)
+    filter = SymbolicUtils.issym(x) ? Returns(true) : node -> !isequal(node, x)
+    return SymbolicUtils.Rewriters.Postwalk(widen_substitution_constant; filter)(t)
+end
+
 function integrate_factor_substitution(f, x; max_residue_degree)
     SymbolicUtils.issym(x) && has_substitution_radicand(f, x) || return nothing
     factors = Tuple{typeof(x), Bool}[]
@@ -170,10 +180,6 @@ function integrate_factor_substitution(f, x; max_residue_degree)
     (scalar === nothing || length(factors) < 2) && return nothing
 
     derivative_factors = empty(factors)
-    widen = SymbolicUtils.Rewriters.Postwalk() do t
-        c = unwrap_const(t)
-        return c isa Union{Integer, Rational} ? big(c) : nothing
-    end
     for (i, (radical, inverse)) in pairs(factors)
         radicand = substitution_radicand(radical, inverse)
         radicand === nothing && continue
@@ -182,7 +188,7 @@ function integrate_factor_substitution(f, x; max_residue_degree)
         monomial = substitution_monomial_slope(radicand, x)
         if monomial === nothing
             substitution_argument(radicand, x) || continue
-            d = Symbolics.derivative(Symbolics.wrap(widen(radicand)), Symbolics.wrap(x))
+            d = Symbolics.derivative(Symbolics.wrap(widen_substitution_constants(radicand, x)), Symbolics.wrap(x))
             empty!(derivative_factors)
             derivative_scalar = substitution_factors!(derivative_factors, Symbolics.unwrap(d))
             derivative_scalar === nothing && continue
