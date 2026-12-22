@@ -110,9 +110,10 @@ end
                 slope = setprecision(BigFloat, 512) do
                     BigFloat(π) / BigFloat(a)
                 end
-                for (p, q, value_at_zero, expected_slope) in (
-                        (π + 2c * x, a + x * (π + c * x), expected, slope),
-                        (π - 6x, -3 + x * (π - (big(5) // 2) * x) - (1 // big(2)) * x^2, log(BigFloat(3)), -BigFloat(π) / 3),
+                for (p, q, value_at_zero, expected_slope, qa, qc) in (
+                        (π + 2c * x, a + x * (π + c * x), expected, slope, a, c),
+                        (π + 2c * x, a + π * x + c * x^2, expected, slope, a, c),
+                        (π - 6x, -3 + x * (π - (big(5) // 2) * x) - (1 // big(2)) * x^2, log(BigFloat(3)), -BigFloat(π) / 3, big(-3), big(-3)),
                     )
                     for args in ((), (RuleBasedMethod(),))
                         F = integrate(p / q, x, args...)
@@ -122,12 +123,32 @@ end
                             value = f(0.0)
                             @test value isa BigFloat
                             @test abs(value - value_at_zero) <= 2eps(value_at_zero)
+                            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+                            derivative = df(0.0)
+                            @test derivative isa BigFloat
+                            @test abs(derivative - expected_slope) <= 2eps(BigFloat(expected_slope))
+                            for pt in (0.5, 0.5f0)
+                                fd_slope, fd_curv = setprecision(BigFloat, 512) do
+                                    A, B, C, X = BigFloat(qa), BigFloat(π), BigFloat(qc), BigFloat(pt)
+                                    Q = A + X * (B + C * X)
+                                    N = B + 2C * X
+                                    (N / Q, (2C * Q - N^2) / Q^2)
+                                end
+                                d1 = ForwardDiff.derivative(f, pt)
+                                @test d1 isa BigFloat
+                                @test abs(d1 - fd_slope) <= 8eps(BigFloat(fd_slope))
+                                d2 = ForwardDiff.derivative(df, pt)
+                                @test d2 isa BigFloat
+                                @test abs(d2 - fd_curv) <= 8eps(BigFloat(fd_curv))
+                            end
                         end
-                        df = Symbolics.build_function(dF, x; expression = Val(false))
-                        derivative = df(0.0)
-                        @test derivative isa BigFloat
-                        @test abs(derivative - expected_slope) <= 2eps(BigFloat(expected_slope))
                     end
+                end
+                for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+                    F = integrate((π - 4.0x) / (-3.0 + x * (π - 2.0x)), x, args...)
+                    f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+                    @test ForwardDiff.derivative(f, 0.5f0) isa Float64
+                    @test abs(ForwardDiff.derivative(f, 0.5f0) - Float64(dref)) <= 8eps(Float64(dref))
                 end
             end
             @testset "Derived BigFloat coefficients" begin
@@ -271,8 +292,7 @@ function contains_abs(u)
     return Symbolics.iscall(u) && (Symbolics.operation(u) === abs || any(contains_abs, Symbolics.arguments(u)))
 end
 
-precise_quadratic_log(u) = contains_abs(u) ||
-    SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, u)
+precise_quadratic_log(u) = SymbolicIntegration.contains_op(SymbolicIntegration.log_negative_quadratic, u)
 
 @testset "Exact proportionality with named constants" begin
     @variables x a

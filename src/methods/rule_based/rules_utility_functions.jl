@@ -1791,8 +1791,14 @@ function quadratic_log_value(order, a, b, c, e, x)
     return current
 end
 
+widen_quadratic_log_coefficients(a, c, e, use_bigfloat) =
+    use_bigfloat ? (big(a), big(c), big(e)) : (a, c, e)
+
 function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, use_bigfloat)
-    isfinite(x) || return quadratic_log_value(order, a, b, c, e, use_bigfloat ? big(x) : x)
+    if !isfinite(x)
+        a, c, e = widen_quadratic_log_coefficients(a, c, e, use_bigfloat)
+        return quadratic_log_value(order, a, b, c, e, x)
+    end
     T = use_bigfloat ? BigFloat : promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
     target = precision(T)
     p = target + 32
@@ -1819,8 +1825,10 @@ function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, 
     return
 end
 
-evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat) =
-    quadratic_log_value(order, a, b, c, e, use_bigfloat ? big(x) : x)
+function evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat)
+    a, c, e = widen_quadratic_log_coefficients(a, c, e, use_bigfloat)
+    return quadratic_log_value(order, a, b, c, e, x)
+end
 
 log_negative_quadratic(a, b, c, e, x, use_bigfloat::Bool = false) = evaluate_quadratic_log(0, a, b, c, e, x, use_bigfloat)
 quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat::Bool) = evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat)
