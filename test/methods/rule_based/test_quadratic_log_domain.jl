@@ -679,3 +679,61 @@ end
         @test bytes < 256 * 200
     end
 end
+
+@testset "Rounded quadratic scaled duals" begin
+    @variables x
+    for (a, c, point) in (
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e153),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e155),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e160),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e161),
+                (-ldexp(1.0, 523), -ldexp(1.0, -520), 0.5),
+            ),
+            args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        d, e = Float64(π), 2c
+        F = integrate((d + e * x) / (a + π * x + c * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        reference = setprecision(BigFloat, 512) do
+            A, B, C, D, E, X = BigFloat.((a, π, c, d, e, point))
+            q = A + B * X + C * X^2
+            scale = E / (2C)
+            root = sqrt(4A * C - B^2)
+            n = D + E * X
+            (
+                scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root), n / q,
+                (E * q - n * (B + 2C * X)) / q^2,
+            )
+        end
+        dual = f(ForwardDiff.Dual(point, 1.0))
+        @test isfinite(ForwardDiff.value(dual))
+        @test isapprox(ForwardDiff.value(dual), reference[1]; rtol = 1.0e-12)
+        @test isapprox(ForwardDiff.partials(dual)[1], reference[2]; rtol = 1.0e-10)
+        derivative_dual = df(ForwardDiff.Dual(point, 1.0))
+        @test isapprox(ForwardDiff.value(derivative_dual), reference[2]; rtol = 1.0e-10)
+        @test isapprox(ForwardDiff.partials(derivative_dual)[1], reference[3]; rtol = 1.0e-8, atol = 4.0e-323)
+    end
+end
+
+@testset "Rounded quadratic derivative repeated dual evaluation" begin
+    @variables x
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 4x) / (-3.0 + π * x - 2.0 * x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        for t in (0.5, 0.500001, 0.7)
+            slope, curvature = setprecision(BigFloat, 512) do
+                B, D, X = BigFloat.((π, d, t))
+                q = -3 + B * X - 2X^2
+                n = D - 4X
+                (n / q, (-4q - n * (B - 4X)) / q^2)
+            end
+            dual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(dual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], curvature; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(df, 200)
+        bytes = @allocated quadratic_dual_batch(df, 200)
+        @test bytes < 256 * 200
+    end
+end

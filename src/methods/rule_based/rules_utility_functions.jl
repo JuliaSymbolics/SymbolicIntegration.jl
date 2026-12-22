@@ -1312,6 +1312,14 @@ function rounded_quadratic_order_value(order, a, b, c, d, e, x, numerator = noth
     return current
 end
 
+function rounded_quadratic_log_value(shifted, coefficient, height, q)
+    isfinite(q) && return log(-q)
+    root_coefficient = sqrt(-coefficient)
+    magnitude = abs(shifted)
+    height_ratio = (sqrt(-height) / magnitude) / root_coefficient
+    return 2 * (log(magnitude) + log(root_coefficient)) + log1p(height_ratio * height_ratio)
+end
+
 function rounded_quadratic_generic(order, a, b, c, d, e, x)
     T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
     W = promote_type(T, Float64)
@@ -1344,20 +1352,74 @@ function rounded_quadratic_generic(order, a, b, c, d, e, x)
     anchor, A, B, C, D, E, scale, residual, root, offset, height = coefficients
     order != 0 && return convert(T, rounded_quadratic_order_value(order, A, B, C, D, E, x))
     shifted = (x - anchor) - offset
-    q = C * shifted^2 + height
-    return convert(T, scale * log(-q) + residual * (2 / root) * atan(2C * shifted / root))
+    scaled = sqrt(-C) * shifted
+    q = height - scaled * scaled
+    log_value = rounded_quadratic_log_value(shifted, C, height, q)
+    return convert(T, scale * log_value + residual * (2 / root) * atan((C * shifted) * 2 / root))
 end
 
-function rounded_quadratic_prepared(a, b, c, d, e, x, prepared)
-    if x isa Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}
-        return evaluate_rounded_quadratic(0, a, b, c, d, e, x)
-    end
+rounded_quadratic_prepared(a, b, c, d, e, x, prepared) =
+    rounded_quadratic_prepared_value(a, b, c, d, e, x, prepared)
+
+function rounded_quadratic_prepared_value(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, prepared)
+    return evaluate_rounded_quadratic(0, a, b, c, d, e, x)
+end
+
+function rounded_quadratic_prepared_value(a, b, c, d, e, x, prepared)
     T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
     isbitstype(T) || return rounded_quadratic_generic(0, a, b, c, d, e, x)
     anchor, offset, height, coefficient, scale, residual, root = prepared
     shifted = ((x + 0.0) - anchor) - offset
-    q = coefficient * shifted^2 + height
-    return convert(T, scale * log(-q) + residual * (2 / root) * atan(2 * coefficient * shifted / root))
+    scaled = sqrt(-coefficient) * shifted
+    q = height - scaled * scaled
+    log_value = rounded_quadratic_log_value(shifted, coefficient, height, q)
+    return convert(T, scale * log_value + residual * (2 / root) * atan((coefficient * shifted) * 2 / root))
+end
+
+rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order) =
+    rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x, prepared, order)
+
+function rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, prepared, order)
+    return evaluate_rounded_quadratic(order, a, b, c, d, e, x)
+end
+
+function rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x, prepared, order)
+    T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
+    isbitstype(T) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
+    anchor, offset, height, coefficient, _, _, _ = prepared
+    shifted = ((x + 0.0) - anchor) - offset
+    scaled = sqrt(-coefficient) * shifted
+    q = height - scaled * scaled
+    slope = if isfinite(q) && abs(q) < 1.0e140
+        (d + e * x) / q
+    else
+        root_q = if isfinite(q)
+            sqrt(-q)
+        else
+            magnitude = abs(scaled)
+            relative_height = sqrt(-height) / magnitude
+            magnitude * sqrt(1 + relative_height * relative_height)
+        end
+        fourth_root = sqrt(root_q)
+        -((((d + e * x) / fourth_root) / fourth_root) / fourth_root) / fourth_root
+    end
+    order == 1 && return convert(T, slope)
+    ratio, slope, c_over_q = if isfinite(q)
+        (((coefficient * shifted) * 2) / q, slope, coefficient / q)
+    else
+        magnitude = abs(shifted)
+        denominator = coefficient + (height / magnitude) / magnitude
+        (
+            ((coefficient * (shifted / magnitude)) * 2 / magnitude) / denominator,
+            ((d / magnitude + e * (x / magnitude)) / magnitude) / denominator,
+            ((coefficient / magnitude) / magnitude) / denominator,
+        )
+    end
+    previous, current = slope, e / q - ratio * slope
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return convert(T, current)
 end
 
 evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
@@ -1366,9 +1428,11 @@ rounded_quadratic_derivative(a, b, c, d, e, x, order) = evaluate_rounded_quadrat
 @register_symbolic rounded_quadratic_primitive(a, b, c, d, e, x)
 @register_symbolic rounded_quadratic_prepared(a, b, c, d, e, x, prepared::Tuple)
 @register_symbolic rounded_quadratic_derivative(a, b, c, d, e, x, order)
+@register_symbolic rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared::Tuple, order)
 Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
-Symbolics.@register_derivative rounded_quadratic_prepared(a, b, c, d, e, x, prepared) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
+Symbolics.@register_derivative rounded_quadratic_prepared(a, b, c, d, e, x, prepared) 6 rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, 1)
 Symbolics.@register_derivative rounded_quadratic_derivative(a, b, c, d, e, x, order) 6 rounded_quadratic_derivative(a, b, c, d, e, x, order + 1)
+Symbolics.@register_derivative rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order) 6 rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order + 1)
 
 function quadratic_log_value(order, a, b, c, e, x)
     s = (c * x + b) * x
