@@ -633,3 +633,49 @@ end
     @test !SymbolicIntegration.quadratic_ball_accurate(wide, Float64, 53)
     @test !SymbolicIntegration.quadratic_ball_accurate(small, BigFloat, 256)
 end
+
+function quadratic_dual_batch(f, count)
+    total = 0.0
+    for i in 1:count
+        total += ForwardDiff.derivative(f, 0.5 + i * 1.0e-8)
+    end
+    return total
+end
+
+@testset "Float32 rounded quadratic stationary point" begin
+    @variables x
+    a, d = -1.233701f0, Float32(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 4.0f0 * x) / (a + π * x - 2.0f0 * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        point = d / 4
+        for t in (prevfloat(point), point, nextfloat(point))
+            dual = f(ForwardDiff.Dual(t, 1.0f0))
+            reference = setprecision(BigFloat, 512) do
+                A, B, D, X = BigFloat.((a, π, d, t))
+                (D - 4X) / (A + B * X - 2X^2)
+            end
+            @test isapprox(ForwardDiff.value(dual), f(t); rtol = 2.0f-6)
+            @test isapprox(ForwardDiff.partials(dual)[1], reference; rtol = 5.0f-5, atol = 2.0f-6)
+        end
+    end
+end
+
+@testset "Rounded quadratic repeated dual evaluation" begin
+    @variables x
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 6x) / (-3.0 + π * x - 3.0 * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        for t in (0.5, 0.500001, 0.7)
+            reference = setprecision(BigFloat, 512) do
+                B, D, X = BigFloat.((π, d, t))
+                (D - 6X) / (-3 + B * X - 3X^2)
+            end
+            @test isapprox(ForwardDiff.derivative(f, t), reference; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(f, 200)
+        bytes = @allocated quadratic_dual_batch(f, 200)
+        @test bytes < 256 * 200
+    end
+end

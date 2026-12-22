@@ -1209,10 +1209,45 @@ function trinomial_log_fallback(a, b, c, d, e, x)
             all(v -> v isa QuadraticExactReal && isfinite(v), (A, C, D, E)) && C < 0
         R = Nemo.ArbField(256; cached = false)
         if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
+            if all(v -> isbitstype(typeof(v)), (A, C, D, E))
+                prepared = prepare_rounded_quadratic(A, B, C, D, E)
+                isnothing(prepared) || return rounded_quadratic_prepared(A, B, C, D, E, x, prepared)
+            end
             return rounded_quadratic_primitive(A, B, C, D, E, x)
         end
     end
     return d * log(a + b * x + c * x^2) ⨸ b
+end
+
+function prepare_rounded_quadratic(a, b, c, d, e)
+    p = 256
+    for _ in 1:8
+        R = Nemo.ArbField(p; cached = false)
+        A, B, C, D, E = quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d), quadratic_exact_ball(R, e)
+        discriminant = 4A * C - B^2
+        if discriminant > 0
+            center = -B / (2C)
+            anchor = Float64(center)
+            isfinite(anchor) || return nothing
+            offset = center - quadratic_exact_ball(R, anchor)
+            height = A - B^2 / (4C)
+            scale = E / (2C)
+            residual = D - scale * B
+            root = sqrt(discriminant)
+            values = (offset, height, C, scale, residual, root)
+            if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= 85, values)
+                rounded = map(Float64, values)
+                if all(isfinite, rounded) && all(i -> iszero(values[i]) || !iszero(rounded[i]), eachindex(values)) &&
+                        rounded[2] < 0 && rounded[3] < 0 && rounded[6] > 0
+                    return (anchor, rounded...)
+                end
+                return nothing
+            end
+        end
+        p *= 2
+    end
+    return nothing
 end
 
 function rounded_quadratic_value(a, b, c, d, e, x)
@@ -1279,6 +1314,7 @@ end
 
 function rounded_quadratic_generic(order, a, b, c, d, e, x)
     T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
+    W = promote_type(T, Float64)
     target = max(precision(BigFloat), (v isa BigFloat ? precision(v) : 0 for v in (a, c, d, e))...)
     p = max(256, target + 32)
     coefficients = nothing
@@ -1298,7 +1334,7 @@ function rounded_quadratic_generic(order, a, b, c, d, e, x)
             height = A - B^2 / (4C)
             values = (A, B, C, D, E, scale, residual, root, offset, height)
             if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, values)
-                coefficients = (T(anchor), map(v -> T(BigFloat(v)), values)...)
+                coefficients = (W(anchor), map(v -> W(BigFloat(v)), values)...)
                 break
             end
         end
@@ -1306,18 +1342,32 @@ function rounded_quadratic_generic(order, a, b, c, d, e, x)
     end
     isnothing(coefficients) && error("rounded quadratic coefficients did not converge")
     anchor, A, B, C, D, E, scale, residual, root, offset, height = coefficients
-    order != 0 && return rounded_quadratic_order_value(order, A, B, C, D, E, x)
+    order != 0 && return convert(T, rounded_quadratic_order_value(order, A, B, C, D, E, x))
     shifted = (x - anchor) - offset
     q = C * shifted^2 + height
-    return scale * log(-q) + residual * (2 / root) * atan(2C * shifted / root)
+    return convert(T, scale * log(-q) + residual * (2 / root) * atan(2C * shifted / root))
+end
+
+function rounded_quadratic_prepared(a, b, c, d, e, x, prepared)
+    if x isa Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}
+        return evaluate_rounded_quadratic(0, a, b, c, d, e, x)
+    end
+    T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
+    isbitstype(T) || return rounded_quadratic_generic(0, a, b, c, d, e, x)
+    anchor, offset, height, coefficient, scale, residual, root = prepared
+    shifted = ((x + 0.0) - anchor) - offset
+    q = coefficient * shifted^2 + height
+    return convert(T, scale * log(-q) + residual * (2 / root) * atan(2 * coefficient * shifted / root))
 end
 
 evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
 rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(0, a, b, c, d, e, x)
 rounded_quadratic_derivative(a, b, c, d, e, x, order) = evaluate_rounded_quadratic(order, a, b, c, d, e, x)
 @register_symbolic rounded_quadratic_primitive(a, b, c, d, e, x)
+@register_symbolic rounded_quadratic_prepared(a, b, c, d, e, x, prepared::Tuple)
 @register_symbolic rounded_quadratic_derivative(a, b, c, d, e, x, order)
 Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
+Symbolics.@register_derivative rounded_quadratic_prepared(a, b, c, d, e, x, prepared) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
 Symbolics.@register_derivative rounded_quadratic_derivative(a, b, c, d, e, x, order) 6 rounded_quadratic_derivative(a, b, c, d, e, x, order + 1)
 
 function quadratic_log_value(order, a, b, c, e, x)
