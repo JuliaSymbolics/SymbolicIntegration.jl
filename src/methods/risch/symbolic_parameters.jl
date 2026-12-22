@@ -1,15 +1,20 @@
 const PARAMETERIZED_RISCH_FUNCTIONS = (exp, tan)
 
-function scaled_pole_logs(c1::Number, u1::Number, c2::Number, u2::Number)
-    T = promote_type(typeof(float(c1)), typeof(float(u1)), typeof(float(c2)), typeof(float(u2)))
+# The residue of each pole is passed as a numerator and a divisor so that their
+# quotient, the logarithms and their sum are all evaluated in a wider type.
+function scaled_pole_logs(n1::Number, d1::Number, u1::Number, n2::Number, d2::Number, u2::Number)
+    inexact = filter(v -> !(v isa Union{Integer, Rational}), (n1, d1, u1, n2, d2, u2))
+    T = isempty(inexact) ? Float64 : promote_type(map(v -> typeof(float(v)), inexact)...)
     W = T === Float16 ? Float32 : T === Float32 ? Float64 : T
-    return T(W(c1) * log(abs(W(u1))) + W(c2) * log(abs(W(u2))))
+    return T(W(n1) / W(d1) * log(abs(W(u1))) + W(n2) / W(d2) * log(abs(W(u2))))
 end
-@register_symbolic scaled_pole_logs(c1, u1, c2, u2)
-Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 1 log(abs(u1))
-Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 2 c1 * ifelse(signbit(u1), -1, 1) / abs(u1)
-Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 3 log(abs(u2))
-Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 4 c2 * ifelse(signbit(u2), -1, 1) / abs(u2)
+@register_symbolic scaled_pole_logs(n1, d1, u1, n2, d2, u2)
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 1 log(abs(u1)) / d1
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 2 -n1 * log(abs(u1)) / d1^2
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 3 n1 / d1 * ifelse(signbit(u1), -1, 1) / abs(u1)
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 4 log(abs(u2)) / d2
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 5 -n2 * log(abs(u2)) / d2^2
+Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 6 n2 / d2 * ifelse(signbit(u2), -1, 1) / abs(u2)
 
 # Node count with each power counted as repeated multiplication, which bounds all degrees.
 function within_size(f, budget)
@@ -202,12 +207,20 @@ function machine_literals(f)
     return f
 end
 
-function pole_log_sum(pieces)
+quotient((n, d)) = isequal(unwrap_const(d), 1) ? n : n / d
+
+# Residues are `(numerator, divisor, argument)`; `outer` divides the whole sum.
+function pole_log_sum(pieces, outer = 1)
     isempty(pieces) && return 0
-    length(pieces) == 2 || return sum(c * log(abs(u)) for (c, u) in pieces; init = 0)
-    pieces = sort(pieces; by = ((c, u),) -> (string(u), string(c)))
-    (c1, u1), (c2, u2) = pieces
-    return scaled_pole_logs(machine_literals(c1), machine_literals(u1), machine_literals(c2), machine_literals(u2))
+    if length(pieces) == 2
+        pieces = sort(pieces; by = ((n, d, u),) -> (string(u), string(quotient((n, d)))))
+        (n1, d1, u1), (n2, d2, u2) = pieces
+        return scaled_pole_logs(
+            machine_literals(n1), machine_literals(d1 * outer), machine_literals(u1),
+            machine_literals(n2), machine_literals(d2 * outer), machine_literals(u2)
+        )
+    end
+    return sum(quotient((n, d)) * log(abs(u)) for (n, d, u) in pieces; init = 0)
 end
 
 # Split the literal denominator at its outer product, preserving quotients and powers.
@@ -264,13 +277,13 @@ end
 
 function render_parameter_coefficient(c, divisors, exact, vars, domain)
     require_existing_singularities(denominator(c), domain)
-    isone(denominator(c)) && return parameter_polynomial(numerator(c), vars)
+    isone(denominator(c)) && return parameter_polynomial(numerator(c), vars), 1
     for d in divisors
         isequal(unwrap_const(d), 1) && continue
         result = clear_parameter_divisor(c, exact(d))
         result === nothing && continue
         p, k = result
-        return parameter_polynomial(p, vars) / d^k
+        return parameter_polynomial(p, vars), d^k
     end
     return nothing
 end
@@ -382,7 +395,7 @@ function integrate_parameterized(f, x, params)
             else
                 coefficient = render_parameter_coefficient(c, divisors, exact, vars, local_domain)
                 coefficient === nothing && return nothing
-                push!(pieces, coefficient * body)
+                push!(pieces, quotient(coefficient) * body)
             end
         end
         logs = []
@@ -401,7 +414,7 @@ function integrate_parameterized(f, x, params)
                     r1 = render_parameter_coefficient(c1, d1, exact, vars, local_domain)
                     r2 = render_parameter_coefficient(c2, d2, exact, vars, local_domain)
                     (r1 === nothing || r2 === nothing) && return nothing
-                    push!(logs, (r1 + r2, u1))
+                    push!(logs, (quotient(r1) + quotient(r2), 1, u1))
                     residues = ()
                 end
             end
@@ -410,8 +423,9 @@ function integrate_parameterized(f, x, params)
             iszero(c) && continue
             coefficient = render_parameter_coefficient(c, divisors, exact, vars, local_domain)
             coefficient === nothing && return nothing
-            push!(logs, (coefficient, u))
+            push!(logs, (coefficient..., u))
         end
+        length(logs) == 2 && return sum(pieces; init = 0) / outer + pole_log_sum(logs, outer)
         return (sum(pieces; init = 0) + pole_log_sum(logs)) / outer
     end
 

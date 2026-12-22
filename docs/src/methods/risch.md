@@ -200,15 +200,24 @@ in `(1 + a*x)/(a*b)`. For example, `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`
 and `1/(a*(x+b)^2)` integrates to `-1/(a*(x+b))`. A term that needs a new
 denominator, such as the double pole in `x^3 + 1/(a*(x+b)^2)`, is unsupported.
 
-Two simple poles use one scaled pair of logarithms with wider intermediates so
-representable results stay finite in `Float16`. Differentiation uses each pole's
-written divisor. Rational pole and exponential quotient logarithms retain the
-written denominator. Tangent primitives can contain trigonometric logarithms.
+Two simple poles use one scaled pair of logarithms, `scaled_pole_logs(n1, d1,
+u1, n2, d2, u2)`, for `n1/d1*log(abs(u1)) + n2/d2*log(abs(u2))`. Each residue
+is passed as a numerator and the written divisor of its pole. The helper
+divides them, takes the logarithms and adds them in the next wider
+floating-point type, `Float32` for `Float16` and `Float64` for `Float32`, and
+returns the working type. A result representable in native `Float16` stays
+finite when the numerators, divisors and pole arguments are themselves
+representable: `512/(a*(x/16 + b)) + 512/(a*(x/16 + c))` at `a = 1/16`,
+`b = 2`, `c = 1/2` has residues `8192/a` above `floatmax(Float16)` and
+primitive zero. `Float64` has no wider type and `BigFloat` keeps its own
+precision. Differentiation uses each pole's written divisor. Rational pole and
+exponential quotient logarithms retain the written denominator. Tangent
+primitives can contain trigonometric logarithms.
 
 ```julia
 @variables x a b
 integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
-integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # scaled_pole_logs(1, a + x, 1, b + x)
+integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # scaled_pole_logs(1, 1, a + x, 1, 1, b + x)
 integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
 integrate(1 / (x + a / b)^2, x, RischMethod())            # -1 / (x + a / b)
 integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0

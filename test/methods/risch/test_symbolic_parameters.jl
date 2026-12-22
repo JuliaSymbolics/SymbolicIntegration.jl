@@ -131,7 +131,7 @@ end
         c / shifted^2 + x^3 => -c / shifted + (1 // 4) * x^4,
         1 / ratio^2 + x^3 => -1 / ratio + (1 // 4) * x^4,
         x / c + 1 / (2x + a)^2 => (1 // 2) * x^2 / c + (-1 // 2) / (2x + a),
-        1 / ratio + 1 / scaled => SymbolicIntegration.scaled_pole_logs(c, scaled, 1, ratio),
+        1 / ratio + 1 / scaled => SymbolicIntegration.scaled_pole_logs(c, 1, scaled, 1, 1, ratio),
         1 / ratio / a => log(abs(ratio)) / a,
         x / (a * b) => x^2 / (2a * b),
         x^2 / (3b) => x^3 / (9b),
@@ -324,12 +324,12 @@ end
     mono_a, mono_b = 1 / (1.0f20 * a * (x + b)), 1.0f20 / (1.0f-20 * a * (x + c))
     wide_a, wide_b = 1 / (1.0e200 * a * (x + b)), 1 / (1.0e-200 * a * (x + c))
     cases = (
-        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10) / (1.0f-15 * r), 1 + x, 1 / (1.0f18 * r), x + c)),
-        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10) / (1.0f-15 * r), 1 + x, 1 / (1.0f18 * r), x + c)),
-        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0f20 * a), x + b, BigInt(1.0f20) / (1.0f-20 * a), x + c)),
-        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0f20 * a), x + b, BigInt(1.0f20) / (1.0f-20 * a), x + c)),
-        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0e200 * a), x + b, 1 / (1.0e-200 * a), x + c)),
-        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0e200 * a), x + b, 1 / (1.0e-200 * a), x + c)),
+        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10), 1.0f-15 * r, 1 + x, 1, 1.0f18 * r, x + c)),
+        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10), 1.0f-15 * r, 1 + x, 1, 1.0f18 * r, x + c)),
+        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1, 1.0f20 * a, x + b, BigInt(1.0f20), 1.0f-20 * a, x + c)),
+        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1, 1.0f20 * a, x + b, BigInt(1.0f20), 1.0f-20 * a, x + c)),
+        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1, 1.0e200 * a, x + b, 1, 1.0e-200 * a, x + c)),
+        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1, 1.0e200 * a, x + b, 1, 1.0e-200 * a, x + c)),
         (mono_a + 3 / a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
         (mono_b + 3 / a + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
         (mono_a + x / (1.0f10 * a) + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
@@ -350,7 +350,7 @@ end
 @testset "Risch equal residues keep the divisor of each pole" begin
     @variables x a b c
     pole_a, pole_b = 1 / (128 * a * (x + b)), 128 / (a * (16384 * x + c))
-    separate = SymbolicIntegration.scaled_pole_logs(1 / (128a), b + x, (1 // 128) / a, c + 16384x)
+    separate = SymbolicIntegration.scaled_pole_logs(1, 128a, b + x, 1 // 128, a, c + 16384x)
     values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> Float16.((1 / 256, 64, 1, -63.96875)))
     @testset "$f" for f in (pole_a + pole_b, pole_b + pole_a)
         primitive = integrate(f, x, RischMethod(catch_errors = false))
@@ -412,6 +412,93 @@ end
     @test evaluate_in(Float16, primitive, Dict(Symbolics.unwrap.((x, a, b, c)) .=> pole_point)) == Float16(-Inf)
     @test generated(pole_point...) == Float16(-Inf)
     @test generated(pole_point...) isa Float16
+end
+
+@testset "Risch two-pole coefficients stay finite in Float16" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    key = Symbolics.unwrap.((x, a, b, c))
+    point_values(T, point) = Dict(key .=> T.(point))
+    exact_value(expr, point) = setprecision(() -> evaluate_in(BigFloat, expr, point_values(BigFloat, point)), BigFloat, 600)
+    compiled(expr) = Symbolics.build_function(expr, x, a, b, c; expression = Val(false))
+
+    # Every point has an exact value that fits in Float16, so the result must be finite and accurate.
+    function check_float16(f, points; derivative_rtol = 8eps(Float16))
+        primitive = integrate(f, x, strict)
+        df = expand_derivatives(Differential(x)(primitive))
+        F, dF, direct = compiled(primitive), compiled(df), compiled(f)
+        for point in points
+            expected = Float16(exact_value(primitive, point))
+            @test isfinite(expected)
+            @test F(point...) isa Float16
+            @test isfinite(F(point...))
+            @test abs(F(point...) - expected) <= 4eps(max(abs(expected), Float16(1)))
+            @test evaluate_in(Float16, primitive, point_values(Float16, point)) == F(point...)
+            @test dF(point...) isa Float16
+            @test isapprox(dF(point...), direct(point...); rtol = derivative_rtol)
+            @test isapprox(evaluate_in(Float16, df, point_values(Float16, point)), direct(point...); rtol = derivative_rtol)
+        end
+        return F, dF, direct
+    end
+
+    s = Float16(1 / 16)
+    f = Float16(512) / (a * (s * x + b)) + Float16(512) / (a * (s * x + c))
+    @testset "reciprocal logarithms cancel after a coefficient above floatmax" begin
+        point, control = Float16.((0, 1 / 16, 2, 1 / 2)), Float16.((0, 1 / 4, 2, 1 / 2))
+        F, dF, direct = check_float16(f, (point, control))
+        @test F(point...) == 0
+        @test F(control...) == 0
+        @test exact_value(integrate(f, x, strict), point) == 0
+        @test dF(point...) == Float16(20480)
+        @test direct(point...) == Float16(20480)
+        @test dF(control...) == direct(control...) == Float16(5120)
+        @test !isfinite(Float16(8192) / point[2])
+    end
+
+    @testset "nearby finite nonzero results and the overflow boundary" begin
+        nearby = [Float16.((xv, 1 / 16, 2, 1 / 2)) for xv in (-1, 1, 2, 3)]
+        push!(nearby, Float16.((0, 1 / 16, 2, 1 / 2 + 1 / 1024)), Float16.((0, 1 / 16, 2 - 1 / 512, 1 / 2)))
+        F, _, _ = check_float16(f, nearby)
+        @test all(p -> F(p...) != 0, nearby)
+        # The exact value at x = 4 is above floatmax(Float16); infinity is the correct rounded result.
+        beyond = Float16.((4, 1 / 16, 2, 1 / 2))
+        @test exact_value(integrate(f, x, strict), beyond) > floatmax(Float16)
+        @test F(beyond...) == Float16(Inf)
+        @test F(Float16.((-32, 1 / 16, 2, 1 / 2))...) == Float16(-Inf)
+    end
+
+    @testset "written divisors, held arithmetic and outer divisors" begin
+        distinct = Float16(512) / (a * (s * x + b)) + Float16(512) / (a^2 * (s * x + c))
+        F, _, _ = check_float16(distinct, (Float16.((0, 1 / 4, 1, 1)),))
+        @test F(Float16.((0, 1 / 4, 1, 1))...) == 0
+        held = Float16(256) * 2 / (a * (s * x + b)) + Float16(512) / (a * (c + x * s))
+        F, _, _ = check_float16(held, (Float16.((0, 1 / 16, 2, 1 / 2)), Float16.((1, 1 / 16, 2, 1 / 2))))
+        @test F(Float16.((0, 1 / 16, 2, 1 / 2))...) == 0
+        outer = (a + Float16(512) / (s * x + b) + Float16(512) / (s * x + c)) / (a * c)
+        F, dF, direct = check_float16(outer, (Float16.((0, 1 / 16, 2, 1 / 2)), Float16.((1, 1 / 16, 2, 1 / 2))))
+        @test F(Float16.((0, 1 / 16, 2, 1 / 2))...) == 0
+        @test direct(Float16.((0, 1 / 16, 2, 1 / 2))...) == dF(Float16.((0, 1 / 16, 2, 1 / 2))...)
+    end
+
+    @testset "other working types keep their type" begin
+        values = (0, 2.0^-30, 2, 1 / 2)
+        g32 = Float32(2)^100 / (a * (Float32(1 / 16) * x + b)) + Float32(2)^100 / (a * (Float32(1 / 16) * x + c))
+        p32 = integrate(g32, x, strict)
+        F32 = compiled(p32)
+        @test F32(Float32.(values)...) === Float32(0)
+        @test exact_value(p32, values) == 0
+        nearby32 = Float32.((1, 2.0^-30, 2, 1 / 2))
+        @test F32(nearby32...) isa Float32
+        @test isapprox(F32(nearby32...), Float32(exact_value(p32, nearby32)); rtol = 8eps(Float32))
+        # Float64 and BigFloat evaluate their own working type.
+        F64 = compiled(integrate(1 / (a * (x + b)) + 1 / (a * (x + c)), x, strict))
+        @test F64(0.0, 1 / 16, 2.0, 1 / 2) isa Float64
+        @test F64(0.0, 1 / 16, 2.0, 1 / 2) == 16 * (log(2.0) + log(0.5))
+        @test F64(0, 1, 2, 3) isa Float64
+        big_value = F64(big"0.0", big"0.0625", big"2.0", big"0.5")
+        @test big_value isa BigFloat
+        @test big_value == 0
+    end
 end
 
 @testset "Risch declines parameter sums" begin
