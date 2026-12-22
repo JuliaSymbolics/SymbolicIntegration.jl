@@ -1198,6 +1198,23 @@ quadratic_exact_ball(R, v) = R(v)
 quadratic_exact_ball(R, v::Union{Float16, Float32}) = R(Float64(v))
 quadratic_irrational_ball(R, b) = b === π ? Nemo.const_pi(R) : Nemo.const_e(R)
 
+function quadratic_exact_ball(R, v::Tuple)
+    coefficient, factors = v
+    return prod(b -> quadratic_irrational_ball(R, b), factors; init = R(Nemo.QQ(coefficient)))
+end
+
+function rounded_quadratic_coefficient(v)
+    v = unwrap_named_constant(v)
+    v isa QuadraticExactReal && return isfinite(v) ? v : nothing
+    monomial = rational_monomial(v)
+    isnothing(monomial) && return nothing
+    coefficient, factors = monomial
+    return isempty(factors) || iszero(coefficient) ? coefficient : monomial
+end
+
+rounded_quadratic_coefficient_type(v) = typeof(v)
+rounded_quadratic_coefficient_type(::Tuple) = Float64
+
 function trinomial_log_primitive(a, b, c, d, e, x)
     A, B, C, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(e)
     if (B === π || B === ℯ) &&
@@ -1212,12 +1229,14 @@ function trinomial_log_primitive(a, b, c, d, e, x)
 end
 
 function trinomial_log_fallback(a, b, c, d, e, x)
-    A, B, C, D, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(d), unwrap_const(e)
+    A, B, C = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c)
+    D, E = map(rounded_quadratic_coefficient, (d, e))
     if (B === π || B === ℯ) &&
-            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C, D, E)) && C < 0
+            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C)) && C < 0 &&
+            !isnothing(D) && !isnothing(E)
         R = Nemo.ArbField(256; cached = false)
         if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
-            if all(v -> isbitstype(typeof(v)), (A, C, D, E))
+            if all(v -> v isa QuadraticExactReal && isbitstype(typeof(v)), (A, C, D, E))
                 prepared = prepare_rounded_quadratic(A, B, C, D, E)
                 isnothing(prepared) || return rounded_quadratic_prepared(A, B, C, D, E, x, prepared)
             end
@@ -1268,8 +1287,11 @@ end
 
 function evaluate_rounded_quadratic(order, a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
     isfinite(x) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
-    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(d), typeof(e))
-    exact_numerator = x isa Real && order > 0 ?
+    if order > 0 && x isa Complex && iszero(imag(x))
+        return complex(evaluate_rounded_quadratic(order, a, b, c, d, e, real(x)))
+    end
+    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), rounded_quadratic_coefficient_type(d), rounded_quadratic_coefficient_type(e))
+    exact_numerator = x isa Real && order > 0 && d isa QuadraticExactReal && e isa QuadraticExactReal ?
         Rational{BigInt}(d) + Rational{BigInt}(e) * Rational{BigInt}(x) : nothing
     order == 1 && !isnothing(exact_numerator) && iszero(exact_numerator) && return zero(T)
     target = precision(T)
@@ -1329,7 +1351,10 @@ function rounded_quadratic_log_value(shifted, coefficient, height, q)
 end
 
 function rounded_quadratic_generic(order, a, b, c, d, e, x)
-    T = promote_type(typeof(float(x)), typeof(float(a)), typeof(float(c)), typeof(float(d)), typeof(float(e)))
+    T = promote_type(
+        typeof(float(x)), typeof(float(a)), typeof(float(c)),
+        float(rounded_quadratic_coefficient_type(d)), float(rounded_quadratic_coefficient_type(e))
+    )
     W = promote_type(T, Float64)
     target = max(precision(BigFloat), (v isa BigFloat ? precision(v) : 0 for v in (a, c, d, e))...)
     p = max(256, target + 32)
@@ -1433,9 +1458,9 @@ end
 evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
 rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(0, a, b, c, d, e, x)
 rounded_quadratic_derivative(a, b, c, d, e, x, order) = evaluate_rounded_quadratic(order, a, b, c, d, e, x)
-@register_symbolic rounded_quadratic_primitive(a, b, c, d, e, x)
+@register_symbolic rounded_quadratic_primitive(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x)
 @register_symbolic rounded_quadratic_prepared(a, b, c, d, e, x, prepared::Tuple)
-@register_symbolic rounded_quadratic_derivative(a, b, c, d, e, x, order)
+@register_symbolic rounded_quadratic_derivative(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x, order)
 @register_symbolic rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared::Tuple, order)
 Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
 Symbolics.@register_derivative rounded_quadratic_prepared(a, b, c, d, e, x, prepared) 6 rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, 1)

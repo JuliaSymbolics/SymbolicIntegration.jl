@@ -312,6 +312,43 @@ end
     end
 end
 
+@testset "Real quadratic primitive with a named numerator" begin
+    @variables x
+    for (d, b, e, constant, divisor) in (
+                (ℯ, π, -2 * Float64(ℯ) / Float64(π), ℯ, 1),
+                (π, ℯ, -2 * Float64(π) / Float64(ℯ), π, 1),
+                (Num(π) / 3, π, -2 / 3, π, 3),
+                (π, π, -2, π, 1),
+            ),
+            args in ((), (RuleBasedMethod(),))
+        F = integrate((d + e * x) / (-3 + b * x - x^2), x, args...)
+        @test precise_quadratic_log(F) == (d === b)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        for nanmath in (false, true)
+            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+            setprecision(BigFloat, 256) do
+                vertex = BigFloat(Float64(b)) / 2
+                for point in (0.5, vertex)
+                    reference = setprecision(BigFloat, 512) do
+                        B, D, E, X = BigFloat.((b, constant, e, point))
+                        (D / divisor + E * X) / (-3 + B * X - X^2)
+                    end
+                    @test begin
+                        value = f(point)
+                        value isa Real && isfinite(value)
+                    end
+                    @test isapprox(df(point), reference; rtol = 4eps(typeof(point)))
+                    if point === vertex
+                        h = BigFloat("1e-32")
+                        @test isapprox((f(point + h) - f(point - h)) / (2h), reference; rtol = BigFloat("1e-24"))
+                    end
+                end
+            end
+        end
+    end
+end
+
 @testset "Binomial logarithm domain" begin
     @variables x a
     for (n, c, d) in ((4, 1, 1), (6, 2, 3), (8, 3 // 2, 1 // 2))
@@ -615,6 +652,10 @@ end
         slope = df(root)
         @test slope isa BigFloat
         @test iszero(slope)
+        @test begin
+            complex_slope = df(complex(root))
+            complex_slope isa Complex{BigFloat} && iszero(complex_slope)
+        end
         nearby = root + 1 // big(10)^20
         reference = setprecision(BigFloat, 512) do
             B, D, X = BigFloat.((π, d, nearby))
@@ -622,7 +663,19 @@ end
         end
         @test isfinite(df(nearby))
         @test isapprox(df(nearby), reference; rtol = big"1e-30")
+        @test isapprox(df(complex(nearby)), reference; rtol = big"1e-30")
     end
+    root = Rational{BigInt}(d) / 6
+    @test begin
+        slope = SymbolicIntegration.rounded_quadratic_derivative(-3, π, -3, d, -6, complex(root), 1)
+        slope isa Complex{BigFloat} && iszero(slope)
+    end
+    point = complex(root, 1 // big(10)^20)
+    reference = setprecision(BigFloat, 512) do
+        X = Complex{BigFloat}(point)
+        (BigFloat(d) - 6X) / (-3 + BigFloat(π) * X - 3X^2)
+    end
+    @test isapprox(SymbolicIntegration.rounded_quadratic_derivative(-3, π, -3, d, -6, point, 1), reference; rtol = big"1e-30")
 end
 
 @testset "Rounded quadratic zero enclosures" begin
