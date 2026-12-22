@@ -490,6 +490,7 @@ end
         z = Symbolics.variable(:z; T = Complex{Real})
         integrand = Symbolics.Num(SymbolicUtils.unwrap(x) / (1 - SymbolicUtils.unwrap(exp(x))^SymbolicUtils.unwrap(z)))
         F_complex = integrate(integrand, x, RuleBasedMethod())
+        @test !SymbolicIntegration.contains_int(F_complex)
         @test !occursin("abs", string(F_complex))
     end
 end

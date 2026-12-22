@@ -1,6 +1,7 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using SymbolicUtils: @syms
 
 @testset "Quadratic logarithm domain" begin
     @variables x a
@@ -253,6 +254,48 @@ end
     end
 end
 
+@testset "Affine reciprocal logarithm domain" begin
+    @variables x a b
+    # (integrand, parameter values, pole, primitive `log(abs(affine)) * scale`)
+    cases = (
+        (1 / (x + 1), (0, 1), -1, v -> log(abs(v + 1))),
+        (1 / (1 - x), (0, 1), 1, v -> -log(abs(1 - v))),
+        (3 / (2x + 3), (0, 1), -3 // 2, v -> 3 * log(abs(2v + 3)) / 2),
+        (1 / (a + b * x), (2, 5), -2 // 5, v -> log(abs(2 + 5v)) / 5),
+        (1 / (a + b * x), (-2, -5), -2 // 5, v -> -log(abs(-2 - 5v)) / 5),
+        (1 / (x + a / b), (2, 1), -2, v -> log(abs(v + 2))),
+        (1 / (a * (x + b)), (2, 5), -5, v -> log(abs(v + 5)) / 2),
+    )
+    for (integrand, parameters, pole, primitive) in cases, method in (nothing, RuleBasedMethod())
+        result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x, a, b; expression = Val(false), nanmath)
+            df = Symbolics.build_function(derivative, x, a, b; expression = Val(false), nanmath)
+            expected = Symbolics.build_function(integrand, x, a, b; expression = Val(false))
+            for T in (Float64, BigFloat), offset in (-3, -1 // 2, 1 // 2, 3)
+                point = (T(pole + offset), T.(parameters)...)
+                @test f(point...) ≈ primitive(point[1])
+                @test df(point...) ≈ expected(point...)
+            end
+        end
+    end
+end
+
+@testset "Complex affine reciprocal keeps the complex logarithm" begin
+    @syms z::Complex{Real} w::Number t::Real
+    for (integrand, variable) in (
+            (1 / (1 + z), z),
+            (1 / (1 + w), w),
+            (1 / (t + im), t),
+            (1 / (1 + im * t), t),
+        )
+        result = SymbolicIntegration.integrate_rule_based(integrand, variable)
+        @test !SymbolicIntegration.contains_op(abs, result)
+        @test SymbolicIntegration.contains_op(log, result)
+    end
+end
+
 @testset "Irrational quadratic logarithm" begin
     @variables x z
     SI = SymbolicIntegration
@@ -299,7 +342,7 @@ end
         F = integrate((b + 2c * x) / q, x, RuleBasedMethod())
         @test !SI.contains_op(SI.log_negative_quadratic, F)
         expected = if isequal((a, b, c), (-1, 2, -1))
-            2.0 * log(1 - x)
+            2.0 * log(abs(1 - x))
         else
             SI.negative_definite_quadratic(Symbolics.value(a), Symbolics.value(b), Symbolics.value(c)) ? log(-q) : log(q)
         end
@@ -310,4 +353,63 @@ end
         F = SI.trinomial_log_primitive(a, π, -1, π, -2, Symbolics.value(x))
         @test !SI.contains_op(SI.log_negative_quadratic, F)
     end
+end
+
+@testset "Substitution preserves logarithm phase" begin
+    @syms t::Real
+    for c in (im, 2)
+        F = integrate(Num(1 / (t * (1 + log(c * t)))), Num(t))
+        f = build_function(F, t; expression = Val(false), nanmath = false)
+        p, h = 1.1, 1.0e-5
+        @test (f(p + h) - f(p - h)) / (2h) ≈ 1 / (p * (1 + log(c * p))) rtol = 1.0e-8
+    end
+    for c in (1, im)
+        F = integrate(Num(1 / (1 - cos(c * t) + sin(c * t))), Num(t), RuleBasedMethod())
+        @test !SymbolicIntegration.contains_int(F)
+        f = build_function(F, t; expression = Val(false), nanmath = false)
+        p, h = 1.1, 1.0e-5
+        @test (f(p + h) - f(p - h)) / (2h) ≈ 1 / (1 - cos(c * p) + sin(c * p)) rtol = 1.0e-8
+    end
+end
+
+@testset "Composite substitutions preserve remaining variables" begin
+    @syms x::Real u::Real
+    SI = SymbolicIntegration
+    integrand = 1 / (1 + x)
+    @test isequal(SI.int_and_subst(integrand, x, x^2, im * x, "composite"), log(abs(1 + x)))
+    @test isequal(SI.int_and_subst(integrand, x, 1 + x, im * x, "composite"), log(im * x))
+    marked = SI.SymbolicUtils.setmetadata(u, SI.ComplexSubstitution, (x, x, im * x))
+    @test !SI.real_after_substitution(1 + marked)
+    @test SI.real_after_substitution(1 - abs(marked))
+end
+
+@testset "Repeat affine reciprocal integration" begin
+    @variables x
+    for (integrand, points, expected) in (
+                (1 / (1 + x), (-3.0, 2.0), p -> log(abs(1 + p))),
+                (2 / (3 + 2x), (-3.0, 2.0), p -> log(abs(3 + 2p))),
+                (1 / x, (0.5, 2.0), log),
+            ), method in (nothing, RuleBasedMethod())
+        first = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+        second = isnothing(method) ? integrate(first, x) : integrate(first, x, method)
+        @test !SymbolicIntegration.contains_int(second)
+        if !SymbolicIntegration.contains_int(second)
+            f = build_function(second, x; expression = Val(false), nanmath = false)
+            for p in points
+                h = 1.0e-5
+                @test (f(p + h) - f(p - h)) / (2h) ≈ expected(p) rtol = 1.0e-8
+            end
+        end
+    end
+end
+
+@testset "Affine absolute logarithm rule guards" begin
+    @syms x::Real u::Real z::Complex{Real}
+    index = findfirst(==("3_3_affine_abs_log"), SymbolicIntegration.IDENTIFIERS)
+    rule = SymbolicIntegration.RULES[index]
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + 2x)), x) !== nothing
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + x^2)), x) === nothing
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + z * x)), x) === nothing
+    marked = SymbolicIntegration.SymbolicUtils.setmetadata(u, SymbolicIntegration.ComplexSubstitution, (x, x, im * x))
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + marked)), marked) === nothing
 end
