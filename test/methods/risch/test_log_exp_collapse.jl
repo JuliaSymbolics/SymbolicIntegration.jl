@@ -93,10 +93,38 @@ SymbolicUtils.promote_shape(::VectorOperator, ::SymbolicUtils.ShapeT, ::Symbolic
 )
 (::VectorOperator)(z::Real, ::Real) = [z, 2z]
 
+@static if isdefined(Symbolics, Symbol("@symstruct")) && isdefined(Symbolics, :SymbolicGetproperty)
+    struct RecordEntry
+        value::Float64
+    end
+    Symbolics.@symstruct RecordEntry
+    struct OperatorRecord
+        value::Float64
+        entries::Vector{RecordEntry}
+    end
+    Symbolics.@symstruct OperatorRecord begin
+        shape(:entries) = (1:2,)
+    end
+    struct RecordOperator <: SymbolicUtils.Operator end
+    SymbolicUtils.promote_symtype(::RecordOperator, ::Type) = OperatorRecord
+    (op::RecordOperator)(z::Num) = Symbolics.wrap(SymbolicUtils.term(op, Symbolics.unwrap(z)))
+    (::RecordOperator)(z::Real) = OperatorRecord(z, [RecordEntry(z), RecordEntry(2z)])
+end
+
 @testset "[Risch] log/exp collapse inside symbolic operators" begin
     @variables x t u(t) cb(..) vec_cb(..)[1:2] xs[1:2]
     projected(z) = VectorOperator()(z)[1]
     operators = (Differential(t), PureOperator(), projected)
+    callbacks = (cb, z -> vec_cb(z)[1])
+    if isdefined(Symbolics, Symbol("@symstruct")) && isdefined(Symbolics, :SymbolicGetproperty)
+        @variables record_cb(..)::OperatorRecord
+        op = RecordOperator()
+        field(z) = op(z).value
+        nested(z) = op(z).entries[1].value
+        derivative_field(z) = Symbolics.wrap(Differential(t)(Symbolics.unwrap(op(z)))).value
+        operators = (operators..., field, nested, derivative_field)
+        callbacks = (callbacks..., z -> record_cb(z).value, z -> record_cb(z).entries[1].value)
+    end
     if isdefined(Symbolics, :NormalDerivative)
         operators = (operators..., Symbolics.NormalDerivative(Symbolics.DomainSets.UnitInterval()))
     end
@@ -111,11 +139,9 @@ SymbolicUtils.promote_shape(::VectorOperator, ::SymbolicUtils.ShapeT, ::Symbolic
                 @test isequal(integrate(f, x, method), atan(x))
             end
         end
-        for (opaque, v) in (
-                (1 / (1 + x^2) + D(cb(log(exp(t)))) - D(cb(t)), x),
-                (1 / (1 + x^2) + D(vec_cb(log(exp(t)))[1]) - D(vec_cb(t)[1]), x),
-                (1 / (1 + xs[1]^2) + D(log(exp(u))) - D(u), xs[1]),
-            )
+        cases = [(1 / (1 + x^2) + D(c(log(exp(t)))) - D(c(t)), x) for c in callbacks]
+        push!(cases, (1 / (1 + xs[1]^2) + D(log(exp(u))) - D(u), xs[1]))
+        for (opaque, v) in cases
             @test_throws SymbolicIntegration.NotImplementedError integrate(opaque, v, RischMethod(catch_errors = false))
             @test isequal(
                 Symbolics.unwrap(integrate(opaque, v, RischMethod())),

@@ -387,10 +387,10 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 When integrating with respect to a plain symbol, Risch converts floating-point
 coefficients and simplifies log-exp pairs inside `SymbolicUtils.Operator`
 applications, including `Differential` and, when available, `NormalDerivative`.
-The rewrites also reach the operator's arguments through indexed projections
-of its result.
-Both rewrites stop at symbolic dependent-variable calls such as `u(t)` and
-their indexed projections, even when nested inside an operator.
+Both rewrites reach the operator's arguments through array indices and
+symbolic record fields, including combinations of the two. They stop at
+symbolic dependent-variable calls such as `u(t)` and their array or field
+projections, even when nested inside an operator.
 
 The Risch method, following Bronstein's book, does not handle:
 

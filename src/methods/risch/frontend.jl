@@ -436,7 +436,8 @@ end
 function is_risch_operator_application(node)
     while iscall(node)
         op = operation(node)
-        op === getindex || return op isa SymbolicUtils.Operator
+        is_field = isdefined(Symbolics, :SymbolicGetproperty) && op isa Symbolics.SymbolicGetproperty
+        op === getindex || is_field || return op isa SymbolicUtils.Operator
         node = first(arguments(node))
     end
     return false
