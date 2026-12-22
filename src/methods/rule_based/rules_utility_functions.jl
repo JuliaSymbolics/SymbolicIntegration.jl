@@ -155,7 +155,8 @@ coefficient with no named constants. Quotients divide the rational multipliers
 while retaining the numerator's named constants, and terms are compared as a
 rational multiplier times named constants, so a float approximating a named
 constant never matches it. Returns `true` when `a`, `b` and `c` contain no
-named constant.
+named constant. Otherwise returns `true` or `false` for classified exact
+coefficients, and `nothing` when a coefficient cannot be classified.
 """
 function exact_quadratic_log_match(a, b, c, d, e)
     coeffs = map(unwrap_named_constant, (a, b, c, d, e))
@@ -166,7 +167,7 @@ end
 # Whether `2*c*d == b*e` exactly, each a rational multiplier times named constants.
 function exact_derivative_proportion(b, c, d, e)
     monomials = map(rational_monomial, (b, c, d, e))
-    any(isnothing, monomials) && return false
+    any(isnothing, monomials) && return nothing
     (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
     left, right = 2 * rc * rd, rb * re
     iszero(left) && iszero(right) && return true

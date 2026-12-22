@@ -193,7 +193,7 @@ precise_quadratic_log(u) = SymbolicIntegration.contains_op(SymbolicIntegration.l
             ((-3, ℯ, -2, ℯ, -4), true),
             ((-3, ℯ, -2, Float64(ℯ), -4), false),
             ((-3, ℯ, -2, π, -4), false),
-            ((-3, π, -2, a, -4), false),
+            ((-3, π, -2, a, -4), nothing),
             ((3, 1, π, 1, 2Float64(π)), false),
             ((-3, π, -2, 0, 0), true),
             ((-3, 1, -2, 1 // 10, -0.4), true),
@@ -205,13 +205,13 @@ precise_quadratic_log(u) = SymbolicIntegration.contains_op(SymbolicIntegration.l
             ((-3, ℯ, -2, Num(ℯ) / 3, -4 // 3), true),
             ((-3, π, -2, Num(π) / (2 // 3), -6), true),
             ((-3, π, -2, Float64(π) / 2, -2), false),
-            ((-3, π, -2, Num(π) / a, -2), false),
-            ((-3, π, -2, Num(π) / Num(ℯ), -2), false),
-            ((-3, π, -2, Num(π) / (2 * Num(ℯ)), -2), false),
-            ((-3, π, -2, Num(π) / Inf, -2), false),
-            ((-3, π, -2, Num(π) / 0, -2), false),
+            ((-3, π, -2, Num(π) / a, -2), nothing),
+            ((-3, π, -2, Num(π) / Num(ℯ), -2), nothing),
+            ((-3, π, -2, Num(π) / (2 * Num(ℯ)), -2), nothing),
+            ((-3, π, -2, Num(π) / Inf, -2), nothing),
+            ((-3, π, -2, Num(π) / 0, -2), nothing),
         )
-        @test SymbolicIntegration.exact_quadratic_log_match(args...) == expected
+        @test SymbolicIntegration.exact_quadratic_log_match(args...) === expected
     end
 end
 
@@ -735,5 +735,21 @@ end
         quadratic_dual_batch(df, 200)
         bytes = @allocated quadratic_dual_batch(df, 200)
         @test bytes < 256 * 200
+    end
+end
+
+@testset "Symbolic quadratic logarithm coefficient" begin
+    @variables x t
+    q = -3 + π * x - x^2
+    d = Num(π) * (sin(t)^2 + cos(t)^2)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 2x) / q, x, args...)
+        f = Symbolics.build_function(F, x, t; expression = Val(false), nanmath)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x, t; expression = Val(false), nanmath)
+        for point in (-1.0, 0.5, 2.0)
+            denominator = -3 + Float64(π) * point - point^2
+            @test isapprox(f(point, 0.7), log(-denominator); rtol = 1.0e-12)
+            @test isapprox(df(point, 0.7), (Float64(π) - 2point) / denominator; rtol = 1.0e-12)
+        end
     end
 end

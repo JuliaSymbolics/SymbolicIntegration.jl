@@ -33,9 +33,9 @@ file_rules = [
         :(((~d) + (~!e) * (~x)) / ((~!a) + (~!b) * (~x) + (~!c) * (~x)^2)) => :(
             !contains_var((~a), (~b), (~c), (~d), (~e), (~x)) &&
                 eq(2 * (~c) * (~d) - (~b) * (~e), 0) ?
-                exact_quadratic_log_match((~a), (~b), (~c), (~d), (~e)) ?
-                trinomial_log_primitive((~a), (~b), (~c), (~d), (~e), (~x)) :
-                trinomial_log_fallback((~a), (~b), (~c), (~d), (~e), (~x)) : nothing
+                exact_quadratic_log_match((~a), (~b), (~c), (~d), (~e)) === false ?
+                trinomial_log_fallback((~a), (~b), (~c), (~d), (~e), (~x)) :
+                trinomial_log_primitive((~a), (~b), (~c), (~d), (~e), (~x)) : nothing
         ),
     )
 
