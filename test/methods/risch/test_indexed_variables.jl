@@ -365,6 +365,13 @@ end
                 @test !SymbolicIntegration.is_risch_variable(unw)
         end
 
+        function classification_allocations(node)
+            SymbolicIntegration.is_risch_variable(node)
+            return minimum(@allocated(SymbolicIntegration.is_risch_variable(node)) for _ in 1:5)
+        end
+        @test iszero(classification_allocations(Symbolics.unwrap(sin(x))))
+        @test iszero(classification_allocations(Symbolics.unwrap(xs[1])))
+
         nested_pair(v, depth) = foldl((acc, _) -> log(exp(acc)), 1:depth; init = v)
         horner_poly(v, deg) = foldl((acc, _) -> 1 + v * acc, 1:deg; init = Num(1))
 
@@ -388,12 +395,18 @@ end
 
         h128 = horner_poly(x, 128)
         h256 = horner_poly(x, 256)
-        function scan_allocations(f, v)
+        function scan_allocations(f, v, expected_nodes = nothing)
             node, coord = Symbolics.unwrap(f), Symbolics.unwrap(v)
-            @test !SymbolicIntegration.has_distinct_risch_atom(node, coord)
-            return minimum(@allocated(SymbolicIntegration.has_distinct_risch_atom(node, coord)) for _ in 1:5)
+            seen = IdDict{Any, Nothing}()
+            @test !SymbolicIntegration.has_distinct_risch_atom(node, coord, seen)
+            expected_nodes === nothing || @test length(seen) == expected_nodes
+            return minimum(1:5) do _
+                # Keep identity-table resizing outside the measured traversal.
+                cache = sizehint!(IdDict{Any, Nothing}(), 4 * length(seen))
+                @allocated SymbolicIntegration.has_distinct_risch_atom(node, coord, cache)
+            end
         end
-        @test scan_allocations(h256, xs[1]) <= 2.5 * scan_allocations(h128, xs[1])
+        @test scan_allocations(h256, xs[1], 512) <= 2.5 * scan_allocations(h128, xs[1], 256)
 
         shared_fraction(v, n) = foldl((g, _) -> (g + 1) / (g + 2), 1:n; init = v)
         @testset "Shared linear-fractional recurrence" begin
@@ -416,6 +429,9 @@ end
             @variables s = 0.0
             s0 = s
             @variables s = 1.0
+            leaf, equivalent = cb(s0)[1], cb(s)[1]
+            @test scan_allocations(shared_fraction(leaf, 14), equivalent, 43) <=
+                2.5 * scan_allocations(shared_fraction(leaf, 10), equivalent, 31)
             function callback_pair(n)
                 a = cb(shared_fraction(s0, n))[1]
                 b = cb(shared_fraction(s, n))[1]

@@ -430,9 +430,16 @@ end
 
 function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     SymbolicUtils.issym(x) && return true
-    SymbolicUtils.iscall(x) || return false
-    vars = Symbolics.get_variables(x; recurse = Returns(false))
-    return length(vars) == 1 && isequal(first(vars), x)
+    return iscall(x) && SymbolicUtils.default_is_atomic(x)
+end
+
+function is_risch_operator_application(node)
+    while iscall(node)
+        op = operation(node)
+        op === getindex || return op isa SymbolicUtils.Operator
+        node = first(arguments(node))
+    end
+    return false
 end
 
 function risch_literal_value(node)
@@ -2032,7 +2039,7 @@ function integrate_risch(
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
         walk_options = (;
             filter = node -> !is_opaque_risch_atom(node) ||
-                (scalar_x && iscall(node) && operation(node) isa SymbolicUtils.Operator),
+                (scalar_x && is_risch_operator_application(node)),
             maketerm = preserve_fractional_power_term,
         )
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)

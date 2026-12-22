@@ -84,9 +84,19 @@ struct PureOperator <: SymbolicUtils.Operator end
 (op::PureOperator)(z::Num) = Num(SymbolicUtils.term(op, Symbolics.unwrap(z); type = Real))
 (::PureOperator)(z::Real) = z
 
+struct VectorOperator <: SymbolicUtils.Operator end
+SymbolicUtils.promote_symtype(::VectorOperator, ::Type, ::Type) = Vector{Real}
+SymbolicUtils.promote_shape(::VectorOperator, ::SymbolicUtils.ShapeT, ::SymbolicUtils.ShapeT) =
+    SymbolicUtils.ShapeVecT((1:2,))
+(op::VectorOperator)(z::Num) = Symbolics.wrap(
+    SymbolicUtils.term(op, Symbolics.unwrap(z), SymbolicUtils.Const{SymbolicUtils.SymReal}(1))
+)
+(::VectorOperator)(z::Real, ::Real) = [z, 2z]
+
 @testset "[Risch] log/exp collapse inside symbolic operators" begin
-    @variables x t u(t) cb(..) xs[1:2]
-    operators = (Differential(t), PureOperator())
+    @variables x t u(t) cb(..) vec_cb(..)[1:2] xs[1:2]
+    projected(z) = VectorOperator()(z)[1]
+    operators = (Differential(t), PureOperator(), projected)
     if isdefined(Symbolics, :NormalDerivative)
         operators = (operators..., Symbolics.NormalDerivative(Symbolics.DomainSets.UnitInterval()))
     end
@@ -103,6 +113,7 @@ struct PureOperator <: SymbolicUtils.Operator end
         end
         for (opaque, v) in (
                 (1 / (1 + x^2) + D(cb(log(exp(t)))) - D(cb(t)), x),
+                (1 / (1 + x^2) + D(vec_cb(log(exp(t)))[1]) - D(vec_cb(t)[1]), x),
                 (1 / (1 + xs[1]^2) + D(log(exp(u))) - D(u), xs[1]),
             )
             @test_throws SymbolicIntegration.NotImplementedError integrate(opaque, v, RischMethod(catch_errors = false))
