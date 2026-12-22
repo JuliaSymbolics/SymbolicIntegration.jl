@@ -412,8 +412,11 @@ The Risch method, following Bronstein's book, does not handle:
   independent unknown, so `u` and `v` must spell shared functions alike: with
   `u = exp(x)`, `v = -exp(x)^2` is accepted and `v = -exp(2x)` is not. It drops
   `abs` only around a positive number plus even powers with positive
-  coefficients, such as `abs(1 + x^2)`. Any other call is declined, including
-  `atan(x, 2)`.
+  coefficients, such as `abs(1 + x^2)`. Atoms containing opaque or custom
+  callable operators whose dependence on the integration variable cannot be
+  proven from their arguments are declined, while ordinary symbolic callbacks
+  such as `cb(a)` remain supported when their arguments are independent of the
+  integration variable. Any other call is declined, including `atan(x, 2)`.
 
 For these cases, the algorithm will:
 - Return unevaluated integrals if `catch_errors=true`

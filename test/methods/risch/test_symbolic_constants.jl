@@ -114,6 +114,20 @@ end
         end
     end
 
+    @testset "Held arithmetic inside two-argument atan" begin
+        held = Num(term(+, 1, 2; type = Real))
+        for f in (atan(held, 2), atan(held, held), atan(held, -held^2))
+            assert_unevaluated_and_strict(f)
+        end
+        default_res = integrate(atan(held, 2), x)
+        @test !SymbolicIntegration.contains_int(default_res)
+        @test eval_at(default_res, Dict(x => 2.0)) ≈ atan(3, 2) * 2.0
+        @test isequal(integrate(atan(a, 2), x, RischMethod(catch_errors = false)), atan(a, 2) * x)
+        @test isequal(integrate(Num(atan(3, 2)), x, RischMethod(catch_errors = false)), Num(atan(3, 2)) * x)
+        @test isequal(integrate(atan(Num(3), 2), x), atan(Num(3), 2) * x)
+        assert_unevaluated_and_strict(atan(Num(3), 2))
+    end
+
     @testset "Opaque, stateful, and capturing calls remain on normal Risch path" begin
         ibound_x = Symbolics.Integral(t in (Num(0), x))(t)
         ibound_a = Symbolics.Integral(t in (Num(0), a))(t)

@@ -656,8 +656,9 @@ function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; 
         vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x]
         args = Any[x]
         used_names = copy(reserved_names)
+        memo = IdDict{Any, Any}()
         try
-            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names)
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names, memo)
             return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
@@ -672,7 +673,8 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
+        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars),
+        memo::IdDict{Any, Any} = IdDict{Any, Any}()
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -681,6 +683,9 @@ function analyze_expr(
         end
         return f
     end
+
+    cached = get(memo, f, nothing)
+    cached !== nothing && return cached
 
     # For non-symbols, dispatch based on operation. No catch-all here on
     # purpose: domain limits are raised explicitly as `NotImplementedError`
@@ -692,15 +697,19 @@ function analyze_expr(
     if op in (+, *, /)
         # Handle Add, Mul, Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names) for a in as]
-        return op(ps...)
+        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names, memo) for a in as]
+        res = op(ps...)
+        memo[f] = res
+        return res
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
+        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names, memo)
+        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names, memo)
         if isa(p2, Integer)
-            return p1^p2
+            res = p1^p2
+            memo[f] = res
+            return res
         elseif isa(p2, Number)
             throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
         end
@@ -721,7 +730,9 @@ function analyze_expr(
         end
         if n != 1
             f_new = exp(expArgs[i])^n
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+            res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+            memo[f] = res
+            return res
         end
         # Continue to general function handling below
     elseif op == tan
@@ -741,60 +752,85 @@ function analyze_expr(
         if n != 1
             tanArgs.merged[] = true
             f_new = tan_nx(n, tanArgs.angles[i])
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+            res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+            memo[f] = res
+            return res
         end
         # Continue to general function handling below
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cosh
         # Transform cosh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == csch # 1/sinh
         a = arguments(f)[1]
         f_new = 2 / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sech
         a = arguments(f)[1]
         f_new = 2 / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == tanh
         a = arguments(f)[1]
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == coth
         a = arguments(f)[1]
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sin # transform to half angle format
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 2 * t / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 - t^2) / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == csc # 1/sin
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 1 // 2 * (1 + t^2) / t
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sec # 1/cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 + t^2) / (1 - t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cot
         a = arguments(f)[1]
         f_new = 1 / tan(a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     end
 
     # General function handling for transcendental functions retained in the tower
     i = findfirst(x -> isequal(x, f), funs)
     if i !== nothing
+        memo[f] = vars[i]
         return vars[i]
     end
     if op == atan && length(arguments(f)) == 2
@@ -809,16 +845,17 @@ function analyze_expr(
     a = arguments(f)[1]
     SymbolicUtils.isconst(a) &&
         throw(NotImplementedError("integrand contains unsupported $op of a constant"))
-    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names)
+    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names, memo)
     tname = fresh_tower_symbol!(used_names, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
     push!(vars, t)
     push!(args, p)
+    memo[f] = t
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}(), memo = nothing)
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -844,57 +881,149 @@ end
 #     exp(p2*log(p1))
 # end
 
-depends_on(f, x) = isequal(f, x) || (iscall(f) && any(a -> depends_on(a, x), arguments(f)))
-
-# Whether `f` is visibly a positive number plus even powers with positive
-# coefficients, so that it is strictly positive wherever its operands are real.
-function is_certified_positive(f)
-    positive(c) = c isa Union{Integer, Rational, AbstractFloat} && c > 0
-    function nonnegative(t)
-        t = SymbolicUtils.unwrap_const(t)
-        positive(t) && return true
-        iscall(t) || return false
-        operation(t) === (*) && return all(nonnegative, arguments(t))
-        operation(t) === (^) || return false
-        n = SymbolicUtils.unwrap_const(arguments(t)[2])
-        return n isa Integer && n > 0 && iseven(n)
-    end
-    iscall(f) && operation(f) === (+) || return false
-    terms = arguments(f)
-    return all(nonnegative, terms) && any(t -> positive(SymbolicUtils.unwrap_const(t)), terms)
+function _is_proven_pure_atan2_op(op)
+    SymbolicUtils.issym(op) && return true
+    return any(allowed -> op === allowed, (+, -, *, /, ^, //, identity, getindex)) ||
+        any(allowed -> op === allowed, _RISCH_SCALAR_CONSTANT_OPS)
 end
 
-# Return a function of the generators `gs` of a polynomial ring over QQ giving
-# `f` exactly in its fraction field. Every term that is not arithmetic, such as
-# `x`, `sin(x)` or a parameter, is an atom with its own generator, `gs[atoms[t]]`,
-# and is not looked into.
-function exact_operand(f, atoms)
+function atom_x_dependence(node, x, seen::IdDict{Any, Symbol})::Symbol
+    raw = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(node))
+    raw isa Number && !(raw isa SymbolicUtils.BasicSymbolic) && return :independent
+    cached = get(seen, raw, :unseen)
+    cached !== :unseen && return cached
+    if raw === x || ((SymbolicUtils.issym(raw) || !SymbolicUtils.issym(x)) && isequal(raw, x))
+        seen[raw] = :dependent
+        return :dependent
+    end
+    if SymbolicUtils.issym(raw)
+        seen[raw] = :independent
+        return :independent
+    end
+    if iscall(raw)
+        op = operation(raw)
+        if !_is_proven_pure_atan2_op(op)
+            seen[raw] = :opaque
+            return :opaque
+        end
+        dependent = SymbolicUtils.issym(op) && (op === x || isequal(op, x))
+        for arg in arguments(raw)
+            status = atom_x_dependence(arg, x, seen)
+            if status === :opaque
+                seen[raw] = :opaque
+                return :opaque
+            end
+            status === :dependent && (dependent = true)
+        end
+        status = dependent ? :dependent : :independent
+        seen[raw] = status
+        return status
+    end
+    seen[raw] = :opaque
+    return :opaque
+end
+
+function is_certified_positive(f, pos_memo = IdDict{Any, Bool}())
+    f = SymbolicUtils.unwrap_const(f)
+    iscall(f) && operation(f) === (+) || return false
+    return get!(pos_memo, f) do
+        positive(c) = c isa Union{Integer, Rational, AbstractFloat} && isfinite(c) && c > 0
+        nonneg_memo = IdDict{Any, Bool}()
+        function nonnegative(t)
+            t = SymbolicUtils.unwrap_const(t)
+            positive(t) && return true
+            iscall(t) || return false
+            return get!(nonneg_memo, t) do
+                op, as = operation(t), arguments(t)
+                op === (*) && return all(nonnegative, as)
+                op === (^) && length(as) == 2 || return false
+                n = SymbolicUtils.unwrap_const(as[2])
+                return n isa Integer && !(n isa Bool) && n > 0 && iseven(n)
+            end
+        end
+        terms = arguments(f)
+        return all(nonnegative, terms) && any(t -> positive(SymbolicUtils.unwrap_const(t)), terms)
+    end
+end
+
+function collect_atan2_atoms!(f, atoms::Dict{Any, Int}, seen::IdDict{Any, Nothing}, pos_memo::IdDict{Any, Bool})
     f = SymbolicUtils.unwrap_const(f)
     if f isa Union{Integer, Rational, AbstractFloat}
         isfinite(f) || throw(NotImplementedError("integrand contains non-finite number $f"))
-        q = Nemo.QQ(Rational{BigInt}(something(exact_float_coefficient(f), f)))
-        return gs -> parent(gs[1])(q) // one(parent(gs[1]))
+        exact_float_coefficient(f)
+        return nothing
     end
+    haskey(seen, f) && return nothing
+    seen[f] = nothing
     if iscall(f)
         op, as = operation(f), arguments(f)
-        if op in (+, *)
-            terms = map(a -> exact_operand(a, atoms), as)
-            return gs -> reduce(op, [term(gs) for term in terms])
-        elseif op === (/)
-            num, den = map(a -> exact_operand(a, atoms), as)
-            return gs -> divide_operands(num(gs), den(gs))
-        elseif op === (^) && SymbolicUtils.unwrap_const(as[2]) isa Integer
-            base, n = exact_operand(as[1], atoms), SymbolicUtils.unwrap_const(as[2])
-            n >= 0 && return gs -> base(gs)^n
-            return gs -> divide_operands(one(gs[1]) // one(gs[1]), base(gs)^(-n))
-        elseif op === abs && is_certified_positive(SymbolicUtils.unwrap_const(as[1]))
-            return exact_operand(as[1], atoms)
+        if (op === (+) || op === (*)) && !isempty(as)
+            for a in as
+                collect_atan2_atoms!(a, atoms, seen, pos_memo)
+            end
+            return nothing
+        elseif op === (/) && length(as) == 2
+            collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+            collect_atan2_atoms!(as[2], atoms, seen, pos_memo)
+            return nothing
+        elseif op === (^) && length(as) == 2
+            n = SymbolicUtils.unwrap_const(as[2])
+            if n isa Integer && !(n isa Bool)
+                collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+                return nothing
+            end
+        elseif op === abs && length(as) == 1 && is_certified_positive(as[1], pos_memo)
+            collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+            return nothing
         end
     end
     f isa Irrational || (f isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(f) <: Real) ||
         throw(NotImplementedError("integrand contains unsupported constant $f"))
-    i = get!(atoms, f, length(atoms) + 1)
-    return gs -> gs[i] // one(gs[i])
+    get!(atoms, f, length(atoms) + 1)
+    return nothing
+end
+
+function eval_atan2_operand(f, atoms, R, gs, one_R, memo, pos_memo)
+    f = SymbolicUtils.unwrap_const(f)
+    if f isa Union{Integer, Rational, AbstractFloat}
+        q = Nemo.QQ(Rational{BigInt}(something(exact_float_coefficient(f), f)))
+        return R(q) // one_R
+    end
+    cached = get(memo, f, nothing)
+    cached !== nothing && return cached
+    if iscall(f)
+        op, as = operation(f), arguments(f)
+        if (op === (+) || op === (*)) && !isempty(as)
+            acc = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            for i in 2:length(as)
+                term = eval_atan2_operand(as[i], atoms, R, gs, one_R, memo, pos_memo)
+                acc = op === (+) ? acc + term : acc * term
+            end
+            memo[f] = acc
+            return acc
+        elseif op === (/) && length(as) == 2
+            num = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            den = eval_atan2_operand(as[2], atoms, R, gs, one_R, memo, pos_memo)
+            val = divide_operands(num, den)
+            memo[f] = val
+            return val
+        elseif op === (^) && length(as) == 2
+            n = SymbolicUtils.unwrap_const(as[2])
+            if n isa Integer && !(n isa Bool)
+                base = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+                val = n >= 0 ? base^n : divide_operands(one_R // one_R, base^(-n))
+                memo[f] = val
+                return val
+            end
+        elseif op === abs && length(as) == 1 && is_certified_positive(as[1], pos_memo)
+            val = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            memo[f] = val
+            return val
+        end
+    end
+    val = gs[atoms[f]] // one_R
+    memo[f] = val
+    return val
 end
 
 function divide_operands(num, den)
@@ -903,16 +1032,28 @@ function divide_operands(num, den)
 end
 
 # Whether `atan(u, v)` provably has the derivative of `atan(u)` with respect to
-# `x`. That holds if `v == -u^2`, or if `u*(1 - v)/(v + u^2)`, the tangent of the
-# difference of the two angles, is free of `x`. Nothing is differentiated and
-# nested operands are not analyzed again.
+# `x`: `v == -u^2` or `u*(1 - v)/(v + u^2)` is free of `x`.
 function has_unary_atan_derivative(u, v, x)
     SymbolicUtils.unwrap_const(u) isa Number && return false
     atoms = Dict{Any, Int}()
-    operand_u, operand_v = map(f -> exact_operand(f, atoms), (u, v))
-    _, gs = polynomial_ring(Nemo.QQ, [Symbol(:z, i) for i in 1:length(atoms)])
-    a, b = operand_u(gs), operand_v(gs)
-    dependent = [i for (atom, i) in atoms if depends_on(atom, x)]
+    seen = IdDict{Any, Nothing}()
+    pos_memo = IdDict{Any, Bool}()
+    collect_atan2_atoms!(u, atoms, seen, pos_memo)
+    collect_atan2_atoms!(v, atoms, seen, pos_memo)
+    isempty(atoms) && return false
+    dep_seen = IdDict{Any, Symbol}()
+    dependent = Int[]
+    for (atom, i) in atoms
+        status = atom_x_dependence(atom, x, dep_seen)
+        status === :opaque && return false
+        status === :dependent && push!(dependent, i)
+    end
+    isempty(dependent) && return false
+    R, gs = polynomial_ring(Nemo.QQ, [Symbol(:z, i) for i in 1:length(atoms)])
+    one_R = one(R)
+    eval_memo = IdDict{Any, typeof(one_R // one_R)}()
+    a = eval_atan2_operand(u, atoms, R, gs, one_R, eval_memo, pos_memo)
+    b = eval_atan2_operand(v, atoms, R, gs, one_R, eval_memo, pos_memo)
     is_constant(q) = all(i -> degree(numerator(q), i) <= 0 && degree(denominator(q), i) <= 0, dependent)
     is_constant(a) && return false
     iszero(b + a^2) && return true
