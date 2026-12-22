@@ -395,10 +395,10 @@ end
         end
         @test scan_allocations(h256, xs[1]) <= 2.5 * scan_allocations(h128, xs[1])
 
+        shared_fraction(v, n) = foldl((g, _) -> (g + 1) / (g + 2), 1:n; init = v)
         @testset "Shared linear-fractional recurrence" begin
             v = xs[1]
-            shared_fraction(n) = foldl((g, _) -> (g + 1) / (g + 2), 1:n; init = v)
-            g10, g14 = shared_fraction(10), shared_fraction(14)
+            g10, g14 = shared_fraction(v, 10), shared_fraction(v, 14)
             @test scan_allocations(g14, v) <= 2.5 * scan_allocations(g10, v)
             result = integrate(g10, v, strict)
             @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
@@ -410,6 +410,26 @@ end
                 end
                 @test isapprox(slope(point), p / q; rtol = 1.0e-10)
             end
+        end
+
+        @testset "Shared callback arguments with different defaults" begin
+            @variables s = 0.0
+            s0 = s
+            @variables s = 1.0
+            function callback_pair(n)
+                a = cb(shared_fraction(s0, n))[1]
+                b = cb(shared_fraction(s, n))[1]
+                @test Symbolics.unwrap(a) !== Symbolics.unwrap(b)
+                return 1 / (1 + a^2), b
+            end
+            f, v = callback_pair(10)
+            @test scan_allocations(callback_pair(14)...) <= 2.5 * scan_allocations(f, v)
+            @test isequal(integrate(f, v, strict), atan(v))
+
+            repeated = Symbolics.unwrap(cb(sin(s0), sin(s0))[1])
+            distinct = Symbolics.unwrap(cb(sin(s), sin(x))[1])
+            @test !SymbolicIntegration.same_risch_atom(repeated, distinct)
+            @test !SymbolicIntegration.same_risch_atom(distinct, repeated)
         end
 
         hres256 = integrate(h256, x, strict)

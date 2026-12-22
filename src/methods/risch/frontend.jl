@@ -444,7 +444,7 @@ function risch_literal_value(node)
     return nothing
 end
 
-function same_risch_atom(a, b)::Bool
+function same_risch_atom(a, b, matched = nothing)::Bool
     a === b && return true
     literal_a = risch_literal_value(a)
     literal_b = risch_literal_value(b)
@@ -458,12 +458,16 @@ function same_risch_atom(a, b)::Bool
     end
     SymbolicUtils.iscall(a) && SymbolicUtils.iscall(b) || return false
     SymbolicUtils.operation(a) === SymbolicUtils.operation(b) || return false
+    matched === nothing && (matched = IdDict{Tuple{Any, Any}, Nothing}())
+    pair = (a, b)
+    haskey(matched, pair) && return true
     args_a = SymbolicUtils.arguments(a)
     args_b = SymbolicUtils.arguments(b)
     length(args_a) == length(args_b) || return false
     for i in eachindex(args_a, args_b)
-        same_risch_atom(args_a[i], args_b[i]) || return false
+        same_risch_atom(args_a[i], args_b[i], matched) || return false
     end
+    matched[pair] = nothing
     return true
 end
 
