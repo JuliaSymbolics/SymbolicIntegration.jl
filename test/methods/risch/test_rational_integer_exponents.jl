@@ -64,6 +64,91 @@ using SymbolicUtils
         end
     end
 
+    @testset "Affine radical times integer-valued rational power" begin
+        @variables a b A B
+        coefficients = Dict(a => 3.0, b => 0.5, A => -1.25, B => 0.75)
+        at(expr, t) = Symbolics.value(substitute(expr, merge(coefficients, Dict(x => t)); fold = Val(true)))
+        reference(t) = sqrt(3 + t / 2) * (-5 / 4 + 3t / 4)^2
+        primitive(t) = begin
+            u = sqrt(3 + t / 2)
+            9u^7 / 7 - 69u^5 / 5 + 529u^3 / 12
+        end
+        controls = (
+            ("2//1", sqrt(a + b * x) * (A + B * x)^(2 // 1)),
+            ("Int 2", sqrt(a + b * x) * (A + B * x)^2),
+            ("big(2)//1", sqrt(a + b * x) * (A + B * x)^(big(2) // 1)),
+        )
+        for use_algebraic_closure in (false, true), catch_errors in (false, true)
+            method = RischMethod(; use_algebraic_closure, catch_errors)
+            @testset "use_algebraic_closure=$use_algebraic_closure, catch_errors=$catch_errors" begin
+                for (name, integrand) in controls
+                    @testset "$name" begin
+                        result = integrate(integrand, x, method)
+                        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                        derivative = expand_derivatives(D(result))
+                        for t in (2.0, 0.0)
+                            @test at(derivative, t) ≈ reference(t)
+                        end
+                        @test at(result, 2.0) - at(result, 0.0) ≈ primitive(2.0) - primitive(0.0)
+                    end
+                end
+            end
+        end
+
+        @testset "Genuine roots keep the half-power path" begin
+            integrand = (a + b * x)^(3 // 2) * (A + B * x)
+            result = integrate(integrand, x, RischMethod(catch_errors = false))
+            derivative = expand_derivatives(D(result))
+            for t in (2.0, 0.0)
+                @test at(derivative, t) ≈ sqrt(3 + t / 2)^3 * (-5 / 4 + 3t / 4)
+            end
+        end
+
+        @testset "evaluate_radical_result" begin
+            @variables s r
+            held = Symbolics.unwrap(sqrt(s)) * SymbolicUtils.term(^, Symbolics.unwrap(r), 2 // 1; type = Real)
+            held_root = SymbolicUtils.term(^, Symbolics.unwrap(r), 3 // 2; type = Real)
+            Nemo = SymbolicIntegration.Nemo
+            same(u, v) = u isa Nemo.ArbFieldElem ? Nemo.overlaps(u, v) : u == v
+            for field in (Nemo.ArbField(128), Nemo.algebraic_closure(Nemo.QQ))
+                values = Dict(Symbolics.unwrap(s) => field(3), Symbolics.unwrap(r) => field(-5 // 4))
+                @test same(SymbolicIntegration.evaluate_radical_result(held, values, field), sqrt(field(3)) * field(25 // 16))
+                positive = Dict(Symbolics.unwrap(r) => field(9 // 4))
+                @test same(SymbolicIntegration.evaluate_radical_result(held_root, positive, field), field(27 // 8))
+                negative = Dict(Symbolics.unwrap(r) => field(-5 // 4))
+                @test_throws DomainError SymbolicIntegration.evaluate_radical_result(held_root, negative, field)
+            end
+        end
+    end
+
+    @testset "Exact coefficients of symbolic bases" begin
+        product = Symbolics.unwrap(3_000_000x)
+        exact = big(3_000_000)^3
+        cases = (
+            ("big(3)", big(3), exact),
+            ("big(3)//1", big(3) // 1, exact),
+            ("small Int product with Int8(3)", Int8(3), nothing),
+            ("small Int product with 3//1", 3 // 1, nothing),
+        )
+        for catch_errors in (false, true)
+            method = RischMethod(; catch_errors)
+            @testset "catch_errors=$catch_errors" begin
+                for (name, exponent, expected) in cases
+                    @testset "$name" begin
+                        base = expected === nothing ? Symbolics.unwrap(3x) : product
+                        integrand = Symbolics.wrap(SymbolicUtils.term(^, base, exponent; type = Real))
+                        result = integrate(integrand, x, method)
+                        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                        derivative = expand_derivatives(D(result))
+                        value = Symbolics.value(substitute(derivative, Dict(x => 1); fold = Val(true)))
+                        @test value isa Union{Integer, Rational}
+                        @test value == something(expected, 27)
+                    end
+                end
+            end
+        end
+    end
+
     @testset "Exact constant power coefficients" begin
         cases = (
             ("3_000_000^big(3)", 3_000_000, big(3), big(3_000_000)^3),

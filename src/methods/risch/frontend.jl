@@ -437,14 +437,18 @@ function exact_integer_exponent(value)
     return nothing
 end
 
-function exact_integer_power(base, exponent::Int)
+# A symbolic base keeps the integer type the exponent was written in, since
+# SymbolicUtils distributes the power over numeric coefficients in that type.
+function exact_integer_power(base, exponent::Int, written::Integer = exponent)
     if base isa Integer
         return exponent < 0 ? (1 // big(base))^(-exponent) : big(base)^exponent
     elseif base isa Rational
         return Rational{BigInt}(base)^exponent
     end
-    return base^exponent
+    return base^written
 end
+
+written_integer_exponent(value) = value isa Rational ? numerator(value) : value
 
 function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     SymbolicUtils.issym(x) && return true
@@ -718,10 +722,12 @@ function analyze_expr(
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
         p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
-        exponent = exact_integer_exponent(something(exact_float_coefficient(p2), p2))
+        float_exponent = exact_float_coefficient(p2)
+        exponent = exact_integer_exponent(something(float_exponent, p2))
         if exponent !== nothing
             base = something(exact_float_coefficient(p1), p1)
-            return exact_integer_power(base, exponent)
+            written = float_exponent === nothing ? written_integer_exponent(p2) : exponent
+            return exact_integer_power(base, exponent, written)
         end
         throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
     elseif op == exp
@@ -1325,6 +1331,8 @@ function evaluate_radical_result(expr, values, field)
     if op === (^)
         base = evaluate_radical_result(args[1], values, field)
         exponent = unwrap_const(args[2])
+        degree = exact_integer_exponent(exponent)
+        degree === nothing || return base^degree
         return exponent isa Integer ? base^exponent : radical_sqrt(base)^numerator(exponent)
     end
     inputs = map(arg -> evaluate_radical_result(arg, values, field), args)
