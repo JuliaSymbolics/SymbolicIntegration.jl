@@ -275,10 +275,21 @@ function render_parameter_coefficient(c, divisors, exact, vars, domain)
     return nothing
 end
 
+function affine_slope(fraction, gen_index)
+    n, d = numerator(fraction), denominator(fraction)
+    if iszero(d) || degree(d, gen_index) != 0 || degree(n, gen_index) != 1
+        throw(NotImplementedError("Risch symbolic parameter argument is not affine"))
+    end
+    slope = AbstractAlgebra.coeff(n, [gen_index], [1])
+    iszero(slope) && throw(NotImplementedError("Risch symbolic parameter argument has zero slope"))
+    return slope // d
+end
+
 function integrate_parameterized(f, x, params)
     _, gs = polynomial_ring(Nemo.QQ, [Symbol(:v, i) for i in 1:(length(params) + 2)])
     x_index = length(params) + 1
-    x_poly, call_poly = gs[x_index], gs[end]
+    call_index = length(params) + 2
+    x_poly, call_poly = gs[x_index], gs[call_index]
     z = zero(gs[1]) // one(gs[1])
     inputs = z .+ gs
     num, den = split_factors(f, x)
@@ -294,9 +305,11 @@ function integrate_parameterized(f, x, params)
     iszero(integrand) && return 0
     call_domain = one(x_poly)
     call_divisors = ()
+    call_arg_exact = nothing
     if call !== nothing
         u = only(arguments(call))
-        call_domain *= denominator(exact(u))
+        call_arg_exact = exact(u)
+        call_domain *= denominator(call_arg_exact)
         call_divisors = written_divisors(u, x)
         operation(call) === exp && (call_domain *= call_poly)
     end
@@ -330,8 +343,9 @@ function integrate_parameterized(f, x, params)
                 c, body = value / (x_poly^n * (n + 1)), x^(n + 1)
             elseif call === nothing
                 u, n = power_base(only(den))
-                slope, _, _ = Symbolics.linear_expansion(u, x)
-                c = value * exact(u)^n / exact(slope)
+                u_exact = exact(u)
+                slope = affine_slope(u_exact, x_index)
+                c = value * u_exact^n / slope
                 body = 1
                 if n == 1
                     log_arg = u
@@ -341,18 +355,22 @@ function integrate_parameterized(f, x, params)
                 end
             else
                 u = only(arguments(call))
-                slope, _, _ = Symbolics.linear_expansion(u, x)
+                slope = affine_slope(call_arg_exact, x_index)
                 op = operation(call)
                 if op === exp && !isempty(den)
                     arg = only(den)
-                    multiplier, _, _ = Symbolics.linear_expansion(substitute(arg, substitutions), atom)
-                    c, body, log_arg = value * exact(arg) / (call_poly * exact(slope) * exact(multiplier)), 1, arg
+                    arg_exact = exact(arg)
+                    if degree(numerator(arg_exact), x_index) != 0 || degree(denominator(arg_exact), x_index) != 0
+                        throw(NotImplementedError("Risch symbolic parameter exponential denominator depends on x"))
+                    end
+                    multiplier = affine_slope(arg_exact, call_index)
+                    c, body, log_arg = value * arg_exact / (call_poly * slope * multiplier), 1, arg
                 elseif op === exp
-                    c, body = value / (call_poly * exact(slope)), call
+                    c, body = value / (call_poly * slope), call
                 elseif op === tan
-                    c, body = -value / (call_poly * exact(slope)), log(abs(cos(u)))
+                    c, body = -value / (call_poly * slope), log(abs(cos(u)))
                 else
-                    c, body = value * exact(only(den)) / (2 * call_poly * exact(slope)), call^2
+                    c, body = value * exact(only(den)) / (2 * call_poly * slope), call^2
                 end
             end
             if double_pole

@@ -643,3 +643,177 @@ end
         end
     end
 end
+
+@testset "Risch held affine arithmetic" begin
+    @variables x a b c
+    ux, ua, ub, uc = Symbolics.unwrap.((x, a, b, c))
+    held(op, args...) = Num(SymbolicUtils.term(op, Symbolics.unwrap.(args)...; type = Real))
+
+    u_add = held(+, ux, ua)
+    u_mul = held(*, ua, ux)
+    u_div = held(/, ux, ua)
+    u_aff_mul = held(+, held(*, ua, ux), ub)
+    u_aff_div = held(+, held(/, ux, ua), ub)
+    u_int8 = held(+, ux, held(*, Int8(2), ua))
+    u_xc = held(/, ux, uc)
+    u_xb = held(+, ux, ub)
+    u_2x2b = held(+, held(*, 2, ux), held(*, 2, ub))
+    u_s_xc = held(+, held(*, Float16(1 / 64), ux), uc)
+    u_ax1 = held(+, held(*, ua, ux), 1)
+    u_zero = held(+, ua, held(*, 0, ux))
+    u_cancel = held(+, ux, held(*, -1, ux))
+
+    e_add = exp(u_add)
+    e_xc = exp(u_xc)
+    canon_e_add = exp(x + a)
+    canon_e_xc = exp(x / c)
+
+    function check_both_modes(held_f, canon_f, points; compare_primitive = true)
+        for catch_errors in (true, false)
+            method = RischMethod(; catch_errors)
+            held_p = integrate(held_f, x, method)
+            canon_p = integrate(canon_f, x, method)
+            held_df = expand_derivatives(Differential(x)(held_p))
+            canon_df = expand_derivatives(Differential(x)(canon_p))
+            F_hp = Symbolics.build_function(held_p, x, a, b, c; expression = Val(false))
+            F_hd = Symbolics.build_function(held_df, x, a, b, c; expression = Val(false))
+            F_cp = Symbolics.build_function(canon_p, x, a, b, c; expression = Val(false))
+            F_cd = Symbolics.build_function(canon_df, x, a, b, c; expression = Val(false))
+            F_f = Symbolics.build_function(canon_f, x, a, b, c; expression = Val(false))
+            for pt in points
+                values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> pt)
+                ref = setprecision(() -> Float64(evaluate_in(BigFloat, canon_f, values)), BigFloat, 600)
+                @test isfinite(evaluate_in(Float64, held_p, values))
+                @test isfinite(F_hp(pt...))
+                if compare_primitive
+                    @test F_hp(pt...) ≈ F_cp(pt...) rtol = 16eps() atol = 16eps()
+                else
+                    p1, p2 = first(points), pt
+                    @test (F_hp(p2...) - F_hp(p1...)) ≈ (F_cp(p2...) - F_cp(p1...)) rtol = 16eps() atol = 16eps()
+                end
+                @test evaluate_in(Float64, held_df, values) ≈ ref rtol = 16eps() atol = 16eps()
+                @test F_hd(pt...) ≈ F_cd(pt...) rtol = 16eps() atol = 16eps()
+                @test F_hd(pt...) ≈ F_f(pt...) rtol = 16eps() atol = 16eps()
+            end
+        end
+    end
+
+    @testset "simple and double poles" begin
+        both_sides = ((1.0, 2.0, 3.0, 5.0), (-5.0, 2.0, 3.0, 5.0), (-3.5, 2.0, 3.0, 5.0))
+        for (held_f, canon_f) in (
+                (1 / u_add, 1 / (x + a)),
+                (a / u_aff_mul, a / (a * x + b)),
+                (1 / u_aff_div, 1 / (x / a + b)),
+                (1 / u_div, 1 / (x / a)),
+                (held(/, 1, u_add), 1 / (x + a)),
+                (1 / u_int8, 1 / (x + 2a)),
+                (held(/, 1, u_mul), 1 / (a * x)),
+                (1 / u_add^2, 1 / (x + a)^2),
+                (1 / u_div^2, 1 / (x / a)^2),
+                (1 / u_aff_div^2, 1 / (x / a + b)^2),
+                (a / u_aff_mul^2, a / (a * x + b)^2),
+            )
+            @testset "$canon_f" check_both_modes(held_f, canon_f, both_sides)
+        end
+    end
+
+    @testset "elementary calls" begin
+        trig_points = ((0.5, 1.0, 0.2, 5.0), (2.5, 1.0, 0.2, 5.0))
+        exp_points = ((0.3, 2.0, 3.0, 5.0), (-0.7, -1.5, 2.0, 4.0))
+        for (held_f, canon_f, pts) in (
+                (a * exp(u_mul), a * exp(a * x), exp_points),
+                (held(*, ua, exp(u_mul)), a * exp(a * x), exp_points),
+                (exp(u_add), exp(x + a), exp_points),
+                (exp(u_div), exp(x / a), exp_points),
+                (a * tan(u_aff_mul), a * tan(a * x + b), trig_points),
+                (tan(u_add), tan(x + a), trig_points),
+                (a * atan(u_aff_mul) / (1 + u_aff_mul^2), a * atan(a * x + b) / (1 + (a * x + b)^2), exp_points),
+            )
+            @testset "$canon_f" check_both_modes(held_f, canon_f, pts)
+        end
+
+        for catch_errors in (true, false)
+            p_held = integrate(a * exp(u_mul), x, RischMethod(; catch_errors))
+            p_canon = integrate(a * exp(a * x), x, RischMethod(; catch_errors))
+            @test isequal(Symbolics.unwrap(p_canon), Symbolics.unwrap(exp(a * x)))
+            F_held = Symbolics.build_function(p_held, x, a; expression = Val(false))
+            F_canon = Symbolics.build_function(p_canon, x, a; expression = Val(false))
+            @test F_held(2.0, 0.0) == 1.0
+            @test F_canon(2.0, 0.0) == 1.0
+            @test evaluate_in(Float64, p_held, Dict(ux => 2.0, ua => 0.0)) == 1.0
+        end
+    end
+
+    @testset "exponential quotients" begin
+        q_points = ((1.0, 2.0, 3.0, 5.0), (1.0, 2.0, -150.0, 5.0))
+        retry_points = ((1.0, 2.0, 3.0, 5.0), (1.0, -50.0, 3.0, 5.0))
+        for (held_f, canon_f, pts) in (
+                (e_add / held(+, ub, e_add), canon_e_add / (b + canon_e_add), q_points),
+                (c * e_add / held(+, ub, held(*, uc, e_add)), c * canon_e_add / (b + c * canon_e_add), q_points),
+                (e_add / held(+, ub, held(/, e_add, uc)), canon_e_add / (b + canon_e_add / c), q_points),
+                (
+                    e_xc / (b * held(+, ua, held(*, c^2, e_xc))),
+                    canon_e_xc / (b * (a + c^2 * canon_e_xc)),
+                    retry_points,
+                ),
+            )
+            @testset "$canon_f" check_both_modes(held_f, canon_f, pts)
+        end
+    end
+
+    @testset "two-pole held cases and Float16" begin
+        mixed_points = ((1.0, 2.0, -5.0, 1.0), (1.0, -3.0, 4.0, 1.0))
+        check_both_modes(1 / u_add + 1 / u_xb, 1 / (x + a) + 1 / (x + b), mixed_points)
+        check_both_modes(
+            1 / (a * u_xb) + 1 / (c * u_2x2b),
+            1 / (a * (x + b)) + 1 / (c * (2x + 2b)),
+            ((1.0, 2.0, 3.0, 5.0), (-5.0, 2.0, 3.0, 5.0));
+            compare_primitive = false,
+        )
+
+        s = Float16(1 / 64)
+        point = Float16.((0, 1 / 16384, 64, 1 / 64))
+        values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> point)
+        f_held = 1 / (a * u_xb) + s / (a * u_s_xc)
+        for catch_errors in (true, false)
+            primitive = integrate(f_held, x, RischMethod(; catch_errors))
+            df = expand_derivatives(Differential(x)(primitive))
+            generated = Symbolics.build_function(primitive, x, a, b, c; expression = Val(false))
+            generated_df = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+            @test evaluate_in(Float16, primitive, values) == Float16(0)
+            @test generated(point...) == Float16(0)
+            @test generated(point...) isa Float16
+            @test evaluate_in(Float16, df, values) == Float16(16640)
+            @test generated_df(point...) == Float16(16640)
+            @test generated_df(point...) isa Float16
+            nearby = Float16.((1, 1 / 16384, 64, 1 / 64))
+            nearby_values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> nearby)
+            nearby_ref = setprecision(() -> Float16(evaluate_in(BigFloat, primitive, Dict(Symbolics.unwrap.((x, a, b, c)) .=> BigFloat.(nearby)))), BigFloat, 256)
+            @test isfinite(evaluate_in(Float16, primitive, nearby_values))
+            @test evaluate_in(Float16, primitive, nearby_values) ≈ nearby_ref
+            @test generated(nearby...) ≈ nearby_ref
+        end
+    end
+
+    @testset "held singularity and zero-slope declines" begin
+        for f in (1 / u_ax1, exp(u_mul), 1 / u_ax1^2)
+            @test SymbolicIntegration.contains_int(integrate(f, x, RischMethod()))
+            @test_throws "singular" integrate(f, x, RischMethod(catch_errors = false))
+        end
+        for f in (1 / u_zero, exp(u_zero), a / u_cancel)
+            unevaluated = Symbolics.unwrap(SymbolicIntegration.∫(f, x))
+            @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), unevaluated)
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+    end
+
+    @testset "affine_slope rejects invalid fractions" begin
+        _, gs = SymbolicIntegration.polynomial_ring(SymbolicIntegration.Nemo.QQ, [:a, :x])
+        pa, px = gs
+        z = zero(pa) // one(pa)
+        @test SymbolicIntegration.affine_slope(z + (pa * px + 1) // 2, 2) == pa // 2
+        @test_throws SymbolicIntegration.NotImplementedError SymbolicIntegration.affine_slope(z + 0 * px + pa, 2)
+        @test_throws SymbolicIntegration.NotImplementedError SymbolicIntegration.affine_slope(z + pa // px, 2)
+        @test_throws SymbolicIntegration.NotImplementedError SymbolicIntegration.affine_slope(z + px^2 + pa, 2)
+    end
+end
