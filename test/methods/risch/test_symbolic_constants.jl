@@ -27,6 +27,23 @@ end
         )
     end
 
+    function assert_integrated(f, expected, var = x)
+        points = (
+            Dict(x => 2, a => 3, a_u => UInt(7)),
+            Dict(x => -1, a => 5, a_u => UInt(4)),
+        )
+        for catch_errors in (true, false)
+            F = integrate(f, var, RischMethod(; catch_errors))
+            @test F isa Num
+            @test isequal(Symbolics.unwrap(F), Symbolics.unwrap(expected))
+            df = Symbolics.derivative(F, var)
+            for subs in points
+                @test eval_at(F, subs) == eval_at(expected, subs)
+                @test eval_at(df, subs) == eval_at(f, subs)
+            end
+        end
+    end
+
     @testset "Issue #240 reproducers" begin
         for catch_errors in (true, false), use_algebraic_closure in (false, true)
             method = RischMethod(; catch_errors, use_algebraic_closure)
@@ -98,8 +115,9 @@ end
             @test eval_at(F, Dict(x => Int8(3))) == 192
         end
 
+        held_a = Num(term(*, Int8(8), Symbolics.unwrap(a); type = Real))
+        assert_integrated(held_a, 8a * x)
         held_with_symbols = (
-            Num(term(*, Int8(8), Symbolics.unwrap(a); type = Real)),
             held + a,
             Num(term(+, Symbolics.unwrap(a), Symbolics.unwrap(b); type = Real)),
             Num(term(^, Int8(2), Int8(3); type = Real)) + a,
@@ -138,13 +156,18 @@ end
     end
 
     @testset "Unsigned and non-finite expressions remain on normal Risch path" begin
-        for f in (UInt(2) * a, (UInt(2) // UInt(3)) + a, a_u, Inf * a, NaN * a)
+        assert_integrated(UInt(2) * a, 2a * x)
+        assert_integrated(a_u, a_u * x)
+        for f in ((UInt(2) // UInt(3)) + a, Inf * a, NaN * a)
             assert_unevaluated_and_strict(f)
         end
     end
 
     @testset "x-dependent expressions and control" begin
-        for f in (a + x, a * x, 1 / (x + a), sin(a * x), a^x)
+        assert_integrated(a + x, a * x + (1 // 2) * x^2)
+        assert_integrated(a * x, (1 // 2) * a * x^2)
+        assert_integrated(1 / (x + a), log(abs(a + x)))
+        for f in (sin(a * x), a^x)
             assert_unevaluated_and_strict(f)
         end
         ctrl = integrate(exp(x) + x^3, x, RischMethod(catch_errors = false))

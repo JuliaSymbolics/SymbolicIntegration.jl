@@ -1,5 +1,16 @@
 const PARAMETERIZED_RISCH_FUNCTIONS = (exp, tan)
 
+function scaled_pole_logs(c1::Number, u1::Number, c2::Number, u2::Number)
+    T = promote_type(typeof(float(c1)), typeof(float(u1)), typeof(float(c2)), typeof(float(u2)))
+    W = T === Float16 ? Float32 : T === Float32 ? Float64 : T
+    return T(W(c1) * log(abs(W(u1))) + W(c2) * log(abs(W(u2))))
+end
+@register_symbolic scaled_pole_logs(c1, u1, c2, u2)
+Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 1 log(abs(u1))
+Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 2 c1 * ifelse(signbit(u1), -1, 1) / abs(u1)
+Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 3 log(abs(u2))
+Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 4 c2 * ifelse(signbit(u2), -1, 1) / abs(u2)
+
 tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
 
 # Node count with each power counted as repeated multiplication, which bounds all degrees.
@@ -326,24 +337,41 @@ function source_index(q, sources, height)
     end
 end
 
-# One logarithm per irreducible factor keeps products of nearby poles unexpanded. Each factor is
-# written as the integrand denominator it equals up to a constant; only the parameter-free
-# factors of a tangent primitive have none.
-function parameter_log(factors, vars, input_domain, height, sources)
-    logs = Any[]
-    for (q, multiplicity) in factors
-        require_existing_singularities(q, input_domain)
-        k = source_index(q, sources, height)
-        arg = if k !== nothing
-            first(sources[k])
-        elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
-            mpoly_to_symbolic(q, vars)
-        else
-            throw(SourceDenominatorError("Risch logarithm with symbolic parameters has no source denominator"))
-        end
-        push!(logs, multiplicity * log(abs(arg)))
+# Each factor is written as the integrand denominator it equals up to a constant; only the
+# parameter-free factors of a tangent primitive have none.
+function source_log_argument(q, vars, input_domain, height, sources)
+    require_existing_singularities(q, input_domain)
+    k = source_index(q, sources, height)
+    if k !== nothing
+        return first(sources[k])
+    elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
+        return mpoly_to_symbolic(q, vars)
     end
-    return sum(logs; init = 0)
+    throw(SourceDenominatorError("Risch logarithm with symbolic parameters has no source denominator"))
+end
+
+function machine_literals(f)
+    f = unwrap_const(f)
+    if f isa Integer
+        return typemin(Int) <= f <= typemax(Int) ? Int(f) : f
+    elseif f isa Rational
+        n, d = numerator(f), denominator(f)
+        if typemin(Int) <= n <= typemax(Int) && 1 <= d <= typemax(Int)
+            return Int(n) // Int(d)
+        end
+        return f
+    elseif iscall(f)
+        return maketerm(typeof(f), operation(f), map(machine_literals, arguments(f)), metadata(f))
+    end
+    return f
+end
+
+function pole_log_sum(pieces)
+    isempty(pieces) && return 0
+    length(pieces) == 2 || return sum(c * log(abs(u)) for (c, u) in pieces; init = 0)
+    pieces = sort(pieces; by = ((c, u),) -> (string(u), string(c)))
+    (c1, u1), (c2, u2) = pieces
+    return scaled_pole_logs(machine_literals(c1), machine_literals(u1), machine_literals(c2), machine_literals(u2))
 end
 
 # The written factors without `x` of the denominator of `f` and the quotient without them, or
@@ -472,12 +500,15 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         return decline_denominator()
     end
 
-    return sum(g; init = 0) do term
+    pieces = Any[]
+    logs = Any[]
+    for term in g
         h = height(parent(term.arg))
         if term isa IdTerm
-            return to_symbolic(term.arg, h)
+            push!(pieces, to_symbolic(term.arg, h))
+            continue
         end
-        iszero(term.coeff) && return 0
+        iszero(term.coeff) && continue
         term.op == log || throw(NotImplementedError("unsupported Risch antiderivative with symbolic parameters"))
         flat = flat_zero + flatten(term.arg, h)
         numerator_logs = log_factors(numerator(flat), nnonconstant)
@@ -487,10 +518,11 @@ function integrate_symbolic_parameters(p, funs, vars, args, params, f)
         shared_owners = unique(filter(!isnothing, indices))
         # Equal residues arrive as one coefficient on several poles; each pole takes the divisor it
         # was written with and scales its own logarithm.
-        return sum(zip(factors, indices); init = 0) do ((q, m, in_numerator), k)
+        for ((q, m, in_numerator), k) in zip(factors, indices)
             coefficient = to_symbolic(term.coeff, height(parent(term.coeff)), k === nothing ? shared_owners : [k])
-            log_term = parameter_log([(q, m)], output_vars, input_domain, nnonconstant, sources)
-            return coefficient * (in_numerator ? log_term : -log_term)
+            arg = source_log_argument(q, output_vars, input_domain, nnonconstant, sources)
+            push!(logs, (coefficient * (in_numerator ? m : -m), arg))
         end
     end
+    return sum(pieces; init = 0) + pole_log_sum(logs)
 end

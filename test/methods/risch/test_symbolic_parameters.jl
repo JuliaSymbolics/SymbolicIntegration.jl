@@ -131,7 +131,7 @@ end
         c / shifted^2 + x^3 => -c / shifted + (1 // 4) * x^4,
         1 / ratio^2 + x^3 => -1 / ratio + (1 // 4) * x^4,
         x / c + 1 / (2x + a)^2 => (1 // 2) * x^2 / c + (-1 // 2) / (2x + a),
-        1 / ratio + 1 / scaled => log(abs(ratio)) + c * log(abs(scaled)),
+        1 / ratio + 1 / scaled => SymbolicIntegration.scaled_pole_logs(c, scaled, 1, ratio),
         1 / ratio / a => log(abs(ratio)) / a,
         x / (a * b) => x^2 / (2a * b),
         x^2 / (3b) => x^3 / (9b),
@@ -324,12 +324,12 @@ end
     mono_a, mono_b = 1 / (1.0f20 * a * (x + b)), 1.0f20 / (1.0f-20 * a * (x + c))
     wide_a, wide_b = 1 / (1.0e200 * a * (x + b)), 1 / (1.0e-200 * a * (x + c))
     cases = (
-        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
-        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), log(abs(x + c)) / (1.0f18 * r) + BigInt(1.0f10) * log(abs(x + 1)) / (1.0f-15 * r)),
-        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
-        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), log(abs(x + b)) / (1.0f20 * a) + BigInt(1.0f20) * log(abs(x + c)) / (1.0f-20 * a)),
-        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
-        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), log(abs(x + b)) / (1.0e200 * a) + log(abs(x + c)) / (1.0e-200 * a)),
+        (pole_a + pole_b, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10) / (1.0f-15 * r), 1 + x, 1 / (1.0f18 * r), x + c)),
+        (pole_b + pole_a, Float32, (0.5, 1.0e5, 1.0, 2.5), SymbolicIntegration.scaled_pole_logs(BigInt(1.0f10) / (1.0f-15 * r), 1 + x, 1 / (1.0f18 * r), x + c)),
+        (mono_a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0f20 * a), x + b, BigInt(1.0f20) / (1.0f-20 * a), x + c)),
+        (mono_b + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0f20 * a), x + b, BigInt(1.0f20) / (1.0f-20 * a), x + c)),
+        (wide_a + wide_b, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0e200 * a), x + b, 1 / (1.0e-200 * a), x + c)),
+        (wide_b + wide_a, Float64, (0.5, 3.0, 1.5, 2.5), SymbolicIntegration.scaled_pole_logs(1 / (1.0e200 * a), x + b, 1 / (1.0e-200 * a), x + c)),
         (mono_a + 3 / a + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
         (mono_b + 3 / a + mono_a, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
         (mono_a + x / (1.0f10 * a) + mono_b, Float32, (0.5, 1.0e10, 1.5, 2.5), nothing),
@@ -350,7 +350,7 @@ end
 @testset "Risch equal residues keep the divisor of each pole" begin
     @variables x a b c
     pole_a, pole_b = 1 / (128 * a * (x + b)), 128 / (a * (16384 * x + c))
-    separate = log(abs(x + b)) / (128 * a) + (1 // 128) * log(abs(16384 * x + c)) / a
+    separate = SymbolicIntegration.scaled_pole_logs(1 / (128a), b + x, (1 // 128) / a, c + 16384x)
     values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> Float16.((1 / 256, 64, 1, -63.96875)))
     @testset "$f" for f in (pole_a + pole_b, pole_b + pole_a)
         primitive = integrate(f, x, RischMethod(catch_errors = false))
@@ -369,7 +369,49 @@ end
         @test evaluate_in(Float16, df, values) == Float16(1024)
         evaluate = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
         @test evaluate(point...) == Float16(1024)
+        primitive_eval = Symbolics.build_function(primitive, x, a, b, c; expression = Val(false))
+        @test isfinite(evaluate_in(Float16, primitive, values))
+        @test isfinite(primitive_eval(point...))
     end
+end
+
+@testset "Risch two-pole primitives stay finite in Float16" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+    s = Float16(1 / 64)
+    point = Float16.((0, 1 / 16384, 64, 1 / 64))
+    values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> point)
+    f = 1 / (a * (x + b)) + s / (a * (s * x + c))
+    primitive = integrate(f, x, strict)
+    df = expand_derivatives(Differential(x)(primitive))
+    generated = Symbolics.build_function(primitive, x, a, b, c; expression = Val(false))
+    generated_df = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+    @test evaluate_in(Float16, primitive, values) == Float16(0)
+    @test generated(point...) == Float16(0)
+    @test generated(point...) isa Float16
+    @test evaluate_in(Float16, df, values) == Float16(16640)
+    @test generated_df(point...) == Float16(16640)
+    @test generated_df(point...) isa Float16
+    @test evaluate_in(BigFloat, primitive, Dict(Symbolics.unwrap.((x, a, b, c)) .=> BigFloat.(point))) == 0
+
+    nearby = Float16.((1, 1 / 16384, 64, 1 / 64))
+    nearby_values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> nearby)
+    nearby_ref = setprecision(() -> Float16(evaluate_in(BigFloat, primitive, Dict(Symbolics.unwrap.((x, a, b, c)) .=> BigFloat.(nearby)))), BigFloat, 256)
+    @test isfinite(evaluate_in(Float16, primitive, nearby_values))
+    @test evaluate_in(Float16, primitive, nearby_values) ≈ nearby_ref
+    @test generated(nearby...) ≈ nearby_ref
+
+    scaled = Float16(16384) / (Float16(16384) * a * (x + b)) + Float16(256) / (Float16(16384) * a * (s * x + c))
+    scaled_primitive = integrate(scaled, x, strict)
+    scaled_values = Dict(Symbolics.unwrap.((x, a, b, c)) .=> point)
+    scaled_generated = Symbolics.build_function(scaled_primitive, x, a, b, c; expression = Val(false))
+    @test evaluate_in(Float16, scaled_primitive, scaled_values) == Float16(0)
+    @test Float16(scaled_generated(point...)) == Float16(0)
+
+    pole_point = Float16.((-64, 1 / 16384, 64, 1 / 64))
+    @test evaluate_in(Float16, primitive, Dict(Symbolics.unwrap.((x, a, b, c)) .=> pole_point)) == Float16(-Inf)
+    @test generated(pole_point...) == Float16(-Inf)
+    @test generated(pole_point...) isa Float16
 end
 
 @testset "Risch declines parameter sums" begin

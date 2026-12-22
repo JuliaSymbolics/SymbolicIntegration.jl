@@ -80,10 +80,10 @@ integrand are divided out as written, so `1 / (a * (x + b)^2)` integrates to
 `-1 / (a * (x + b))`. An integrand needing any other denominator, such as the term
 of a sum `x^3 + 1 / (a * (x + b)^2)`, is unsupported.
 
-Symbolic antiderivatives can overflow during floating-point evaluation even when
-the exact value is representable. For instance, scaled logarithms in a two-pole
-primitive can overflow before they cancel. Evaluating with wider precision can
-avoid this.
+A primitive of two simple poles is written as one scaled pair of logarithms and
+evaluated with wider intermediates, so a native `Float16` value stays finite
+when the exact result is representable. Differentiation still uses each pole's
+written divisor.
 
 At most three real scalar parameters, none named like `t1`, and a small
 expression are accepted. See the Risch manual page for the exact limits. Every

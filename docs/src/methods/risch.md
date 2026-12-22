@@ -205,10 +205,10 @@ another denominator is unsupported, such as a term of a sum with its own
 divisor, as in `x^3 + 1/(a*(x + b)^2)`, whose antiderivative is over
 `a*(x + b)`.
 
-Symbolic antiderivatives can overflow during floating-point evaluation even when
-the exact value is representable. For instance, scaled logarithms in a two-pole
-primitive can overflow before they cancel. Evaluating with wider precision can
-avoid this.
+A primitive of two simple poles is written as one scaled pair of logarithms and
+evaluated with wider intermediates, so a native `Float16` value stays finite
+when the exact result is representable. Differentiation still uses each pole's
+written divisor.
 
 Logarithms from rational poles and exponential quotients retain the integrand's
 denominator expressions. Tangent primitives can contain logarithms of
@@ -217,7 +217,7 @@ trigonometric expressions.
 ```julia
 @variables x a b
 integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
-integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # log(abs(a + x)) + log(abs(b + x))
+integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # scaled_pole_logs(1, a + x, 1, b + x)
 integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
 integrate(1 / (x + a / b)^2, x, RischMethod())            # -1 / (x + a / b)
 integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0
