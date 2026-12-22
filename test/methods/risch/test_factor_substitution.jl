@@ -35,6 +35,14 @@
             "zero of the square-root radicand", x * sqrt(x^2),
             t -> t * abs(t), (-large, -small, 0.0, small, large),
         ),
+        (
+            "log-exp composition in a radical product", 2x * (1 + log(exp(x^2)))^(1 // 2),
+            t -> 2t * sqrt(1 + t^2), (-0.5, 0.5),
+        ),
+        (
+            "log-exp composition in a radical quotient", 2x / (1 + log(exp(x^2)))^(1 // 2),
+            t -> 2t / sqrt(1 + t^2), (-0.5, 0.5),
+        ),
     )
 
     for catch_errors in (true, false), (name, integrand, expected, points) in cases
@@ -56,14 +64,62 @@
         end
     end
 
+    @testset "Widen constants outside the coordinate" begin
+        @variables xs[1:2] sensor(..)[1:2]
+        v = sensor(1)[1]
+        for coord in (x, xs[1], v)
+            radicand = Symbolics.unwrap(4 - sin(2coord))
+            widened = SymbolicIntegration.widen_substitution_constants(radicand, Symbolics.unwrap(coord))
+            @test isequal(widened, radicand)
+            args = Symbolics.SymbolicUtils.arguments(widened)
+            @test any(a -> Symbolics.SymbolicUtils.unwrap_const(a) isa BigInt, args)
+        end
+        selected(::Int) = [0.75, 0.0]
+        selected(::BigInt) = [1.5, 0.0]
+        radicand = 4 - sin(2v)
+        widened = SymbolicIntegration.widen_substitution_constants(Symbolics.unwrap(radicand), Symbolics.unwrap(v))
+        evaluate = build_function(Num(widened), sensor; expression = Val(false))
+        @test evaluate(selected) ≈ 4 - sin(1.5)
+
+        f = cos(2v) * sqrt(radicand)
+        result = integrate(f, v, RischMethod(catch_errors = false))
+        slope = build_function(Symbolics.derivative(result, v), sensor; expression = Val(false))
+        @test slope(selected) ≈ cos(1.5) * sqrt(4 - sin(1.5))
+    end
+
+    # The factor substitution declines these; the Euler substitution of the radicand applies.
+    euler = (
+        (sqrt(1 + x^2), t -> sqrt(1 + t^2)),
+        ((1 + x) / sqrt(4 + 6x + 3x^2), t -> (1 + t) / sqrt(4 + 6t + 3t^2)),
+    )
+    for (integrand, expected) in euler, catch_errors in (true, false)
+        @test SymbolicIntegration.integrate_factor_substitution(
+            Symbolics.unwrap(integrand), Symbolics.unwrap(x); max_residue_degree = 4
+        ) === nothing
+        result = integrate(integrand, x, RischMethod(; catch_errors))
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for point in (-large, -2.0, -small, 0.0, small, 2.0, large)
+            slope = Symbolics.value(substitute(derivative, Dict(x => point); fold = Val(true)))
+            @test slope isa Real && isapprox(slope, expected(big(point)); rtol = 32eps(Float64), atol = 0)
+        end
+    end
+
+    @testset "automatic substitution with a log-exp composition" begin
+        result = integrate(2x * (1 + log(exp(x^2)))^(1 // 2), x)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        slope = Symbolics.derivative(result, x)
+        for t in (big"-0.5", big"0.5")
+            actual = Symbolics.value(substitute(slope, Dict(x => t); fold = Val(true)))
+            @test actual ≈ 2t * sqrt(1 + t^2)
+        end
+    end
+
     declined = (
-        sqrt(1 + x^2),
         x^2 / sqrt(1 - x^6),
         1 / (x * sqrt(1 - x^2)),
         x * sqrt(1 + x^2) / sqrt(2 + x^3),
         x * sqrt(y + x^2),
         0.5x / sqrt(1 - x^2),
-        (1 + x) / sqrt(4 + 6x + 3x^2),
         x^2 * cbrt(1 + x^3),
         x^2 * (1 + x^3)^(4 // 3),
     )
@@ -123,22 +179,30 @@ end
 
     quadratic = cases[2][2]
     root = (1 + x^2)^(1 // 2)
-    @test isequal(integrate(quadratic, x, RuleBasedMethod()), root - log(1 + root))
+    @test isequal(integrate(quadratic, x, RuleBasedMethod()), root - log(abs(1 + root)))
 
-    for f in ((1 + x) / (1 + sqrt(1 + x^2)), x / (sqrt(1 + x^2) + sqrt(2 + x^2)))
-        for method in ((), (RuleBasedMethod(),), (RischMethod(),))
-            result = integrate(f, x, method...)
-            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
-        end
-        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    # Without the derivative factor this is left to the quadratic Euler primitive.
+    shifted = (1 + x) / (1 + sqrt(1 + x^2))
+    for method in ((), (RischMethod(),), (RischMethod(catch_errors = false),))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(shifted, x, method...)))
     end
+
+    distinct = x / (sqrt(1 + x^2) + sqrt(2 + x^2))
+    for method in ((), (RuleBasedMethod(),), (RischMethod(),))
+        result = integrate(distinct, x, method...)
+        @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(distinct), Symbolics.unwrap(x)))
+    end
+    @test_throws SymbolicIntegration.NotImplementedError integrate(distinct, x, RischMethod(catch_errors = false))
+
     radical = sqrt(1 + x^2)
     singular = x / ((1 + radical)^2 - (2 + x^2 + 2radical))
     empty_domain = x / (1 + sqrt(-x^2))
-    for (f, degree) in ((quadratic, 0), (singular, 4), (empty_domain, 4))
+    limit_message = "logarithmic part has algebraic residues of degree 1, above the limit 0"
+    unsupported = "integrand contains unsupported function sqrt"
+    for (f, degree, message) in ((quadratic, 0, limit_message), (singular, 4, unsupported), (empty_domain, 4, unsupported))
         result = integrate(f, x, RischMethod(); max_radical_residue_degree = degree)
         @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
-        @test_throws SymbolicIntegration.NotImplementedError("integrand contains unsupported function sqrt") integrate(
+        @test_throws SymbolicIntegration.NotImplementedError(message) integrate(
             f, x, RischMethod(catch_errors = false); max_radical_residue_degree = degree
         )
     end
@@ -163,10 +227,24 @@ end
             @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
         end
 
-        f128 = x / sum(sqrt(i + x^2) for i in 1:128)
-        integrate(f128, x, RischMethod())
-        integrate(f128, x, RischMethod())
-        @test (@allocated integrate(f128, x, RischMethod())) < 2_000_000
+        decline(f, method) = try
+            integrate(f, x, method)
+        catch e
+            e
+        end
+        function warmed_bytes(f, method)
+            decline(f, method)
+            decline(f, method)
+            return @allocated decline(f, method)
+        end
+        for method in (RischMethod(), RischMethod(catch_errors = false))
+            bytes32 = warmed_bytes(x / sum(sqrt(i + x^2) for i in 1:32), method)
+            bytes128 = warmed_bytes(x / sum(sqrt(i + x^2) for i in 1:128), method)
+            @test bytes32 < 500_000
+            @test bytes128 < 2_000_000
+            # Retrying every offset on the whole input grows quadratically; four times the terms is 14 times the bytes.
+            @test bytes128 < 8 * bytes32
+        end
 
         compatible_cases = (
             (

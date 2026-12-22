@@ -140,12 +140,18 @@ function match_substitution_factors!(remaining, derivative_factors, x; allow_aff
     return scale
 end
 
+function widen_substitution_constant(s)
+    c = unwrap_const(s)
+    return c isa Union{Integer, Rational} ? big(c) : nothing
+end
+
+function widen_substitution_constants(t, x)
+    filter = SymbolicUtils.issym(x) ? Returns(true) : node -> !isequal(node, x)
+    return SymbolicUtils.Rewriters.Postwalk(widen_substitution_constant; filter)(t)
+end
+
 function substitution_derivative_factors!(factors, radicand, x)
-    widen = SymbolicUtils.Rewriters.Postwalk() do t
-        c = unwrap_const(t)
-        return c isa Union{Integer, Rational} ? big(c) : nothing
-    end
-    d = Symbolics.derivative(Symbolics.wrap(widen(radicand)), Symbolics.wrap(x))
+    d = Symbolics.derivative(Symbolics.wrap(widen_substitution_constants(radicand, x)), Symbolics.wrap(x))
     empty!(factors)
     return substitution_factors!(factors, Symbolics.unwrap(d))
 end
