@@ -41,6 +41,66 @@ function euler_derivative_reference(order, t, a, rate, weighted)
     return (fp(tb + h) - fp(tb - h)) / (2h)
 end
 
+function euler_exp_series_reference(prim_order, t, a, rate, weighted)
+    return setprecision(BigFloat, 512) do
+        m = prim_order - 1
+        tb, ab, rb = BigFloat(t), BigFloat(a), BigFloat(rate)
+        scale = inv(ab)
+        u = weighted ? -rb * tb : rb * tb
+        v = abs(u)
+        s = zero(BigFloat)
+        maxk = max(5000, ceil(Int, 1200 / Float64(v)))
+        tol = eps(BigFloat)
+        if m == 0
+            for k in 1:maxk
+                term = v * exp(-k * v)
+                s += term
+                if k > 1 && k * v > 4 && abs(term) <= tol * max(abs(s), floatmin(BigFloat))
+                    break
+                end
+            end
+            bp = u > 0 ? s : v + s
+            return scale * bp / rb
+        end
+        for k in 1:maxk
+            kb = BigFloat(k)
+            term = kb^(m - 1) * (kb * v - m) * exp(-kb * v)
+            s += term
+            if k > 1 && k * v > m + 2 && abs(term) <= tol * max(abs(s), floatmin(BigFloat))
+                break
+            end
+        end
+        isodd(m) && (s = -s)
+        bp = if u > 0
+            s
+        elseif m == 1
+            -one(BigFloat) - s
+        else
+            isodd(m) ? -s : s
+        end
+        weighted && isodd(m) && (bp = -bp)
+        return scale * rb^(m - 1) * bp
+    end
+end
+
+function reli_series_derivative_reference(k, n, t)
+    return setprecision(BigFloat, 256) do
+        tb = BigFloat(t)
+        nb = BigFloat(n)
+        s = zero(BigFloat)
+        for m in 0:5000
+            j = m + k
+            coeff = prod(BigFloat(j - i) for i in 0:(k - 1)) / BigFloat(j)^nb
+            term = coeff * tb^m
+            s += term
+            if m > 0 && abs(term) <= eps(BigFloat) * max(abs(s), floatmin(BigFloat))
+                break
+            end
+        end
+        return s
+    end
+end
+
 @testset "PolyLog.reli symbolic derivatives" begin
     @variables x a k
     method = RuleBasedMethod()
@@ -167,6 +227,21 @@ end
         )
         @test isfinite(dF_atanh(0.0))
         @test dF_atanh(0.0) == 1.0
+        for t in (-1.0e-17, 1.0e-17, -1.0e-8, 1.0e-8, -0.5, 0.5)
+            @test dF_atanh(t) ≈ atanh(t) / t rtol = 1.0e-12
+        end
+
+        for t in (-1.0e-8, 1.0e-8, -1.0e-12, 1.0e-12, 0.4)
+            ref = reli_series_derivative_reference(2, 2, t)
+            @test d2F_reli2(t) ≈ Float64(ref) rtol = 1.0e-12
+        end
+        @test typeof(dF_sym(2, 0)) === typeof(dF_sym(2, -1))
+        @test SymbolicIntegration.polylog_reli_derivative(21, 2, 0.0) ≈
+            Float64(factorial(big(21))) / 21.0^2 rtol = 1.0e-12
+        @test SymbolicIntegration.polylog_reli_derivative(1, UInt(0), 1.0e-8) ≈
+            inv((1 - 1.0e-8)^2) rtol = 1.0e-12
+        @test SymbolicIntegration.polylog_reli_derivative(2, -1, 1.0e-8) ≈
+            Float64(reli_series_derivative_reference(2, -1, 1.0e-8)) rtol = 1.0e-12
 
         @test isequal(Symbolics.derivative(PolyLog.reli(2, a), x), 0)
 
@@ -273,6 +348,77 @@ end
         @test val ≈ -d2u(25.0, 3, 2) rtol = 1.0e-12
     end
 
+    @testset "scaled decaying second and third derivatives" begin
+        for (weighted, t) in ((true, -1.0), (false, 1.0))
+            integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+            F = integrate(integrand, x, method)
+            D2 = Symbolics.derivative(Symbolics.derivative(F, x), x)
+            d2F = Symbolics.build_function(D2, x, a, k; expression = Val(false))
+            for rate in (700, 750, 760)
+                ref = euler_exp_series_reference(2, t, 1.0e-20, rate, weighted)
+                val = d2F(t, 1.0e-20, rate)
+                @test weighted ? val > 0 : val < 0
+                @test isfinite(log(abs(val)))
+                @test val ≈ Float64(ref) rtol = 1.0e-12
+            end
+        end
+
+        plain_integrand = x / (a * exp(k * x) - a)
+        Fp = integrate(plain_integrand, x, method)
+        D3p = Symbolics.derivative(Symbolics.derivative(Symbolics.derivative(Fp, x), x), x)
+        d3p = Symbolics.build_function(D3p, x, a, k; expression = Val(false))
+        ref3 = euler_exp_series_reference(3, -1.0, 1.0e-20, 760, false)
+        val3 = d3p(-1.0, 1.0e-20, 760)
+        @test val3 > 0
+        @test isfinite(log(abs(val3)))
+        @test val3 ≈ Float64(ref3) rtol = 1.0e-12
+    end
+
+    @testset "high-order cutoff and boundary continuity" begin
+        F257 = integrate(x * exp(x) / (exp(x) - 1), x, method)
+        D17 = F257
+        for _ in 1:17
+            D17 = Symbolics.derivative(D17, x)
+        end
+        @test !has_differential(D17)
+        d17F = Symbolics.build_function(D17, x; expression = Val(false))
+        for t in (-0.51, 0.51, -1.0, -1.01)
+            ref17 = euler_exp_series_reference(17, t, 1, 1, true)
+            @test d17F(t) ≈ Float64(ref17) rtol = 1.0e-12
+        end
+
+        @testset "cutoff at |k*x| = 1 weighted=$weighted" for weighted in (false, true)
+            integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+            F = integrate(integrand, x, method)
+            D2 = Symbolics.derivative(Symbolics.derivative(F, x), x)
+            D3 = Symbolics.derivative(D2, x)
+            d2F = Symbolics.build_function(D2, x, a, k; expression = Val(false))
+            d3F = Symbolics.build_function(D3, x, a, k; expression = Val(false))
+            for t in (0.5, nextfloat(0.5), -0.5, prevfloat(-0.5))
+                ref2 = euler_exp_series_reference(2, t, 3, 2, weighted)
+                ref3 = euler_exp_series_reference(3, t, 3, 2, weighted)
+                @test d2F(t, 3, 2) ≈ Float64(ref2) rtol = 1.0e-12
+                @test d3F(t, 3, 2) ≈ Float64(ref3) rtol = 1.0e-12
+            end
+        end
+    end
+
+    @testset "BigFloat fourth derivative" begin
+        F_plain = integrate(x / (exp(x) - 1), x, method)
+        D4 = F_plain
+        for _ in 1:4
+            D4 = Symbolics.derivative(D4, x)
+        end
+        d4F = Symbolics.build_function(D4, x; expression = Val(false))
+        setprecision(BigFloat, 256) do
+            for t in (0.75, 1.5, 10.0)
+                ref4 = euler_exp_series_reference(4, t, 1, 1, false)
+                val4 = d4F(BigFloat(t))
+                @test isapprox(val4, BigFloat(ref4; precision = 256); rtol = BigFloat("1e-70"))
+            end
+        end
+    end
+
     # The ratio 1e-50 is below the Float32 range.
     d, b = 1.0f-20, 1.0f30
     D = Symbolics.derivative(integrate(d * x / (b * exp(x) - b), x, method), x)
@@ -283,6 +429,28 @@ end
 @testset "ForwardDiff Euler series derivatives" begin
     using ForwardDiff
     @variables x a k
+    @testset "first derivative at removable point weighted=$weighted" for weighted in (false, true)
+        integrand = (weighted ? x * exp(x) : x) / (exp(x) - 1)
+        F = integrate(integrand, x, RuleBasedMethod())
+        dF = Symbolics.build_function(
+            Symbolics.derivative(F, x), x; expression = Val(false),
+        )
+        dual0 = dF(ForwardDiff.Dual(0.0, 1.0))
+        @test isfinite(ForwardDiff.value(dual0))
+        @test isfinite(ForwardDiff.partials(dual0, 1))
+        @test ForwardDiff.value(dual0) ≈ 1.0 rtol = 1.0e-12
+        @test ForwardDiff.partials(dual0, 1) ≈ (weighted ? 0.5 : -0.5) rtol = 1.0e-12
+        for t in (-0.2, 0.2, 0.7)
+            dual = dF(ForwardDiff.Dual(t, 1.0))
+            ref1 = euler_exp_series_reference(1, t, 1, 1, weighted)
+            ref2 = euler_exp_series_reference(2, t, 1, 1, weighted)
+            @test ForwardDiff.value(dual) ≈ Float64(ref1) rtol = 1.0e-12
+            @test ForwardDiff.partials(dual, 1) ≈ Float64(ref2) rtol = 1.0e-12
+        end
+        nested0 = dF(ForwardDiff.Dual(ForwardDiff.Dual(0.0, 1.0), ForwardDiff.Dual(1.0, 0.0)))
+        @test ForwardDiff.value(ForwardDiff.value(nested0)) ≈ 1.0 rtol = 1.0e-12
+        @test ForwardDiff.partials(ForwardDiff.partials(nested0, 1), 1) ≈ 1 / 6 rtol = 1.0e-12
+    end
     @testset "weighted=$weighted" for weighted in (false, true)
         integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
         F = integrate(integrand, x, RuleBasedMethod())

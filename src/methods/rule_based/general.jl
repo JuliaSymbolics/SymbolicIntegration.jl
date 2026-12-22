@@ -60,27 +60,68 @@ using PolyLog: PolyLog
 
 _polylog_decrement(n) = iszero(n) ? -1 : n - 1
 
-function polylog_reli_derivative(k::Integer, n::Real, z::Real)
-    if iszero(z)
-        k == 1 && return one(z)
-        ns = n isa Unsigned ? Int(n) : n
-        return factorial(k) * float(k * one(z))^(-ns)
+function _polylog_zero_derivative(::Type{T}, k::Integer, n::Real) where {T <: AbstractFloat}
+    k == 1 && return one(T)
+    nf = convert(T, n)
+    if k <= 20
+        res = T(factorial(Int(k))) / T(k)^nf
+        isfinite(res) && return res
     end
-    coeffs = [1]
-    for current in 1:(k - 1)
-        next = Vector{Int}(undef, current + 1)
+    return exp(SpecialFunctions.loggamma(T(k) + one(T)) - nf * log(T(k)))
+end
+
+function _polylog_reli_derivative_series(k::Int, n::Real, z)
+    w = _euler_primal(z)
+    T = typeof(w)
+    t0 = _polylog_zero_derivative(T, k, n)
+    z isa AbstractFloat && iszero(z) && return t0
+    s = t0 * one(z)
+    term = s
+    nf = convert(T, n)
+    z_abs = abs(w)
+    tol = eps(T)
+    maxiter = max(1000, 10 * precision(w))
+    for m in 1:maxiter
+        j = m + k
+        ratio = (T(j) / T(m)) * (T(j - 1) / T(j))^nf
+        term *= ratio * z
+        if !(z isa AbstractFloat) && iszero(w)
+            term + zero(z) === zero(z) && return s
+            s += term
+            continue
+        end
+        s += term
+        r_next = (one(T) + T(k) / T(m + 1)) * (nf < zero(T) ? (one(T) + inv(T(j)))^(-nf) : one(T)) * z_abs
+        if r_next < one(T)
+            tail = (abs(_euler_primal(term)) * r_next) / (one(T) - r_next)
+            !(z isa AbstractFloat) && (tail *= m + 2)
+            tail <= tol * max(abs(_euler_primal(s)), floatmin(T)) && return s
+        end
+    end
+    return s
+end
+
+function polylog_reli_derivative(k::Integer, n::Real, z::Real)
+    zf = float(z)
+    k_int = Int(k)
+    w = _euler_primal(zf)
+    abs(w) <= one(w) / 4 && return _polylog_reli_derivative_series(k_int, n, zf)
+    C = k_int > 20 ? BigInt : Int
+    coeffs = C[1]
+    for current in 1:(k_int - 1)
+        next = Vector{C}(undef, current + 1)
         for m in 1:(current + 1)
-            next[m] = (m > 1 ? coeffs[m - 1] : 0) - current * (m <= current ? coeffs[m] : 0)
+            next[m] = (m > 1 ? coeffs[m - 1] : zero(C)) - current * (m <= current ? coeffs[m] : zero(C))
         end
         coeffs = next
     end
     order = _polylog_decrement(n)
-    total = coeffs[1] * PolyLog.reli(order, z)
-    for m in 2:k
+    total = coeffs[1] * PolyLog.reli(order, zf)
+    for m in 2:k_int
         order = _polylog_decrement(order)
-        total += coeffs[m] * PolyLog.reli(order, z)
+        total += coeffs[m] * PolyLog.reli(order, zf)
     end
-    return total / z^k
+    return total / zf^k_int
 end
 @register_symbolic polylog_reli_derivative(k::Integer, n::Real, z::Real)
 @register_derivative polylog_reli_derivative(k, n, z) 3 begin
@@ -137,31 +178,28 @@ end
 function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
     u = (weighted ? -rate : rate) * x
-    iszero(u) && return scale / rate
+    w = _euler_primal(u)
+    if abs(w) <= one(w) / 2
+        return (scale / rate) * euler_bernoulli_series_derivative(0, u)
+    end
     return euler_div_expm1(x, u, weighted ? -scale : scale)
 end
 @register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
 
-function euler_bernoulli_numbers(m, ::Type{T}) where {T <: AbstractFloat}
-    B = Vector{T}(undef, m + 1)
-    B[1] = one(T)
-    m == 0 && return B
-    B[2] = -one(T) / 2
-    for n in 2:m
-        if isodd(n)
-            B[n + 1] = zero(T)
-            continue
+function _euler_bernoulli(::Type{T}, k::Int, prec::Int) where {T <: AbstractFloat}
+    k == 0 && return one(T)
+    k == 1 && return -one(T) / 2
+    isodd(k) && return zero(T)
+    q = Nemo.bernoulli(k)
+    if T === BigFloat
+        if precision(BigFloat) == prec
+            return BigFloat(q)
         end
-        s = zero(T)
-        c = one(T)
-        np1 = n + 1
-        for k in 0:(n - 1)
-            s += c * B[k + 1]
-            c *= T(np1 - k) / T(k + 1)
+        return setprecision(BigFloat, prec) do
+            BigFloat(q)
         end
-        B[n + 1] = -s / T(np1)
     end
-    return B
+    return convert(T, Rational{BigInt}(q))
 end
 
 _euler_primal(x::AbstractFloat) = x
@@ -209,62 +247,185 @@ function _euler_tail_bound(m_start, order, t_abs::T) where {T <: AbstractFloat}
     return total
 end
 
-function euler_bernoulli_series_derivative(order, t)
+function _euler_bernoulli_series_raw(order::Int, t)
     w = _euler_primal(t)
     T = typeof(w)
-    maxn = max(32, precision(w) ÷ 2)
-    B = euler_bernoulli_numbers(order + maxn, T)
+    prec = precision(w)
+    b0 = _euler_bernoulli(T, order, prec)
     if t isa AbstractFloat && iszero(t)
-        return B[order + 1]
+        return b0, abs(b0)
     end
-    s = B[order + 1] * one(t)
-    pow = one(t)
-    fact = one(T)
+    s = b0 * one(t)
+    term_pow = one(t)
+    max_term = abs(b0)
     t_abs = abs(w)
     tol = eps(T)
+    maxn = max(64, 2 * prec + 2 * order)
     for n in 1:maxn
-        pow *= t
-        fact *= n
-        coeff = B[n + order + 1]
-        iszero(coeff) && continue
-        s += coeff * pow / fact
-        tail = _euler_tail_bound(n + 1, order, t_abs)
-        if tail <= tol * max(abs(_euler_primal(s)), one(T))
-            return s
+        term_pow = (term_pow * t) / n
+        if !(t isa AbstractFloat) && iszero(w)
+            term_pow + zero(t) === zero(t) && return s, max_term
+            coeff = _euler_bernoulli(T, n + order, prec)
+            iszero(coeff) && continue
+            s += coeff * term_pow
+            continue
         end
+        coeff = _euler_bernoulli(T, n + order, prec)
+        if !iszero(coeff)
+            term = coeff * term_pow
+            s += term
+            max_term = max(max_term, abs(_euler_primal(term)))
+        end
+        tail = _euler_tail_bound(n + 1, order, t_abs)
+        !(t isa AbstractFloat) && (tail *= n + 2)
+        if tail <= tol * max(abs(_euler_primal(s)), floatmin(T))
+            return s, max_term
+        end
+    end
+    return s, max_term
+end
+
+function euler_bernoulli_series_derivative(order, t)
+    ord = Int(order)
+    s, max_term = _euler_bernoulli_series_raw(ord, t)
+    if t isa AbstractFloat && isfinite(s) && max_term > 64 * abs(s)
+        T = typeof(t)
+        extra = iszero(s) ? 128 : min(512, ceil(Int, log2(max_term / abs(s))))
+        prec = precision(t) + extra + 64
+        hi = setprecision(BigFloat, prec) do
+            _euler_bernoulli_series_raw(ord, BigFloat(t; precision = prec))[1]
+        end
+        return T === BigFloat ? BigFloat(hi; precision = precision(t)) : convert(T, hi)
     end
     return s
 end
 
-function euler_bernoulli_derivative(order, t)
-    abs(t) <= one(t) / 2 && return euler_bernoulli_series_derivative(order, t)
-    ds = Vector{typeof(t)}(undef, order + 1)
-    ds[1] = euler_div_expm1(t, t)
-    r = t > zero(t) ? inv(-expm1(-t)) : exp(t) / expm1(t)
-    order == 0 && return ds[1]
-    ds[2] = ds[1] * (inv(t) - r)
+function _euler_scaled_recurrence_raw(order::Int, v)
+    T = typeof(_euler_primal(v))
+    r = inv(-expm1(-v))
+    hs = Vector{typeof(v)}(undef, order + 1)
+    hs[1] = v * r
+    order == 0 && return hs[1], abs(_euler_primal(hs[1]))
+    hs[2] = r * (one(v) - hs[1])
+    order == 1 && return hs[2], abs(_euler_primal(r)) * max(one(T), abs(_euler_primal(hs[1])))
+    max_term = zero(T)
     for n in 2:order
-        s = zero(t)
-        c = oftype(t, n)
+        s = zero(v)
+        c = T(n)
         for k in 1:n
-            s += c * ds[n - k + 1]
-            k < n && (c *= (n - k) / (k + 1))
+            term = c * hs[n - k + 1]
+            s += term
+            if n == order
+                max_term = max(max_term, abs(_euler_primal(r * term)))
+            end
+            if k < n
+                c = (c * (n - k)) / (k + 1)
+            end
         end
-        ds[n + 1] = -r * s
+        hs[n + 1] = -r * s
     end
-    return ds[order + 1]
+    return hs[order + 1], max_term
+end
+
+function _euler_recurrence_lost_bits(order::Int, v_primal::AbstractFloat)
+    order <= 0 && return 0
+    v_primal > 1.0e8 && return 0
+    vf = Float64(v_primal)
+    return ceil(Int, order * log2(hypot(vf, 2 * Float64(π)) / vf))
+end
+
+function _euler_scaled_recurrence(order::Int, v)
+    if !(v isa AbstractFloat)
+        return _euler_scaled_recurrence_raw(order, v)[1]
+    end
+    T = typeof(v)
+    lost = _euler_recurrence_lost_bits(order, v)
+    if lost > 4
+        prec = precision(v) + lost + 64
+        hi, max_term = setprecision(BigFloat, prec) do
+            _euler_scaled_recurrence_raw(order, BigFloat(v; precision = prec))
+        end
+        if isfinite(hi) && max_term > ldexp(abs(hi), lost + 32)
+            extra = iszero(hi) ? 128 : min(1024, ceil(Int, log2(max_term / abs(hi))))
+            prec2 = prec + max(extra, 64)
+            hi = setprecision(BigFloat, prec2) do
+                _euler_scaled_recurrence_raw(order, BigFloat(v; precision = prec2))[1]
+            end
+        end
+        return T === BigFloat ? BigFloat(hi; precision = precision(v)) : convert(T, hi)
+    end
+    h, max_term = _euler_scaled_recurrence_raw(order, v)
+    if isfinite(h) && max_term > 32 * abs(h)
+        extra = iszero(h) ? 128 : min(512, ceil(Int, log2(max_term / abs(h))))
+        prec = precision(v) + lost + extra + 64
+        hi = setprecision(BigFloat, prec) do
+            _euler_scaled_recurrence_raw(order, BigFloat(v; precision = prec))[1]
+        end
+        return T === BigFloat ? BigFloat(hi; precision = precision(v)) : convert(T, hi)
+    end
+    return h
+end
+
+function _euler_apply_exp_scale(h, v, scale, rate, ord::Int, flip_sign::Bool)
+    iszero(_euler_primal(scale)) && return zero(scale) * h
+    neg = flip_sign ⊻ signbit(_euler_primal(scale)) ⊻ (signbit(_euler_primal(rate)) && isodd(ord - 1))
+    logpref = log(abs(scale)) + (ord - 1) * log(abs(rate)) - v
+    lp = _euler_primal(logpref)
+    T = typeof(lp)
+    if lp >= log(floatmin(T)) + T(4) && lp <= log(floatmax(T)) - T(4)
+        pref = exp(logpref)
+        return (neg ? -pref : pref) * h
+    end
+    hp = _euler_primal(h)
+    if iszero(hp)
+        return h isa AbstractFloat ? zero(h) : (neg ? -exp(logpref) : exp(logpref)) * h
+    end
+    mag = exp(logpref + log(abs(h)))
+    return (neg ⊻ signbit(hp)) ? -mag : mag
+end
+
+function euler_bernoulli_derivative(order, t)
+    ord = Int(order)
+    w = _euler_primal(t)
+    abs(w) <= one(w) && return euler_bernoulli_series_derivative(ord, t)
+    if w > zero(w)
+        return exp(-t) * _euler_scaled_recurrence(ord, t)
+    end
+    v = -t
+    h = _euler_scaled_recurrence(ord, v)
+    ord == 0 && return v + exp(-v) * h
+    ord == 1 && return -one(t) - exp(-v) * h
+    val = exp(-v) * h
+    return isodd(ord) ? -val : val
 end
 
 function removable_euler_integrand_derivative(
         order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
     )
-    order == 0 && return removable_euler_integrand(x, rate, weighted, d, b)
+    ord = Int(order)
+    ord == 0 && return removable_euler_integrand(x, rate, weighted, d, b)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
     # Weighted integrand: scale * B(-rate * x) / rate, hence a factor (-1)^order.
-    argument = weighted ? -rate * x : rate * x
-    bp = euler_bernoulli_derivative(order, argument)
-    weighted && isodd(order) && (bp = -bp)
-    return scale * rate^(order - 1) * bp
+    u = weighted ? -rate * x : rate * x
+    w = _euler_primal(u)
+    flip = weighted && isodd(ord)
+    if abs(w) <= one(w)
+        bp = euler_bernoulli_series_derivative(ord, u)
+        flip && (bp = -bp)
+        return scale * rate^(ord - 1) * bp
+    end
+    if w > zero(w)
+        h = _euler_scaled_recurrence(ord, u)
+        return _euler_apply_exp_scale(h, u, scale, rate, ord, flip)
+    end
+    v = -u
+    h = _euler_scaled_recurrence(ord, v)
+    if ord == 1
+        bp = -one(u) - exp(-v) * h
+        flip && (bp = -bp)
+        return scale * bp
+    end
+    return _euler_apply_exp_scale(h, v, scale, rate, ord, flip ⊻ isodd(ord))
 end
 @register_symbolic removable_euler_integrand_derivative(
     order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
