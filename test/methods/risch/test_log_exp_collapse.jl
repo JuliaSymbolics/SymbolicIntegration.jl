@@ -160,8 +160,6 @@ end
         (cb(exp(log(t))), cb(t)),
         (cb(1 + log(exp(t))), cb(1 + t)),
         (cb(sin(log(exp(t)))), cb(sin(t))),
-        (cb(exp(2 * log(t))), cb(t^2)),
-        (cb(floor(log(exp(t)))), cb(floor(t))),
         (cb(log(exp(t)) + t), cb(2t)),
         (cb(log(exp(log(exp(t))))), cb(t)),
         (cb(1 + exp(log(t))), cb(1 + t)),
@@ -207,21 +205,40 @@ end
         )
     end
 
-    @testset "Shared scalar callback arguments" begin
-        function rewrite_allocations(depth)
-            fraction = Symbolics.unwrap(foldl((z, _) -> (z + 1) / (z + 2), 1:depth; init = t))
-            base = Num(
-                SymbolicUtils.Term{SymbolicUtils.SymReal}(
-                    /, SymbolicUtils.arguments(fraction); type = Float64, shape = SymbolicUtils.shape(fraction)
-                )
+    @testset "Discontinuous and numerically distinct scalar callback arguments" begin
+        function assert_preserved(expr)
+            @test_throws SymbolicIntegration.NotImplementedError integrate(
+                expr, x, RischMethod(catch_errors = false)
             )
-            node = Symbolics.unwrap(cb(exp(2 * log(base))))
-            T = typeof(node)
-            rewrite() = SymbolicIntegration.collapse_callback_argument(node, IdDict{T, T}())
-            @test isequal(rewrite(), Symbolics.unwrap(cb(base^2)))
-            return minimum(@allocated(rewrite()) for _ in 1:5)
+            uneval = Symbolics.unwrap(integrate(expr, x, RischMethod(catch_errors = true)))
+            @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(expr), Symbolics.unwrap(x)))
+            @test SymbolicUtils.arguments(uneval)[1] === Symbolics.unwrap(expr)
+            @test SymbolicUtils.arguments(uneval)[2] === Symbolics.unwrap(x)
         end
-        @test rewrite_allocations(14) <= 3 * rewrite_allocations(10)
+
+        floor_diff = rational + cb(floor(log(exp(t)))) - cb(floor(t))
+        eval_floor = build_function(floor_diff, x, t, cb; expression = Val(false))
+        @test eval_floor(0.75, prevfloat(1.0), identity) == inv(1 + 0.75^2) + 1.0
+        @test eval_floor(0.75, 0.3, identity) == inv(1 + 0.75^2)
+        assert_preserved(floor_diff)
+
+        scaled_diff = rational + cb(exp(2 * log(t))) - cb(t^2)
+        eval_scaled = build_function(scaled_diff, x, t, cb; expression = Val(false))
+        threshold(z) = Float64(z > 9.0)
+        @test eval_scaled(0.75, 3.0, threshold) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(scaled_diff)
+
+        @variables a::Float64 b::Float64
+        product_diff = rational + cb(exp(160 * log(a * b))) - cb(a^160 * b^160)
+        eval_product = build_function(product_diff, x, a, b, cb; expression = Val(false))
+        is_fin(z) = Float64(isfinite(z))
+        @test eval_product(0.75, 100.0, 0.01, is_fin) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(product_diff)
+
+        extreme_exp = rational + cb(exp(typemin(Int) * log(t)))
+        eval_extreme = build_function(extreme_exp, x, t, cb; expression = Val(false))
+        @test eval_extreme(0.75, 1.0, identity) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(extreme_exp)
     end
 end
 

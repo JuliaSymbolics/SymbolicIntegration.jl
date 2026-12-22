@@ -29,6 +29,7 @@ struct TypedRead end
 
 struct CalibratedRead <: SymbolicUtils.Operator end
 struct Calibration end
+struct ChannelLabel end
 
 function SymbolicUtils.Code.function_to_expr(::CalibratedRead, node, state)
     return :(Float64($(SymbolicUtils.getmetadata(node, Calibration))))
@@ -344,6 +345,70 @@ end
             @test evaluate(result) ≈ atan(1.0)
             @test evaluate(Symbolics.derivative(result, v)) == 0.5
         end
+    end
+
+    @testset "Annotated built-in array coordinates" begin
+        @variables arr[1:2] other_arr[1:2] reading::Float64 sensor(..)[1:2]
+        p = arr[1]
+        labelled = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(p), ChannelLabel, "pressure [bar]"))
+        relabelled = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(p), ChannelLabel, "outlet [bar]"))
+        eval_arr(g) = Symbolics.build_function(g, arr; expression = Val(false))([0.25, 1.0])
+        @test eval_arr(p) == 0.25
+        @test eval_arr(labelled) == 0.25
+        for (integrand, coord) in (
+                (inv(1 + p^2), labelled),
+                (inv(1 + labelled^2), p),
+                (inv(1 + p^2), p),
+                (inv(1 + labelled^2), relabelled),
+            )
+            for method in (strict, relaxed)
+                result = integrate(integrand, coord, method)
+                @test isequal(result, atan(coord))
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                slope = Symbolics.build_function(Symbolics.derivative(result, coord), arr; expression = Val(false))
+                @test slope([0.25, 1.0]) == inv(1 + 0.25^2)
+            end
+        end
+        closed = integrate(
+            inv(1 + p^2), labelled, RischMethod(use_algebraic_closure = true, catch_errors = false)
+        )
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(closed))
+        closed_slope = Symbolics.build_function(Symbolics.derivative(closed, labelled), arr; expression = Val(false))
+        @test closed_slope([0.25, 1.0]) ≈ inv(1 + 0.25^2)
+
+        other_idx = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(arr[2]), ChannelLabel, "pressure [bar]"))
+        other_sym = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(other_arr[1]), ChannelLabel, "pressure [bar]"))
+        proj = sensor(reading)[1]
+        proj_labelled = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(proj), ChannelLabel, "pressure [bar]"))
+        for (integrand, coord) in (
+                (inv(1 + p^2), other_idx),
+                (inv(1 + p^2), other_sym),
+                (inv(1 + proj^2), proj_labelled),
+            )
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, coord, strict)
+            uneval = Symbolics.unwrap(integrate(integrand, coord, relaxed))
+            @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(coord)))
+        end
+
+        @variables arr_wide[1:3]
+        same_name_wide = SymbolicUtils.Sym{SymbolicUtils.SymReal}(
+            :arr; type = SymbolicUtils.symtype(Symbolics.unwrap(arr)), shape = SymbolicUtils.shape(Symbolics.unwrap(arr_wide))
+        )
+        @test !SymbolicIntegration.same_risch_atom(
+            Symbolics.unwrap(labelled),
+            SymbolicUtils.term(getindex, same_name_wide, 1; type = SymbolicUtils.symtype(Symbolics.unwrap(p))),
+        )
+        @test !SymbolicIntegration.same_risch_atom(
+            Symbolics.unwrap(labelled),
+            SymbolicUtils.term(getindex, Symbolics.unwrap(arr), 1; type = Float64),
+        )
+        calibrated_idx(n) = SymbolicUtils.setmetadata(
+            SymbolicUtils.term(CalibratedRead(), Symbolics.unwrap(reading); type = Float64), Calibration, n
+        )
+        @test !SymbolicIntegration.same_risch_atom(
+            SymbolicUtils.term(getindex, Symbolics.unwrap(arr), calibrated_idx(1); type = Real),
+            SymbolicUtils.term(getindex, Symbolics.unwrap(arr), calibrated_idx(2); type = Real),
+        )
     end
 
     @testset "Callback log-exp rewrite identity" begin
