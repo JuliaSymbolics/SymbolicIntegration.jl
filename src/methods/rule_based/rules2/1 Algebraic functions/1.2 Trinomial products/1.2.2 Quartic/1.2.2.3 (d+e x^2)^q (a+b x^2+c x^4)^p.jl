@@ -242,7 +242,7 @@ file_rules = [
                 eq((~c) * (~d)^2 - (~a) * (~e)^2, 0) &&
                 !(gt((~b)^2 - 4 * (~a) * (~c), 0)) ?
                 let r = rt(-2 * (~d) ⨸ (~e) - (~b) ⨸ (~c), 2)
-                    eq(r, 0) ?
+                    rounds_to_zero(r) ?
                     integrate_rational_quartic((~a), (~b), (~c), (~d), (~e), (~x)) :
                     (~e) ⨸ (2 * (~c) * r) * ∫((r - 2 * (~x)) ⨸ simp((~d) ⨸ (~e) + r * (~x) - (~x)^2, (~x)), (~x)) + (~e) ⨸ (2 * (~c) * r) * ∫((r + 2 * (~x)) ⨸ simp((~d) ⨸ (~e) - r * (~x) - (~x)^2, (~x)), (~x))
             end : nothing

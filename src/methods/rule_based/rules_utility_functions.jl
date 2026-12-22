@@ -540,6 +540,10 @@ function rt(u, n::Integer)
     return u^(1 ⨸ n)
 end
 
+# An exact nonzero constant such as `2sqrt(10^16 + 1) - 2 * 10^8` still evaluates to
+# zero in `Float64`, so an antiderivative must not divide by it.
+rounds_to_zero(u) = eq(u, 0) || (is_constant(u) && iszero(approximate_constant_value(u)))
+
 function integrate_rational_quartic(a, b, c, d, e, x)
     coefficients = (a, b, c, d, e)
     all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), coefficients) || return nothing
