@@ -35,12 +35,14 @@ using SymbolicUtils: term
         end
     end
 
+    @variables y
     n = 10^16
     held_ratio = n * Num(term(-, term(/, n + 1, n), 1))
-    compile(g) = Symbolics.build_function(g, x; expression = Val(false))
-    for method in (nothing, RuleBasedMethod())
-        F = isnothing(method) ? integrate(held_ratio, x) : integrate(held_ratio, x, method)
-        @test compile(F)(BigFloat(3)) == 3
-        @test compile(Symbolics.derivative(F, x))(BigFloat(3)) == 1
+    cancelling_ratio = n * Num(term(-, term(/, term(-, n + 1 + y, y), n), 1))
+    compile(g) = Symbolics.build_function(g, x, y; expression = Val(false))
+    for method in (nothing, RuleBasedMethod()), expr in (held_ratio, cancelling_ratio)
+        F = isnothing(method) ? integrate(expr, x) : integrate(expr, x, method)
+        @test compile(F)(BigFloat(3), 1) == 3
+        @test compile(Symbolics.derivative(F, x))(BigFloat(3), 1) == 1
     end
 end
