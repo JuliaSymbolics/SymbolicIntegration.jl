@@ -193,33 +193,17 @@ be terms of a sum.
 The shape is read from the expression tree as written, after the automatic
 simplification of Symbolics.
 
-Every denominator in the result is a denominator of the integrand as written, or
-a power of one, up to a numeric factor; parameter denominators are not cleared.
-Each term of the result keeps the divisor of the summand it comes from, with its
-numeric factor, and the logarithm of a simple pole keeps the divisor of that pole,
-so poles with the same parameter divisor and different numeric factors keep their
-own factors. A divisor of a whole sum divides the whole primitive when one of
-its terms cancels part of it: `(1 + a*x)/(a*b)` integrates to
-`(x + a*x^2/2)/(a*b)`. A divisor that is a quotient of parameters, such as
-`(a/b)^2`, is kept as written, so `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`.
-When the denominator of the whole integrand has factors without `x`, a primitive
-that needs a denominator the integrand does not write is computed for the
-quotient by those factors, and divided by them as written: `1/(a*(x + b)^2)`
-integrates to `-1/(a*(x + b))`, `(x^4/b + c/(x + b))/a` to
-`(x^5/(5b) + c*log(abs(x + b)))/a`, and `(a + 1/(x + b))/(a*c)` to
-`(a*x + log(abs(x + b)))/(a*c)`. A listed shape whose antiderivative needs
-another denominator is unsupported, such as a term of a sum with its own
-divisor, as in `x^3 + 1/(a*(x + b)^2)`, whose antiderivative is over
-`a*(x + b)`.
+The primitive uses the integrand's written denominators or powers of them, up to
+numeric factors. Each summand keeps its own divisor and scale. A divisor of a
+whole sum is kept outside the primitive when a term would cancel part of it, as
+in `(1 + a*x)/(a*b)`. For example, `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`
+and `1/(a*(x+b)^2)` integrates to `-1/(a*(x+b))`. A term that needs a new
+denominator, such as the double pole in `x^3 + 1/(a*(x+b)^2)`, is unsupported.
 
-A primitive of two simple poles is written as one scaled pair of logarithms and
-evaluated with wider intermediates, so a native `Float16` value stays finite
-when the exact result is representable. Differentiation still uses each pole's
-written divisor.
-
-Logarithms from rational poles and exponential quotients retain the integrand's
-denominator expressions. Tangent primitives can contain logarithms of
-trigonometric expressions.
+Two simple poles use one scaled pair of logarithms with wider intermediates so
+representable results stay finite in `Float16`. Differentiation uses each pole's
+written divisor. Rational pole and exponential quotient logarithms retain the
+written denominator. Tangent primitives can contain trigonometric logarithms.
 
 ```julia
 @variables x a b

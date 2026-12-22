@@ -559,3 +559,87 @@ end
         @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
     end
 end
+
+@testset "Risch symbolic parameter divisor and tangent regressions" begin
+    @variables x a b c
+    strict = RischMethod(catch_errors = false)
+
+    @testset "coincident poles keep distinct divisors" begin
+        for f in (
+                1 / (a * (x + b)) + 1 / (c * (2x + 2b)),
+                1 / (c * (2x + 2b)) + 1 / (a * (x + b)),
+            )
+            primitive = integrate(f, x, strict)
+            df = expand_derivatives(Differential(x)(primitive))
+            F_d = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+            F_f = Symbolics.build_function(f, x, a, b, c; expression = Val(false))
+            @test F_d(1.0, 2.0, 3.0, 5.0) ≈ F_f(1.0, 2.0, 3.0, 5.0)
+            @test any(
+                u -> isequal(
+                    Symbolics.unwrap(primitive),
+                    Symbolics.unwrap((1 / a + (1 // 2) / c) * log(abs(u))),
+                ),
+                (b + x, 2b + 2x),
+            )
+        end
+        for f in (
+                1 / (x + a) + 1 / (b * (2x + 2a)),
+                1 / (b * (2x + 2a)) + 1 / (x + a),
+            )
+            primitive = integrate(f, x, strict)
+            df = expand_derivatives(Differential(x)(primitive))
+            F_d = Symbolics.build_function(df, x, a, b; expression = Val(false))
+            F_f = Symbolics.build_function(f, x, a, b; expression = Val(false))
+            @test F_d(1.0, 2.0, 3.0) ≈ F_f(1.0, 2.0, 3.0)
+            @test any(
+                u -> isequal(
+                    Symbolics.unwrap(primitive),
+                    Symbolics.unwrap((1 + (1 // 2) / b) * log(abs(u))),
+                ),
+                (a + x, 2a + 2x),
+            )
+        end
+    end
+
+    @testset "outer-divisor retry preserves call domain" begin
+        f = exp(x / c) / (b * (a + c^2 * exp(x / c)))
+        primitive = integrate(f, x, strict)
+        @test isequal(
+            Symbolics.unwrap(primitive),
+            Symbolics.unwrap(log(abs(a + c^2 * exp(x / c))) / (b * c)),
+        )
+        df = expand_derivatives(Differential(x)(primitive))
+        F_d = Symbolics.build_function(df, x, a, b, c; expression = Val(false))
+        F_f = Symbolics.build_function(f, x, a, b, c; expression = Val(false))
+        @test F_d(1.0, 2.0, 3.0, 5.0) ≈ F_f(1.0, 2.0, 3.0, 5.0)
+    end
+
+    @testset "negative integer parameter powers keep written divisor" begin
+        for (f, expected) in (
+                a^(-2) * x => (1 // 2) * x^2 / a^2,
+                (a / b)^(-2) * x => (1 // 2) * b^2 * x^2 / a^2,
+            )
+            primitive = integrate(f, x, strict)
+            @test isequal(Symbolics.unwrap(primitive), Symbolics.unwrap(expected))
+        end
+    end
+
+    @testset "tangent primitives preserve native float return types" begin
+        for f in (a * tan(a * x + b), tan(x + b) / a)
+            primitive = integrate(f, x, strict)
+            df = expand_derivatives(Differential(x)(primitive))
+            F_p = Symbolics.build_function(primitive, x, a, b; expression = Val(false))
+            F_d = Symbolics.build_function(df, x, a, b; expression = Val(false))
+            F_f = Symbolics.build_function(f, x, a, b; expression = Val(false))
+            for T in (Float16, Float32, Float64), xv in (T(0.5), T(2.5))
+                pt = (xv, T(1.0), T(0.2))
+                pv = F_p(pt...)
+                dv = F_d(pt...)
+                fv = F_f(pt...)
+                @test pv isa T
+                @test isfinite(pv)
+                @test isapprox(dv, fv; rtol = 16eps(T), atol = 0)
+            end
+        end
+    end
+end

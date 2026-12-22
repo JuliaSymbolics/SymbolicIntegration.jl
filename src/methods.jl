@@ -59,35 +59,7 @@ abstract type AbstractIntegrationMethod end
 
 Configure the Risch algorithm for symbolic integration of elementary functions.
 
-# Symbolic parameters
-
-Symbols other than the integration variable are supported only in the shapes
-below. `u` is `s * x` or `s * x + o`, and `c`, `s`, `o`, `b`, `d` are products,
-quotients and integer powers of parameters and numeric literals.
-
-- Sums of monomials `c * x^n` with `n <= 4` and poles `c / u^n`, where the pole
-  orders add up to at most 2 and each power or pole appears once.
-- `c * exp(u)` and `c * tan(u)`.
-- `c * atan(u) / (1 + u^2)`.
-- `c * exp(u) / (b + d * exp(u))`.
-
-A whole shape may be multiplied or divided by monomials. A term of a sum may not
-itself be a multiplied or divided sum, and only the first shape is a sum.
-
-Every denominator in the result is one of the integrand's denominators, or a power
-of one, up to a numeric factor. Factors without `x` in the denominator of the whole
-integrand are divided out as written, so `1 / (a * (x + b)^2)` integrates to
-`-1 / (a * (x + b))`. An integrand needing any other denominator, such as the term
-of a sum `x^3 + 1 / (a * (x + b)^2)`, is unsupported.
-
-A primitive of two simple poles is written as one scaled pair of logarithms and
-evaluated with wider intermediates, so a native `Float16` value stays finite
-when the exact result is representable. Differentiation still uses each pole's
-written divisor.
-
-At most three real scalar parameters, none named like `t1`, and a small
-expression are accepted. See the Risch manual page for the exact limits. Every
-other input with parameters is unsupported.
+See [Symbolic parameters](@ref) for the supported parameterized shapes.
 
 # Keyword Arguments
 

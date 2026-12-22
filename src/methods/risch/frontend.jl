@@ -546,7 +546,7 @@ function fresh_tower_symbol!(used_names::Set{Symbol}, start::Int = 1)
     return
 end
 
-function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, params = (); merged_tangents = Ref(false))
+function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; merged_tangents = Ref(false))
     tanArgs = (; angles = Any[], merged = merged_tangents)
     expArgs = []
     reserved_names = reserved_symbol_names(f, (x,))
@@ -557,7 +557,7 @@ function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, 
         args = Any[x]
         used_names = copy(reserved_names)
         try
-            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, params, used_names)
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names)
             return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
@@ -572,11 +572,11 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs, expArgs::Vector, params, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
+        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
-        if hash(f) != hash(funs[1]) && !any(isequal(f), params)
+        if hash(f) != hash(funs[1])
             throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
         end
         return f
@@ -592,13 +592,13 @@ function analyze_expr(
     if op in (+, *, /)
         # Handle Add, Mul, Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, params, used_names) for a in as]
+        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names) for a in as]
         return op(ps...)
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, params, used_names)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, params, used_names)
+        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
+        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
         if isa(p2, Integer)
             return p1^p2
         elseif isa(p2, Number)
@@ -621,7 +621,7 @@ function analyze_expr(
         end
         if n != 1
             f_new = exp(expArgs[i])^n
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == tan
@@ -641,55 +641,55 @@ function analyze_expr(
         if n != 1
             tanArgs.merged[] = true
             f_new = tan_nx(n, tanArgs.angles[i])
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
         end
         # Continue to general function handling below
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cosh
         # Transform cosh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csch # 1/sinh
         a = arguments(f)[1]
         f_new = 2 / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sech
         a = arguments(f)[1]
         f_new = 2 / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == tanh
         a = arguments(f)[1]
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == coth
         a = arguments(f)[1]
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sin # transform to half angle format
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 2 * t / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 - t^2) / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == csc # 1/sin
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 1 // 2 * (1 + t^2) / t
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == sec # 1/cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 + t^2) / (1 - t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     elseif op == cot
         a = arguments(f)[1]
         f_new = 1 / tan(a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, params, used_names)
+        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
     end
 
     # General function handling for transcendental functions retained in the tower
@@ -708,7 +708,7 @@ function analyze_expr(
     a = arguments(f)[1]
     SymbolicUtils.isconst(a) &&
         throw(NotImplementedError("integrand contains unsupported $op of a constant"))
-    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, params, used_names)
+    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names)
     tname = fresh_tower_symbol!(used_names, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
@@ -717,7 +717,7 @@ function analyze_expr(
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, params, used_names::Set{Symbol} = Set{Symbol}())
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -805,7 +805,7 @@ function tan_nx(n::Integer, x)
     return sign_n * a / b
 end
 
-function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector, literal = identity)
+function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector)
     # Handle pure symbols
     if SymbolicUtils.issym(f)
         i = findfirst(x -> hash(x) == hash(f), vars)
@@ -817,22 +817,22 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     op = operation(f)
     if op == (+)
         # Handle Add operations
-        return sum([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly, literal) for a in arguments(f)])
+        return sum([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly) for a in arguments(f)])
     elseif op == (*)
         # Handle Mul operations
-        return prod([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly, literal) for a in arguments(f)])
+        return prod([transform_symtree_to_mpoly(SymbolicUtils.unwrap_const(a), vars, vars_mpoly) for a in arguments(f)])
     elseif op == (/)
         # Handle Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        return transform_symtree_to_mpoly(as[1], vars, vars_mpoly, literal) // transform_symtree_to_mpoly(as[2], vars, vars_mpoly, literal)
+        return transform_symtree_to_mpoly(as[1], vars, vars_mpoly) // transform_symtree_to_mpoly(as[2], vars, vars_mpoly)
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         @assert isa(as[2], Integer)
         if as[2] >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly, literal)^as[2]
+            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^as[2]
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly, literal)^(-as[2])
+            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-as[2])
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
@@ -840,7 +840,7 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
 end
 
 # Hash-consing can return a cached node with the float coefficient in place of a rebuilt exact one.
-transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector, literal = identity) = literal(something(exact_float_coefficient(f), f))
+transform_symtree_to_mpoly(f::Number, vars::Vector, vars_mpoly::Vector) = something(exact_float_coefficient(f), f)
 
 (F::QQBarField)(x::Rational) = F(Nemo.QQ(x))
 Base.promote(x::QQFieldElem, y::MPolyRingElem{Nemo.QQBarFieldElem}) = promote(algebraic_closure(Nemo.QQ)(x), y)

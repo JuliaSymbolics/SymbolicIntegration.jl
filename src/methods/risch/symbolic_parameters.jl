@@ -11,8 +11,6 @@ Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 2 c1 * ifelse(si
 Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 3 log(abs(u2))
 Symbolics.@register_derivative scaled_pole_logs(c1, u1, c2, u2) 4 c2 * ifelse(signbit(u2), -1, 1) / abs(u2)
 
-tower_symbols(vars) = [:x; [Symbol(:t, i) for i in 1:(length(vars) - 1)]]
-
 # Node count with each power counted as repeated multiplication, which bounds all degrees.
 function within_size(f, budget)
     f = unwrap_const(f)
@@ -42,7 +40,7 @@ function within_size(f, budget)
     return budget
 end
 
-depends_on(f, x) = any(isequal(x), Symbolics.get_variables(f))
+depends_on(f, x) = SymbolicUtils.query(isequal(x), f)
 
 # A product, quotient or integer power of parameters and nonzero numeric literals.
 function is_monomial(f, x)
@@ -177,110 +175,6 @@ function supported_parameters(f, x)
     return is_supported_shape(f, x) ? params : ()
 end
 
-parameter_literal(x::Union{Integer, Rational}) = x
-
-function parameter_literal(x::Number)
-    if x isa AbstractFloat && isfinite(x)
-        return Rational{BigInt}(x)
-    end
-    throw(NotImplementedError("Risch integration with symbolic parameters requires rational coefficients, got $x"))
-end
-
-function flatten_tower(f::FracElem, generators, params, h)
-    return flatten_tower(numerator(f), generators, params, h) //
-        flatten_tower(denominator(f), generators, params, h)
-end
-
-function flatten_tower(p::PolyRingElem, generators, params, h)
-    t = generators[h]
-    return sum(
-        (flatten_tower(c, generators, params, h - 1) * t^(i - 1) for (i, c) in enumerate(coefficients(p)));
-        init = zero(t)
-    )
-end
-
-function flatten_tower(p::MPolyRingElem{QQFieldElem}, generators, params, h)
-    return AbstractAlgebra.evaluate(p, params)
-end
-
-function mpoly_to_symbolic(p::MPolyRingElem{QQFieldElem}, vars)
-    monomial(e) = prod(vars[i]^e[i] for i in eachindex(e) if e[i] > 0; init = 1)
-    return sum(
-        to_symb(c) * monomial(e) for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
-        init = 0
-    )
-end
-
-struct SourceDenominatorError <: Exception
-    msg::String
-end
-
-function decline_denominator()
-    throw(SourceDenominatorError("Risch antiderivative with symbolic parameters has no source denominator"))
-end
-
-# Power `k` with `exponents^k` the inverse of the net parameter exponents `net` of a term, or 0,
-# for the divisor `(expression, scale, exponents, pattern, pole)`. Exponents may be negative, as in
-# the divisor `(a / b)^2`, and `net` is nonnegative outside the parameters of the divisor.
-function divisor_power(divisor, net)
-    exponents = divisor[3]
-    i = findfirst(!iszero, exponents)
-    i === nothing && return 0
-    k, remainder = divrem(-net[i], exponents[i])
-    matches = remainder == 0 && k > 0 &&
-        all(j -> iszero(exponents[j]) ? net[j] >= 0 : net[j] == -k * exponents[j], eachindex(net))
-    return matches ? k : 0
-end
-
-# The divisor that `net` is the inverse power of. A written power comes before a higher power, then
-# a divisor of the origin of the term, which is the summand the primitive monomial `tower`
-# differentiates to: one degree lower in `x`, then the same, as for `exp`. Other terms take divisors
-# of summands without `x` in the denominator before pole divisors. The coefficient of a logarithm
-# takes only the divisors of the poles in its argument, given by their indices `owners`, so the scale
-# of another pole never divides it.
-function matching_divisor(divisors, net, tower = nothing, owners = nothing)
-    pattern_rank(d) = d[4] === nothing || tower === nothing ? 3 :
-        d[4] == tower - (eachindex(tower) .== 1) ? 1 : d[4] == tower ? 2 : 3
-    best, rank = nothing, (0, 0)
-    for d in divisors
-        if owners !== nothing
-            (d[5] !== nothing && (isempty(owners) || !isdisjoint(d[5], owners))) || continue
-        end
-        k = divisor_power(d, net)
-        k > 0 || continue
-        r = (k == 1 ? 0 : 1, owners === nothing && d[5] !== nothing ? 3 : pattern_rank(d))
-        if best === nothing || r < rank
-            best, rank = (d, k), r
-        end
-    end
-    return best
-end
-
-# `num / den` for a parameter monomial `den`. Each term is divided only by a power of one of
-# `divisors`; failing that, the whole of `num` is divided by one.
-function parameter_quotient(num, den, vars, divisors, height, owners = nothing)
-    length(den) == 1 || decline_denominator()
-    shift = only(AbstractAlgebra.exponent_vectors(den))
-    lead = only(coefficients(den))
-    monomial(e) = prod(vars[i]^e[i] for i in eachindex(e) if e[i] > 0; init = 1)
-    function term(c, e)
-        c = c // lead
-        net = e .- shift
-        all(>=(0), net) && return to_symb(c) * monomial(net)
-        match = matching_divisor(divisors, net, e[1:height], owners)
-        match === nothing && return nothing
-        (d, k) = match
-        outside = ifelse.(iszero.(d[3]), net, 0)
-        return to_symb(c * d[2]^k) * monomial(outside) / d[1]^k
-    end
-    terms = [term(c, e) for (c, e) in zip(coefficients(num), AbstractAlgebra.exponent_vectors(num))]
-    all(!isnothing, terms) && return sum(terms; init = 0)
-    match = matching_divisor(divisors, -shift)
-    match === nothing && decline_denominator()
-    (d, k) = match
-    return mpoly_to_symbolic(num * (d[2]^k // lead), vars) / d[1]^k
-end
-
 function require_existing_singularities(p, input_domain)
     while !AbstractAlgebra.is_unit(p)
         common = gcd(p, input_domain)
@@ -290,64 +184,6 @@ function require_existing_singularities(p, input_domain)
         p = divexact(p, common)
     end
     return
-end
-
-# Pole bases and exponential quotient denominators as written in the integrand `f`.
-function source_denominators(f, x)
-    summands = rational_summands(split_factors(f, x), x)
-    return [first(power_base(d)) for (_, den) in summands for d in den]
-end
-
-# Divisors free of `x` as written in `f`, including the constant part of a divisor with `x`,
-# each paired with the numerator it divides, or `nothing` inside a divisor with `x`, and with the
-# factors with `x` of the denominator when it is a pole divisor.
-function parameter_divisors(f, x, found = Any[], nested = false)
-    f = unwrap_const(f)
-    iscall(f) || return found
-    op, as = operation(f), arguments(f)
-    pole = false
-    if op === (/)
-        den = unwrap_const(as[2])
-        pole = depends_on(den, x)
-        factors = iscall(den) && operation(den) === (*) ? arguments(den) : [den]
-        constant = unwrap_const(prod(filter(g -> !depends_on(g, x), factors); init = 1))
-        poles = pole ? filter(g -> depends_on(g, x), factors) : nothing
-        constant isa Number || push!(found, (pole ? constant : den, nested ? nothing : unwrap_const(as[1]), poles))
-    end
-    for (i, a) in enumerate(as)
-        parameter_divisors(a, x, found, nested || (pole && i == 2))
-    end
-    return found
-end
-
-generator_free(p, height) = all(i -> degree(p, i) == 0, 1:height)
-
-# The factors of `p` that depend on the tower generators; the others contribute an integration
-# constant to a logarithm.
-function log_factors(p, height)
-    AbstractAlgebra.is_unit(p) && return []
-    return [(q, m) for (q, m) in factor(p) if any(i -> degree(q, i) > 0, 1:height)]
-end
-
-# The index of the integrand denominator that equals `q` up to a constant.
-function source_index(q, sources, height)
-    return findfirst(sources) do (_, flat)
-        ratio = flat // q
-        generator_free(numerator(ratio), height) && generator_free(denominator(ratio), height)
-    end
-end
-
-# Each factor is written as the integrand denominator it equals up to a constant; only the
-# parameter-free factors of a tangent primitive have none.
-function source_log_argument(q, vars, input_domain, height, sources)
-    require_existing_singularities(q, input_domain)
-    k = source_index(q, sources, height)
-    if k !== nothing
-        return first(sources[k])
-    elseif all(i -> degree(q, i) == 0, (height + 1):nvars(parent(q)))
-        return mpoly_to_symbolic(q, vars)
-    end
-    throw(SourceDenominatorError("Risch logarithm with symbolic parameters has no source denominator"))
 end
 
 function machine_literals(f)
@@ -374,155 +210,199 @@ function pole_log_sum(pieces)
     return scaled_pole_logs(machine_literals(c1), machine_literals(u1), machine_literals(c2), machine_literals(u2))
 end
 
-# The written factors without `x` of the denominator of `f` and the quotient without them, or
-# `nothing` if there are none.
+# Split the literal denominator at its outer product, preserving quotients and powers.
 function split_outer_divisor(f, x)
-    f = unwrap_const(f)
-    iscall(f) && operation(f) === (/) || return nothing
+    iscall(f) && operation(f) === (/) || return (1, f)
     num, den = unwrap_const.(arguments(f))
     factors = iscall(den) && operation(den) === (*) ? arguments(den) : [den]
-    outer = filter(g -> !depends_on(g, x), factors)
-    inner = filter(g -> depends_on(g, x), factors)
-    isempty(outer) && return nothing
-    return prod(outer), isempty(inner) ? num : num / prod(inner)
+    outer = prod(g for g in factors if !depends_on(g, x); init = 1)
+    inner = prod(g for g in factors if depends_on(g, x); init = 1)
+    return outer, isequal(unwrap_const(inner), 1) ? num : num / inner
 end
 
-"""
-    integrate_parameterized(f, x, params)
+# Find the written scalar divisors of this summand. Bases of poles and elementary
+# calls retain their own inner quotients in the primitive.
+function written_divisors(f, x)
+    iscall(f) || return ()
+    op, as = operation(f), arguments(f)
+    if op === (/)
+        outer, _ = split_outer_divisor(f, x)
+        return (outer, written_divisors(first(as), x)...)
+    elseif op === (*)
+        return Tuple(d for a in as for d in written_divisors(a, x))
+    elseif op === (^)
+        return written_divisors(first(as), x)
+    end
+    return ()
+end
 
-Integrate `f` over the parameter field. When the primitive needs a denominator that `f` does not
-write, the written divisor without `x` of `f` is set aside, the quotient by it is integrated the
-same way, and the primitive is divided by the divisor as written.
-"""
+# Multiply by exactly the power of a written monomial needed to clear the
+# fraction. A proper subset of its parameters cannot stand in for that divisor.
+function clear_parameter_divisor(c, d)
+    n, b = numerator(c), denominator(c)
+    dn, db = numerator(d), denominator(d)
+    all(p -> length(p) == 1, (b, dn, db)) || return nothing
+    exponents(p) = only(AbstractAlgebra.exponent_vectors(p))
+    net = length(n) == 1 ? exponents(n) - exponents(b) : -exponents(b)
+    divisor = exponents(dn) - exponents(db)
+    pivot = findfirst(!iszero, divisor)
+    pivot === nothing && return nothing
+    k, r = divrem(-net[pivot], divisor[pivot])
+    k > 0 && r == 0 || return nothing
+    all(i -> iszero(divisor[i]) || net[i] == -k * divisor[i], eachindex(net)) || return nothing
+    p = c * d^k
+    return isone(denominator(p)) ? (numerator(p), k) : nothing
+end
+
+function parameter_polynomial(p, vars)
+    return sum(
+        machine_literals(to_symb(c)) * prod(vars[i]^e[i] for i in eachindex(e) if !iszero(e[i]); init = 1)
+            for (c, e) in zip(coefficients(p), AbstractAlgebra.exponent_vectors(p));
+        init = 0
+    )
+end
+
+function render_parameter_coefficient(c, divisors, exact, vars, domain)
+    require_existing_singularities(denominator(c), domain)
+    isone(denominator(c)) && return parameter_polynomial(numerator(c), vars)
+    for d in divisors
+        isequal(unwrap_const(d), 1) && continue
+        result = clear_parameter_divisor(c, exact(d))
+        result === nothing && continue
+        p, k = result
+        return parameter_polynomial(p, vars) / d^k
+    end
+    return nothing
+end
+
 function integrate_parameterized(f, x, params)
-    try
-        return integrate_symbolic_parameters(analyze_expr(f, x, params)..., params, f)
-    catch e
-        e isa SourceDenominatorError || rethrow()
-        outer = split_outer_divisor(f, x)
-        outer === nothing && throw(NotImplementedError(e.msg))
-        divisor, inner = outer
-        inner_params = supported_parameters(inner, x)
-        isempty(inner_params) && throw(NotImplementedError(e.msg))
-        try
-            return integrate_symbolic_parameters(analyze_expr(inner, x, inner_params)..., inner_params, inner) / divisor
-        catch e2
-            e2 isa SourceDenominatorError && throw(NotImplementedError(e2.msg))
-            rethrow()
+    _, gs = polynomial_ring(Nemo.QQ, [Symbol(:v, i) for i in 1:(length(params) + 2)])
+    x_index = length(params) + 1
+    x_poly, call_poly = gs[x_index], gs[end]
+    z = zero(gs[1]) // one(gs[1])
+    inputs = z .+ gs
+    num, den = split_factors(f, x)
+    call = length(num) == 1 && iscall(only(num)) && operation(only(num)) in (exp, tan, atan) ? only(num) : nothing
+    atom = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(); type = Real)
+    substitutions = call === nothing ? Dict() : Dict(call => atom)
+    vars = [params; x; atom]
+    exact(a) = z + transform_symtree_to_mpoly(unwrap_const(substitute(a, substitutions)), vars, inputs)
+
+    # The shape gate leaves only monomials, affine poles and single elementary
+    # calls. Their primitives use the written base and an exact scalar quotient.
+    integrand = exact(f)
+    iszero(integrand) && return 0
+    call_domain = one(x_poly)
+    call_divisors = ()
+    if call !== nothing
+        u = only(arguments(call))
+        call_domain *= denominator(exact(u))
+        call_divisors = written_divisors(u, x)
+        operation(call) === exp && (call_domain *= call_poly)
+    end
+    domain = denominator(integrand) * call_domain
+    function render(f, outer = 1, local_domain = domain)
+        (num, den) = split_factors(f, x)
+        if call === nothing
+            sum_node = isempty(den) && length(num) == 1 && iscall(only(num)) && operation(only(num)) === (+)
+            source = sum_node ? only(num) : f
+            scale = sum_node ? exact(f) / exact(source) : one(z)
+            summands = terms_of(source)
+        else
+            scale, summands = one(z), (f,)
         end
-    end
-end
-
-function integrate_symbolic_parameters(p, funs, vars, args, params, f)
-    ops = operation.(funs[2:end])
-    param_names = [Symbol(:p, i) for i in eachindex(params)]
-    C, cs = polynomial_ring(Nemo.QQ, param_names)
-    F = fraction_field(C)
-    names = tower_symbols(vars)
-    R, gs = polynomial_ring(F, names)
-    Z = zero(R) // one(R)
-    extended_vars = vcat(vars, params)
-    inputs = vcat(gs, R.(F.(cs)))
-    as_fraction(a) = Z + transform_symtree_to_mpoly(a, extended_vars, inputs, parameter_literal)
-    args_mpoly = as_fraction.(args)
-    terms = Term[IdTerm(args_mpoly[1])]
-    append!(terms, [FunctionTerm(op, 1, a) for (op, a) in zip(ops, args_mpoly[2:end])])
-    _, tower, D = TowerOfDifferentialFields(terms)
-    integrand = as_fraction(p)
-    g, _, success = try
-        Integrate(transform_mpoly_to_tower(integrand, tower), D)
-    catch e
-        e isa AlgebraicNumbersInvolved || rethrow()
-        throw(NotImplementedError("Risch integration requires algebraic roots over the symbolic parameter field"))
-    end
-    success > 0 || throw(NotImplementedError("Risch could not integrate the symbolic parameter expression"))
-
-    # Clearing tower denominators over QQ keeps parameter factors visible at specialization.
-    n = length(vars)
-    tangent_indices = findall(==(tan), ops) .+ 1
-    cosine_names = [Symbol(:c, i) for i in tangent_indices]
-    nnonconstant = n + length(tangent_indices)
-    flat_ring, flat_gens = polynomial_ring(Nemo.QQ, vcat(names, cosine_names, param_names))
-    flat_params = flat_gens[(nnonconstant + 1):end]
-    flat_zero = zero(flat_ring) // one(flat_ring)
-    flat_tower = flat_zero .+ flat_gens[1:n]
-    output_vars = vcat(funs, funs[tangent_indices], params)
-    trig_units = one(flat_ring)
-    # Homogeneous sine and cosine coordinates extend across the half-angle poles.
-    for (i, j) in enumerate(tangent_indices)
-        s, c = flat_gens[j], flat_gens[n + i]
-        arg = only(arguments(funs[j]))
-        flat_tower[j] = s // c
-        output_vars[j], output_vars[n + i] = sin(arg), cos(arg)
-        trig_units *= s^2 + c^2
-    end
-    flat_inputs = vcat(flat_tower, flat_zero .+ flat_params)
-    flat_expr(a) = flat_zero + transform_symtree_to_mpoly(a, extended_vars, flat_inputs, parameter_literal)
-    input_domain = denominator(flat_expr(p)) * trig_units
-    for (i, op) in enumerate(ops)
-        arg = flat_expr(args[i + 1])
-        input_domain *= denominator(arg)
-        op == exp && (input_domain *= flat_gens[i + 1])
-    end
-    flatten(f, h) = flatten_tower(f, flat_tower, flat_params, h)
-    tower_form = Dict(zip(funs[2:end], vars[2:end]))
-    sources = [(e, flat_expr(substitute(e, tower_form))) for e in source_denominators(f, args[1])]
-    divisors = map(parameter_divisors(f, args[1])) do (e, dividend, pole)
-        flat = flat_expr(substitute(e, tower_form))
-        num, den = numerator(flat), denominator(flat)
-        owners = pole === nothing ? nothing :
-            filter(!isnothing, [source_index(flat_expr(substitute(first(power_base(g)), tower_form)), sources, nnonconstant) for g in pole])
-        length(num) == 1 && length(den) == 1 || return (e, Nemo.QQ(0), zeros(Int, nvars(flat_ring)), nothing, owners)
-        pattern = nothing
-        if dividend !== nothing
-            flat_dividend = flat_expr(substitute(dividend, tower_form))
-            top, bottom = numerator(flat_dividend), denominator(flat_dividend)
-            if length(top) == 1 && generator_free(bottom, nnonconstant)
-                pattern = only(AbstractAlgebra.exponent_vectors(top))[1:nnonconstant]
+        pieces, residues = [], []
+        outer_divisors = written_divisors(f, x)
+        for term in summands
+            divisors = if call !== nothing
+                (outer_divisors..., call_divisors...)
+            elseif term === f
+                outer_divisors
+            else
+                (written_divisors(term, x)..., outer_divisors...)
+            end
+            value = scale * exact(term)
+            num, den = split_factors(term, x)
+            log_arg = nothing
+            double_pole = false
+            if call === nothing && isempty(den)
+                n, _ = rational_term((num, den), x)
+                c, body = value / (x_poly^n * (n + 1)), x^(n + 1)
+            elseif call === nothing
+                u, n = power_base(only(den))
+                slope, _, _ = Symbolics.linear_expansion(u, x)
+                c = value * exact(u)^n / exact(slope)
+                body = 1
+                if n == 1
+                    log_arg = u
+                else
+                    c, double_pole = -c, true
+                    body = u
+                end
+            else
+                u = only(arguments(call))
+                slope, _, _ = Symbolics.linear_expansion(u, x)
+                op = operation(call)
+                if op === exp && !isempty(den)
+                    arg = only(den)
+                    multiplier, _, _ = Symbolics.linear_expansion(substitute(arg, substitutions), atom)
+                    c, body, log_arg = value * exact(arg) / (call_poly * exact(slope) * exact(multiplier)), 1, arg
+                elseif op === exp
+                    c, body = value / (call_poly * exact(slope)), call
+                elseif op === tan
+                    c, body = -value / (call_poly * exact(slope)), log(abs(cos(u)))
+                else
+                    c, body = value * exact(only(den)) / (2 * call_poly * exact(slope)), call^2
+                end
+            end
+            if double_pole
+                require_existing_singularities(denominator(c), local_domain)
+                isone(denominator(c)) || return nothing
+                push!(pieces, parameter_polynomial(numerator(c), vars) / body)
+            elseif log_arg !== nothing
+                push!(residues, (c, log_arg, divisors))
+            else
+                coefficient = render_parameter_coefficient(c, divisors, exact, vars, local_domain)
+                coefficient === nothing && return nothing
+                push!(pieces, coefficient * body)
             end
         end
-        scale = only(coefficients(num)) // only(coefficients(den))
-        exponents = only(AbstractAlgebra.exponent_vectors(num)) .- only(AbstractAlgebra.exponent_vectors(den))
-        return (e, scale, exponents, pattern, owners)
-    end
-    function to_symbolic(f, h, owners = nothing)
-        flat = flat_zero + flatten(f, h)
-        num, den = numerator(flat), denominator(flat)
-        isone(den) && return mpoly_to_symbolic(num, output_vars)
-        require_existing_singularities(den, input_domain)
-        generator_free(den, nnonconstant) && return parameter_quotient(num, den, output_vars, divisors, nnonconstant, owners)
-        # A pole term must be a polynomial in the parameters over one source denominator.
-        for (expr, flat_source) in sources
-            c = flat * flat_source
-            AbstractAlgebra.is_constant(denominator(c)) && generator_free(numerator(c), nnonconstant) || continue
-            return mpoly_to_symbolic(divexact(numerator(c), denominator(c)), output_vars) / expr
+        logs = []
+        if length(residues) == 2
+            (c1, u1, d1), (c2, u2, d2) = residues
+            ratio = exact(u1) / exact(u2)
+            # Proportional bases represent the same pole. Combine their residues
+            # before checking the domain of the resulting coefficient.
+            if degree(numerator(ratio), x_index) == degree(denominator(ratio), x_index) == 0
+                total = c1 + c2
+                if iszero(total)
+                    residues = ()
+                elseif length(numerator(total)) == 1
+                    residues = ((total, u1, (d1..., d2...)),)
+                else
+                    r1 = render_parameter_coefficient(c1, d1, exact, vars, local_domain)
+                    r2 = render_parameter_coefficient(c2, d2, exact, vars, local_domain)
+                    (r1 === nothing || r2 === nothing) && return nothing
+                    push!(logs, (r1 + r2, u1))
+                    residues = ()
+                end
+            end
         end
-        return decline_denominator()
+        for (c, u, divisors) in residues
+            iszero(c) && continue
+            coefficient = render_parameter_coefficient(c, divisors, exact, vars, local_domain)
+            coefficient === nothing && return nothing
+            push!(logs, (coefficient, u))
+        end
+        return (sum(pieces; init = 0) + pole_log_sum(logs)) / outer
     end
 
-    pieces = Any[]
-    logs = Any[]
-    for term in g
-        h = height(parent(term.arg))
-        if term isa IdTerm
-            push!(pieces, to_symbolic(term.arg, h))
-            continue
-        end
-        iszero(term.coeff) && continue
-        term.op == log || throw(NotImplementedError("unsupported Risch antiderivative with symbolic parameters"))
-        flat = flat_zero + flatten(term.arg, h)
-        numerator_logs = log_factors(numerator(flat), nnonconstant)
-        denominator_logs = log_factors(denominator(flat), nnonconstant)
-        factors = vcat([(q, m, true) for (q, m) in numerator_logs], [(q, m, false) for (q, m) in denominator_logs])
-        indices = [source_index(q, sources, nnonconstant) for (q, _, _) in factors]
-        shared_owners = unique(filter(!isnothing, indices))
-        # Equal residues arrive as one coefficient on several poles; each pole takes the divisor it
-        # was written with and scales its own logarithm.
-        for ((q, m, in_numerator), k) in zip(factors, indices)
-            coefficient = to_symbolic(term.coeff, height(parent(term.coeff)), k === nothing ? shared_owners : [k])
-            arg = source_log_argument(q, output_vars, input_domain, nnonconstant, sources)
-            push!(logs, (coefficient * (in_numerator ? m : -m), arg))
-        end
+    g = render(f)
+    g === nothing || return g
+    divisor, inner = split_outer_divisor(f, x)
+    if !isequal(unwrap_const(divisor), 1) && !isempty(supported_parameters(inner, x))
+        g = render(inner, divisor, denominator(exact(inner)) * call_domain)
+        g === nothing || return g
     end
-    return sum(pieces; init = 0) + pole_log_sum(logs)
+    throw(NotImplementedError("Risch antiderivative with symbolic parameters has no source denominator"))
 end

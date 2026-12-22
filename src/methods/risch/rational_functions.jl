@@ -284,15 +284,18 @@ function Eval(
         roots(t.R)
     end
     if length(as) == degree(t.R)
-        return map(as) do a
-            arg = polynomial(F, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
-            return FunctionTerm(log, a, a isa ParameterFraction ? arg : positive_constant_coefficient(arg))
-        end
+        return [
+            FunctionTerm(
+                log, a, positive_constant_coefficient(
+                    polynomial(F, [AbstractAlgebra.evaluate(c, a) for c in coefficients(t.S)], var)
+                )
+            ) for a in as
+        ]
     end
 
     # Find all roots including complex ones using the proper Nemo.jl API
     QQBar = algebraic_closure(Nemo.QQ)
-    as = risch_algebraic_roots(t.R)
+    as = roots(QQBar, t.R)
     if !real_output || all(isreal, as)
         return [
             FunctionTerm(
