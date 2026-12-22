@@ -93,12 +93,19 @@ integrate(1/(x^2 + 1), x, RischMethod())   # atan(x)
 integrate(1/(x^2 - 2), x, RischMethod())   # logarithms of x ± sqrt(2)
 ```
 
-!!! warning
-    `use_algebraic_closure=true` currently throws
-    `DomainError: comparing nonreal numbers` for most integrands whose roots are
-    not real, including `1/(x^2 + 1)`, and `catch_errors` does not intercept it.
-    See [issue #13](https://github.com/JuliaSymbolics/SymbolicIntegration.jl/issues/13).
-    Leave the option at its default unless the roots are known to be real.
+For example, `use_algebraic_closure=true` integrates `1/(x^2 + 1)` into a
+pair of conjugate logarithmic terms.
+
+```jldoctest
+julia> using SymbolicIntegration, Symbolics
+
+julia> @variables x;
+
+julia> result = integrate(1 / (x^2 + 1), x, RischMethod(use_algebraic_closure = true, catch_errors = false));
+
+julia> !isempty(string(result))
+true
+```
 
 #### `catch_errors::Bool` (default: `true`)
 Controls error handling behavior.
@@ -384,6 +391,14 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 
 ## Limitations
 
+For plain-symbol integration, exact coefficient conversion and log-exp simplification
+reach symbolic operators through array indices and record fields. Dependent calls
+and their projections are opaque to coefficient conversion. Log-exp simplification
+can also collapse type-preserving inverse pairs in unprojected scalar dependent-call
+arguments, including inside scalar arithmetic and nested scalar dependent calls.
+For example, `log(exp(t))` can collapse for `t::Float64` on its usual real
+domain. Non-symbol integration coordinates stay opaque.
+
 The Risch method, following Bronstein's book, does not handle:
 
 - **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
@@ -409,9 +424,8 @@ evaluating with higher precision recovers it.
 
 - **Research/verification**: `catch_errors=false` for strict algorithmic behavior
 - **Production applications**: `catch_errors=true` for robust operation
-- **Roots known to be real**: `use_algebraic_closure=true` to get the complex
-  logarithmic form instead of arctangent terms; it raises `DomainError` otherwise
-  (see the warning above)
+- **Complex logarithms**: `use_algebraic_closure=true` requests logarithmic
+  forms instead of arctangent terms (see the example above)
 
 ### Complexity
 - **Polynomial functions**: O(n) where n is degree

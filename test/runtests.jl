@@ -135,8 +135,10 @@ end
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")
+            include("methods/risch/test_zero_array.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_algebraic_closure.jl")
             include("methods/risch/test_log_exp_collapse.jl")
             include("methods/risch/test_commensurate_arguments.jl")
             include("methods/risch/test_real_harmonic_primitives.jl")
@@ -145,6 +147,7 @@ end
             include("methods/risch/test_empty_constant_sum.jl")
             include("methods/risch/test_grouped_residues.jl")
             include("methods/risch/test_algebraic_residues.jl")
+            include("methods/risch/test_indexed_variables.jl")
             include("methods/risch/test_symbolic_constants.jl")
             include("methods/risch/test_tower_symbol_collision.jl")
 
