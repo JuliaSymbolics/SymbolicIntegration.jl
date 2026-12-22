@@ -117,7 +117,7 @@ function has_substitution_radicand(f, x, inverse = false)
             has_substitution_radicand(args[2], x, !inverse)
     end
     radicand = substitution_radicand(f, inverse)
-    return radicand !== nothing && !isequal(radicand, x) && iscall(radicand) && substitution_argument(radicand, x)
+    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x)
 end
 
 function substitution_scale(factors, derivative_factors, x)
@@ -174,23 +174,21 @@ function widen_substitution_constants(t, x)
 end
 
 function integrate_factor_substitution(f, x; max_residue_degree)
-    is_risch_variable(x) && has_substitution_radicand(f, x) || return nothing
+    SymbolicUtils.issym(x) && has_substitution_radicand(f, x) || return nothing
     factors = Tuple{typeof(x), Bool}[]
     scalar = substitution_factors!(factors, f)
     (scalar === nothing || length(factors) < 2) && return nothing
 
     derivative_factors = empty(factors)
-    placeholder = SymbolicUtils.issym(x) ? x : SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:factor); type = Real)
     for (i, (radical, inverse)) in pairs(factors)
         radicand = substitution_radicand(radical, inverse)
         radicand === nothing && continue
-        !isequal(radicand, x) && iscall(radicand) || continue
+        iscall(radicand) || continue
 
         monomial = substitution_monomial_slope(radicand, x)
         if monomial === nothing
             substitution_argument(radicand, x) || continue
-            widened = widen_substitution_constants(radicand, x)
-            d = Symbolics.derivative(Symbolics.wrap(widened), Symbolics.wrap(x))
+            d = Symbolics.derivative(Symbolics.wrap(widen_substitution_constants(radicand, x)), Symbolics.wrap(x))
             empty!(derivative_factors)
             derivative_scalar = substitution_factors!(derivative_factors, Symbolics.unwrap(d))
             derivative_scalar === nothing && continue
@@ -206,18 +204,18 @@ function integrate_factor_substitution(f, x; max_residue_degree)
             scale = 1
         end
 
-        t = substitute(radical, Dict(radicand => placeholder); fold = Val(true))
+        t = substitute(radical, Dict(radicand => x); fold = Val(true))
         c = scalar * scale / derivative_scalar
         transformed = inverse ? c / t : c * t
         result = try
-            integrate_linear_radicals(transformed, placeholder; max_residue_degree)
+            integrate_linear_radicals(transformed, x; max_residue_degree)
         catch e
             e isa Union{NotImplementedError, AlgorithmFailedError} || rethrow()
             nothing
         end
         result === nothing && continue
         result = SymbolicUtils.Rewriters.Postwalk(format_substitution_primitive)(result)
-        return substitute(result, Dict(placeholder => radicand); fold = Val(true))
+        return substitute(result, Dict(x => radicand); fold = Val(true))
     end
     return nothing
 end

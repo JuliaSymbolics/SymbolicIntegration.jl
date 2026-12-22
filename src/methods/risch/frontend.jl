@@ -442,65 +442,30 @@ function is_risch_operator_application(node)
     return false
 end
 
-function risch_literal_value(node)
-    node isa Number && return node
-    if node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.isconst(node)
-        value = SymbolicUtils.unwrap_const(node)
-        return value isa Number ? value : nothing
-    end
-    return nothing
-end
-
-function same_risch_atom(a, b, matched = nothing)::Bool
+function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bool
     a === b && return true
-    literal_a = risch_literal_value(a)
-    literal_b = risch_literal_value(b)
-    if literal_a !== nothing || literal_b !== nothing
-        return literal_a !== nothing && literal_b !== nothing &&
-            typeof(literal_a) === typeof(literal_b) && isequal(literal_a, literal_b)
+    if !iscall(a) || !iscall(b)
+        a, b = unwrap_const(a), unwrap_const(b)
+        return typeof(a) === typeof(b) && isequal(a, b)
     end
-    (a isa SymbolicUtils.BasicSymbolic && b isa SymbolicUtils.BasicSymbolic) || return false
-    if SymbolicUtils.issym(a) || SymbolicUtils.issym(b)
-        return SymbolicUtils.issym(a) && SymbolicUtils.issym(b) && isequal(a, b)
-    end
-    SymbolicUtils.iscall(a) && SymbolicUtils.iscall(b) || return false
-    typeof(a) === typeof(b) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
-    SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) || return false
-    isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) || return false
-    isequal(SymbolicUtils.operation(a), SymbolicUtils.operation(b)) || return false
-    matched === nothing && (matched = IdDict{Tuple{Any, Any}, Nothing}())
+    isequal(operation(a), operation(b)) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+        isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
     pair = (a, b)
     haskey(matched, pair) && return true
-    args_a = SymbolicUtils.arguments(a)
-    args_b = SymbolicUtils.arguments(b)
-    length(args_a) == length(args_b) || return false
-    for i in eachindex(args_a, args_b)
-        same_risch_atom(args_a[i], args_b[i], matched) || return false
-    end
+    aa, bb = arguments(a), arguments(b)
+    length(aa) == length(bb) || return false
+    all(i -> same_risch_atom(aa[i], bb[i], matched), eachindex(aa)) || return false
     matched[pair] = nothing
     return true
 end
 
-function is_opaque_risch_atom(node)
-    node isa SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal} || return false
-    return is_risch_variable(node)
-end
-
-function has_distinct_risch_atom(node, x, seen::IdDict{Any, Nothing} = IdDict{Any, Nothing}())::Bool
-    risch_literal_value(node) !== nothing && return false
-    node isa Number && return false
+function has_distinct_risch_atom(node, x, seen = IdDict{Any, Nothing}())::Bool
+    (iscall(node) || SymbolicUtils.issym(node)) || return false
     haskey(seen, node) && return false
     seen[node] = nothing
-    if is_opaque_risch_atom(node)
-        same_risch_atom(node, x) && return false
-        return SymbolicUtils.iscall(node)
-    end
-    isequal(node, x) && return !same_risch_atom(node, x)
-    node isa SymbolicUtils.BasicSymbolic && SymbolicUtils.iscall(node) || return false
-    for arg in SymbolicUtils.arguments(node)
-        has_distinct_risch_atom(arg, x, seen) && return true
-    end
-    return false
+    SymbolicUtils.issym(node) && return false
+    is_risch_variable(node) && return !same_risch_atom(node, x)
+    return any(arg -> has_distinct_risch_atom(arg, x, seen), arguments(node))
 end
 
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
@@ -674,11 +639,12 @@ function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
         args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
     )
-    if same_risch_atom(f, funs[1])
-        return vars[1]
-    end
+    # Handle pure symbols
     if SymbolicUtils.issym(f)
-        throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
+        if hash(f) != hash(funs[1])
+            throw(NotImplementedError("integrand contains unsupported symbol $f different from the integration variable $(funs[1])"))
+        end
+        return f
     end
 
     # For non-symbols, dispatch based on operation. No catch-all here on
@@ -792,7 +758,7 @@ function analyze_expr(
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(j -> j > 1 && isequal(funs[j], f), eachindex(funs))
+    i = findfirst(x -> isequal(x, f), funs)
     if i !== nothing
         return vars[i]
     end
@@ -905,12 +871,11 @@ function tan_nx(n::Integer, x)
 end
 
 function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, vars::Vector, vars_mpoly::Vector)
-    i = findfirst(v -> same_risch_atom(v, f), vars)
-    if i !== nothing
-        return vars_mpoly[i]
-    end
+    # Handle pure symbols
     if SymbolicUtils.issym(f)
-        error("Unexpected symbol $f not in vars in transform_symtree_to_mpoly")
+        i = findfirst(x -> hash(x) == hash(f), vars)
+        @assert i !== nothing
+        return vars_mpoly[i]
     end
 
     # For non-symbols, dispatch based on operation
@@ -1097,7 +1062,7 @@ struct AlgebraicNumbersInvolved <: Exception end
 function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     f = unwrap_const(f)
     f isa Union{Integer, Rational} && return isfinite(f)
-    same_risch_atom(f, x) && return true
+    isequal(f, x) && return true
     extended && f isa typeof(x) && SymbolicUtils.issym(f) && return true
     iscall(f) || return false
     op, args = operation(f), arguments(f)
@@ -1147,8 +1112,8 @@ function find_radicals(f, x)
 end
 
 function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
-    is_risch_variable(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; filter = term -> !is_opaque_risch_atom(term), maketerm = preserve_fractional_power_term) do term
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
@@ -1237,14 +1202,6 @@ function integrate_radical_polynomial(f, x)
 end
 
 function integrate_full_linear_radicals(f, x; useQQBar)
-    if !SymbolicUtils.issym(x)
-        is_risch_variable(x) && iscall(f) && operation(f) === cos || return nothing
-        coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:radical); type = Real)
-        scalar_integrand = substitute(f, Dict(x => coordinate); fold = Val(false))
-        result = integrate_full_linear_radicals(scalar_integrand, coordinate; useQQBar)
-        result === nothing && return nothing
-        return substitute(result, Dict(coordinate => x); fold = Val(false))
-    end
     change = linear_radical_change(f, x, true)
     change === nothing && return nothing
     (; original, transformed, radicand, root, slope, intercept, radicals) = change
@@ -2053,27 +2010,32 @@ end
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
-        max_radical_residue_degree::Integer = 4
+        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false
     )
     c = _risch_numeric_constant(f)
-    scalar_x = SymbolicUtils.issym(x)
-    c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
-    _is_risch_symbolic_constant(f, x) && return f * x
+    c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
+    !non_symbol_coordinate && _is_risch_symbolic_constant(f, x) && return f * x
     return try
-        is_risch_variable(x) ||
-            throw(NotImplementedError("integration variable $x is not a supported symbolic variable"))
-        SymbolicUtils.iscall(x) && has_distinct_risch_atom(f, x) &&
-            throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
-        walk_options = (;
-            filter = node -> !is_opaque_risch_atom(node) ||
-                (scalar_x && is_risch_operator_application(node)),
-            maketerm = preserve_fractional_power_term,
-        )
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)
-        simplify_log_exp = scalar_x ? collapse_scalar_log_exp : collapse_log_exp
-        collapsed = SymbolicUtils.Rewriters.Postwalk(simplify_log_exp; walk_options...)(exact_f)
+        if !SymbolicUtils.issym(x)
+            is_risch_variable(x) && !has_distinct_risch_atom(f, x) ||
+                throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
+            coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
+            # Keep held constant arithmetic and explicitly shaped algebraic residues intact.
+            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
+            scalar = substitute(f, Dict(x => coordinate); fold = Val(false), filterer)
+            result = integrate_risch(
+                scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+            return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
+        end
+        filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
+        options = (; filter, maketerm = preserve_fractional_power_term)
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; options...)(f)
+        rewrite = non_symbol_coordinate ? collapse_log_exp : collapse_scalar_log_exp
+        collapsed = SymbolicUtils.Rewriters.Postwalk(rewrite; options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
-        c !== nothing && scalar_x && return Symbolics.unwrap(Num(c) * Num(x))
+        c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
         p, funs, vars, args = try
             analyze_expr(collapsed, x; merged_tangents)
@@ -2090,13 +2052,13 @@ function integrate_risch(
                     result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
                 end
             end
-            if result === nothing
+            if result === nothing && (!non_symbol_coordinate || (iscall(fallback) && operation(fallback) === cos))
                 result = integrate_full_linear_radicals(fallback, x; useQQBar)
             end
             if result === nothing
                 result = integrate_transcendental_linear_radicals(f, x; useQQBar)
             end
-            if result === nothing
+            if result === nothing && !non_symbol_coordinate
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
@@ -2150,7 +2112,7 @@ function integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
                     catchAlgorithmFailedError = catchAlgorithmFailedError,
-                    max_radical_residue_degree = max_radical_residue_degree
+                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate
                 )
             end
             rethrow(e)

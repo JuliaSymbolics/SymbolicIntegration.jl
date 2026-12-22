@@ -55,6 +55,20 @@ struct TypedRead end
         end
     end
 
+    @testset "Held indexed coefficient" begin
+        v = xs[1]
+        held = Num(SymbolicUtils.term(*, Int8(32), Int8(8); type = Real))
+        f = held + v
+        evaluate = Symbolics.build_function(f, v; expression = Val(false))
+        @test evaluate(0.75) == 0.75
+        for method in (strict, relaxed)
+            primitive = integrate(f, v, method)
+            derivative = Symbolics.derivative(primitive, v)
+            evaluate_slope = Symbolics.build_function(derivative, v; expression = Val(false))
+            @test evaluate_slope(0.75) == evaluate(0.75)
+        end
+    end
+
     @testset "Risch backend parity with scalar variable" begin
         v = xs[1]
         integrand_cases = (
@@ -71,6 +85,7 @@ struct TypedRead end
             ("float rational", y -> 1 / (1 + 2.5y), (0.5, 1.5)),
             ("linear radical sqrt", y -> y * sqrt(1 + 3y), (0.25, 1.25)),
             ("linear radical cbrt", y -> cbrt(y), (0.25, 1.25)),
+            ("transcendental affine radical", y -> exp(sqrt(y)), (0.25, 0.75)),
             ("factor substitution algebraic", y -> y^5 / sqrt(1 - y^6), (0.25, 0.75)),
             ("factor substitution trig", y -> cos(2y) * sqrt(4 - sin(2y)), (0.25, 1.0)),
         )

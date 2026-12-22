@@ -391,16 +391,12 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 
 ## Limitations
 
-When integrating with respect to a plain symbol, Risch converts floating-point
-coefficients and simplifies log-exp pairs inside `SymbolicUtils.Operator`
-applications, including `Differential` and, when available, `NormalDerivative`.
-Both rewrites reach the operator's arguments through array indices and
-symbolic record fields, including combinations of the two. Coefficient
-conversion stops at symbolic dependent-variable calls and their projections
-to preserve runtime dispatch. For a scalar dependent call, an argument such as
-`log(exp(t))` with `t::Float64` can simplify to `t` under the same real-domain
-conditions as the standalone rewrite. Array and field projections of
-dependent calls and non-symbol integration coordinates stay opaque.
+For plain-symbol integration, exact coefficient conversion and log-exp simplification
+reach symbolic operators through array indices and record fields. Dependent calls
+and their projections are opaque to coefficient conversion. Log-exp simplification
+can also collapse type-preserving inverse pairs in unprojected scalar dependent-call
+arguments, such as `log(exp(t))` for `t::Float64`, subject to the usual real-domain
+conditions. Non-symbol integration coordinates stay opaque.
 
 The Risch method, following Bronstein's book, does not handle:
 
