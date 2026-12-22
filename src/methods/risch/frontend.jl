@@ -455,7 +455,7 @@ function same_risch_metadata(a, b)
     return true
 end
 
-function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bool
+function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any, Bool}, Nothing}(), exact::Bool = false)::Bool
     a === b && return true
     if SymbolicUtils.issym(a) && SymbolicUtils.issym(b)
         return Symbol(a) === Symbol(b) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
@@ -468,23 +468,32 @@ function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bo
     opa, opb = operation(a), operation(b)
     # An external operator's code generator can inspect the whole subtree.
     (opa isa SymbolicUtils.Operator || opb isa SymbolicUtils.Operator) && return false
-    (opa === opb || (SymbolicUtils.issym(opa) && same_risch_atom(opa, opb, matched))) &&
+    (opa === opb || (SymbolicUtils.issym(opa) && same_risch_atom(opa, opb, matched, true))) &&
         SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
         isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
-    pair = (a, b)
+    pair = (a, b, exact)
     haskey(matched, pair) && return true
     aa, bb = arguments(a), arguments(b)
     length(aa) == length(bb) || return false
-    direct_array_read = opa === getindex && !isempty(aa) &&
+    # Annotations on a direct built-in read, or on its bare array symbol, do not change the
+    # generated lookup. Everything nested under another operation is compared exactly.
+    direct_array_read = !exact && opa === getindex && !isempty(aa) &&
         SymbolicUtils.issym(first(aa)) && SymbolicUtils.issym(first(bb))
-    direct_array_read || same_risch_metadata(a, b) || return false
-    all(i -> same_risch_atom(aa[i], bb[i], matched), eachindex(aa)) || return false
+    if direct_array_read
+        array_a, array_b = first(aa), first(bb)
+        Symbol(array_a) === Symbol(array_b) && SymbolicUtils.symtype(array_a) === SymbolicUtils.symtype(array_b) &&
+            isequal(SymbolicUtils.shape(array_a), SymbolicUtils.shape(array_b)) || return false
+        all(i -> same_risch_atom(aa[i], bb[i], matched, true), 2:length(aa)) || return false
+    else
+        same_risch_metadata(a, b) || return false
+        all(i -> same_risch_atom(aa[i], bb[i], matched, true), eachindex(aa)) || return false
+    end
     matched[pair] = nothing
     return true
 end
 
 function has_distinct_risch_atom(
-        node, x, seen = IdDict{Any, Nothing}(), matched = IdDict{Tuple{Any, Any}, Nothing}()
+        node, x, seen = IdDict{Any, Nothing}(), matched = IdDict{Tuple{Any, Any, Bool}, Nothing}()
     )::Bool
     (iscall(node) || SymbolicUtils.issym(node)) || return false
     haskey(seen, node) && return false
@@ -2099,7 +2108,7 @@ function integrate_risch(
     !non_symbol_coordinate && _is_risch_symbolic_constant(f, x) && return f * x
     return try
         if !SymbolicUtils.issym(x)
-            matched = IdDict{Tuple{Any, Any}, Nothing}()
+            matched = IdDict{Tuple{Any, Any, Bool}, Nothing}()
             is_risch_variable(x) && !has_distinct_risch_atom(f, x, IdDict{Any, Nothing}(), matched) ||
                 throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
             coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)

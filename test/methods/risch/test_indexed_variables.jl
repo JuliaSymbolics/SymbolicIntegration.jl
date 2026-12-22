@@ -35,6 +35,13 @@ function SymbolicUtils.Code.function_to_expr(::CalibratedRead, node, state)
     return :(Float64($(SymbolicUtils.getmetadata(node, Calibration))))
 end
 
+tagged_read(x) = x
+Symbolics.@register_symbolic tagged_read(x::Real)::Real
+
+function SymbolicUtils.Code.function_to_expr(::typeof(tagged_read), node, state)
+    return :(Float64($(SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Calibration, 0))))
+end
+
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
     relaxed = RischMethod(catch_errors = true)
@@ -402,6 +409,29 @@ end
             Symbolics.unwrap(labelled),
             SymbolicUtils.term(getindex, Symbolics.unwrap(arr), 1; type = Float64),
         )
+        labelled_array = Num(
+            SymbolicUtils.term(
+                getindex,
+                SymbolicUtils.setmetadata(Symbolics.unwrap(arr), ChannelLabel, "pressure [bar]"),
+                1; type = SymbolicUtils.symtype(Symbolics.unwrap(p)),
+            )
+        )
+        @test eval_arr(labelled_array) == 0.25
+        for (integrand, coord) in (
+                (inv(1 + p^2), labelled_array),
+                (inv(1 + labelled_array^2), p),
+                (inv(1 + labelled^2), labelled_array),
+            )
+            for method in (strict, relaxed)
+                result = integrate(integrand, coord, method)
+                @test isequal(result, atan(coord))
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                slope = Symbolics.build_function(Symbolics.derivative(result, coord), arr; expression = Val(false))
+                @test slope([0.25, 1.0]) == 0.9411764705882353
+            end
+        end
+        @test SymbolicIntegration.same_risch_atom(Symbolics.unwrap(p), Symbolics.unwrap(labelled_array))
+
         calibrated_idx(n) = SymbolicUtils.setmetadata(
             SymbolicUtils.term(CalibratedRead(), Symbolics.unwrap(reading); type = Float64), Calibration, n
         )
@@ -409,6 +439,30 @@ end
             SymbolicUtils.term(getindex, Symbolics.unwrap(arr), calibrated_idx(1); type = Real),
             SymbolicUtils.term(getindex, Symbolics.unwrap(arr), calibrated_idx(2); type = Real),
         )
+    end
+
+    @testset "Custom code generation reading array annotations" begin
+        @variables arr[1:2] sensor(..)[1:2]
+        p = arr[1]
+        tagged(n) = Num(
+            SymbolicUtils.setmetadata(
+                SymbolicUtils.term(getindex, Symbolics.unwrap(arr), 1; type = SymbolicUtils.symtype(Symbolics.unwrap(p))),
+                Calibration, n
+            )
+        )
+        eval_tagged(g) = Symbolics.build_function(g, arr, sensor; expression = Val(false))([0.25, 1.0], z -> [z, 0.0])
+        t1, t2 = sensor(tagged_read(tagged(1)))[1], sensor(tagged_read(tagged(2)))[1]
+        g = inv(1 + t1^2)
+        @test eval_tagged(t1) == 1.0
+        @test eval_tagged(t2) == 2.0
+        @test eval_tagged(g) == 0.5
+        @test !SymbolicIntegration.same_risch_atom(Symbolics.unwrap(t1), Symbolics.unwrap(t2))
+        @test_throws SymbolicIntegration.NotImplementedError integrate(g, t2, strict)
+        uneval = Symbolics.unwrap(integrate(g, t2, relaxed))
+        @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(g), Symbolics.unwrap(t2)))
+        for method in (strict, relaxed)
+            @test isequal(integrate(g, t1, method), atan(t1))
+        end
     end
 
     @testset "Callback log-exp rewrite identity" begin

@@ -400,7 +400,9 @@ while leaving discontinuous operations such as `floor` and scaled-log powers suc
 `exp(2 * log(t))` opaque. For example, `log(exp(t))` can collapse for `t::Float64`
 on its usual real domain. Non-symbol integration coordinates stay opaque, external
 `SymbolicUtils.Operator` terms in coordinates are matched by identity, and inert
-annotations on direct built-in `getindex` reads of bare array symbols are ignored.
+annotations on a direct built-in `getindex` read of a bare array symbol, or on that
+array symbol, are ignored. Annotations nested inside other operations, including
+custom functions whose code generation can inspect them, must match.
 
 The Risch method, following Bronstein's book, does not handle:
 
