@@ -52,13 +52,12 @@ using SymbolicUtils: term
     end
 end
 
-@testset "[Risch] Symbolic parameters use the existing fallback" begin
-    # Issue #240 tracks integrating these expressions as coefficients of x.
+@testset "[Risch] Symbolic parameters stay outside the numeric shortcut" begin
     @variables x a
     @testset "$f" for f in (a, 2a, sin(a) + a^2)
-        unevaluated = SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x))
-        F = integrate(f, x, RischMethod(catch_errors = true))
-        @test isequal(Symbolics.unwrap(F), unevaluated)
-        @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        @test SymbolicIntegration._risch_numeric_constant(Symbolics.unwrap(f)) === nothing
+        for catch_errors in (true, false)
+            @test isequal(integrate(f, x, RischMethod(; catch_errors)), f * x)
+        end
     end
 end
