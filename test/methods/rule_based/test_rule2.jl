@@ -1,8 +1,17 @@
 using Test
+import Libdl
 import SymbolicIntegration
 using SpecialFunctions
 using Symbolics
 using SymbolicIntegration: eq
+using SymbolicUtils: arguments, iscall, operation
+
+module CustomBranchLogOps
+    import Symbolics
+
+    branch_log(t) = t + 7
+    Symbolics.@register_symbolic branch_log(t)
+end
 
 
 @testset "General" begin
@@ -205,4 +214,360 @@ end
     RepeatedSlotCounter[] = 0
     @test SymbolicIntegration.rule3(rule, (2 + 3x)^(3 // 2) * (4 - 6x)^(5 // 2), x) === nothing
     @test RepeatedSlotCounter[] == 0
+end
+
+@testset "Quadratic reciprocal antiderivative across real poles" begin
+    @variables x
+    @test isequal(
+        Symbolics.expand_derivatives(Differential(x)(SymbolicIntegration.real_atanh(x))),
+        1 / (1 - x^2)
+    )
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    antiderivative(g, method) = Symbolics.build_function(
+        isnothing(method) ? SymbolicIntegration.integrate(g, x) :
+            SymbolicIntegration.integrate(g, x, method),
+        x; expression = Val(false)
+    )
+    integrand(t) = 1 / ((t + 1)^2 * (t - 1)^2)
+    h = 1.0e-6
+    for method in methods
+        f = antiderivative(integrand(x), method)
+        for t in (-1.3, 0.6, 1.25, 0.2 + 0.3im, 1.0im)
+            @test isfinite(f(t))
+            t isa Real && @test f(t) isa Real
+            @test (f(t + h) - f(t - h)) / (2h) ≈ integrand(t) rtol = 1.0e-8
+            t isa Complex &&
+                @test (f(t + h * im) - f(t - h * im)) / (2h * im) ≈ integrand(t) rtol = 1.0e-8
+        end
+
+        g = antiderivative(1 / (1 - x^2), method)
+        for t in (1.0f-6, 1.0f-8)
+            @test g(t) - g(-t) ≈ 2t rtol = 4 * eps(Float32)
+        end
+    end
+end
+
+@testset "atanh rules apply to real_atanh" begin
+    @variables x u1(x) u2(x) u3(x) u4(x)
+    D = Differential(x)
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t, dt) = (f(t + dt) - f(t - dt)) / (2dt)
+    keeps_branches(r) = !occursin(r"\batanh\(", string(r))
+
+    quadratic = 1 / (1 - x^2)
+    both_sides = (-1.7, -0.4, 0.3, 1.25)
+    positive = (0.3, 0.6, 1.25, 1.7)
+    complex_points = (0.2 + 0.25im, 1.5 + 0.75im)
+    first_primitive(g, method) = integral(g, method)
+    F(u) = SymbolicIntegration.real_atanh(u)
+
+    # (first integrand, second integrand built from the first primitive, real points)
+    elementary = [
+        (quadratic, g -> g, both_sides),
+        (1 / (x^2 - 1), g -> g, both_sides),
+        (1 / (4 - 9x^2), g -> g, both_sides),
+        (1 / (2 - 3x^2), g -> g, both_sides),
+        (1 / ((x + 1)^2 * (x - 1)^2), g -> g, both_sides),
+        (1 / (1 - x^2)^3, g -> g, both_sides),
+        (quadratic, g -> x * g, both_sides),
+        (1 / (4 - 9x^2), g -> x^2 * g, both_sides),
+        (quadratic, g -> (1 + x) * g, both_sides),
+        (quadratic, g -> (2 + 3x)^2 * g, both_sides),
+        (quadratic, g -> g / x^2, both_sides),
+        (quadratic, g -> g / x^3, both_sides),
+        (quadratic, g -> sqrt(x) * g, positive),
+        (quadratic, g -> g / sqrt(x), positive),
+        (quadratic, g -> 1 + 2g, both_sides),
+        (quadratic, _ -> F(-x / 2), (-2.5, -0.4, 0.3, 3.0)),
+        (quadratic, _ -> F(x^2), both_sides),
+        (quadratic, _ -> x^3 * F(x^2), both_sides),
+        (quadratic, _ -> F(1 / x), both_sides),
+        (quadratic, _ -> F(sqrt(x)), positive),
+    ]
+    @testset "second integral $i" for (i, (g, outer, points)) in enumerate(elementary)
+        for method in methods
+            integrand = outer(first_primitive(g, method))
+            second = integral(integrand, method)
+            @test keeps_branches(second)
+            # A second primitive that would gain a plain logarithm from a
+            # recursive integral stays held instead of losing part of the
+            # real domain of its integrand.
+            if isequal(second, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(second)
+                continue
+            end
+            @test !SymbolicIntegration.contains_int(second)
+            f = compiled(integrand)
+            df = compiled(Symbolics.expand_derivatives(D(second)))
+            for t in points
+                @test df(t) ≈ f(t) rtol = 1.0e-8
+            end
+            P = compiled(second)
+            for t in points
+                @test isfinite(P(t))
+                @test chord(P, t, 1.0e-6) ≈ f(t) rtol = 1.0e-7
+            end
+            for z in complex_points
+                @test chord(P, z, 1.0e-6) ≈ f(z) rtol = 1.0e-7
+                @test chord(P, z, 1.0e-6im) ≈ f(z) rtol = 1.0e-7
+            end
+        end
+    end
+
+    # polylogarithm results have no registered derivative or complex method
+    polylog = [
+        (g -> g / x, both_sides),
+        (g -> g / (1 + x), (-0.4, 0.3, 1.25, 1.7)),
+        (g -> g / (1 - x), (-1.7, -1.25, -0.4, 0.3)),
+        (_ -> F(x^2) / x, both_sides),
+    ]
+    @testset "polylogarithm integral $i" for (i, (outer, points)) in enumerate(polylog)
+        for method in methods
+            integrand = outer(first_primitive(quadratic, method))
+            second = integral(integrand, method)
+            @test keeps_branches(second)
+            if isequal(second, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(second)
+                continue
+            end
+            @test !SymbolicIntegration.contains_int(second)
+            f, P = compiled(integrand), compiled(second)
+            for t in points
+                @test isfinite(P(t))
+                @test chord(P, t, 1.0e-6) ≈ f(t) rtol = 1.0e-7
+            end
+        end
+    end
+
+    # integration by parts of these powers leaves an integral for the caller
+    function derivative_through_integrals(r)
+        found = []
+        collect_integrals(e) = iscall(e) && (
+            operation(e) === SymbolicIntegration.∫ ? push!(found, e) :
+                foreach(collect_integrals, arguments(e))
+        )
+        collect_integrals(Symbolics.unwrap(r))
+        @test 0 < length(found) <= 4
+        names = [u1, u2, u3, u4][eachindex(found)]
+        d = Symbolics.expand_derivatives(
+            D(Symbolics.substitute(r, Dict(Num.(found) .=> names)))
+        )
+        return Symbolics.substitute(
+            d, Dict(D.(names) .=> [Num(arguments(e)[1]) for e in found])
+        )
+    end
+    powers = [
+        (g -> g^2, both_sides),
+        (g -> x * g^2, both_sides),
+        (g -> g^2 / x^2, both_sides),
+        (g -> g^3 / x^2, both_sides),
+        (g -> g^2 / (1 + x)^2, both_sides),
+        (g -> g^2 / (1 + x), (-0.4, 0.3, 1.25)),
+    ]
+    @testset "power $i" for (i, (outer, points)) in enumerate(powers)
+        method = SymbolicIntegration.RuleBasedMethod()
+        integrand = outer(first_primitive(quadratic, method))
+        partial = integral(integrand, method)
+        @test keeps_branches(partial)
+        @test !occursin("acoth", string(partial))
+        if isequal(partial, SymbolicIntegration.∫(integrand, x))
+            @test SymbolicIntegration.contains_int(partial)
+            continue
+        end
+        f = compiled(integrand)
+        df = compiled(derivative_through_integrals(partial))
+        for t in (points..., complex_points...)
+            @test df(t) ≈ f(t) rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "Second primitive of a quadratic reciprocal on the real line" begin
+    @variables x u1(x) u2(x) u3(x) u4(x)
+    D = Differential(x)
+    @test isequal(
+        Symbolics.expand_derivatives(D(SymbolicIntegration.branch_log(x))),
+        1 / x
+    )
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t) = (f(t + 1.0e-6) - f(t - 1.0e-6)) / 2.0e-6
+    for method in methods, g in (1 / (1 - x^2), 1 / (4 - 9x^2))
+        first = integral(g, method)
+        second = integral(first, method)
+        @test !SymbolicIntegration.contains_int(second)
+        F, P = compiled(first), compiled(second)
+        for t in (-1.7, -0.4, 0.3, 0.5, 1.25)
+            @test isfinite(P(t)) && P(t) isa Real
+            @test chord(P, t) ≈ F(t) rtol = 1.0e-7
+        end
+    end
+    for method in methods
+        first = SymbolicIntegration.real_atanh(1 / x)
+        second = integral(first, method)
+        @test !SymbolicIntegration.contains_int(second)
+        F, P = compiled(first), compiled(second)
+        for t in (-1.7, -0.4, 0.3, 1.25)
+            @test isfinite(P(t)) && P(t) isa Real
+            @test chord(P, t) ≈ F(t) rtol = 1.0e-7
+        end
+    end
+
+    function derivative_through_integrals(r)
+        found = []
+        collect_integrals(e) = iscall(e) && (
+            operation(e) === SymbolicIntegration.∫ ? push!(found, e) :
+                foreach(collect_integrals, arguments(e))
+        )
+        collect_integrals(Symbolics.unwrap(r))
+        names = [u1, u2, u3, u4][eachindex(found)]
+        d = Symbolics.expand_derivatives(
+            D(Symbolics.substitute(r, Dict(Num.(found) .=> names)))
+        )
+        return Symbolics.substitute(
+            d, Dict(D.(names) .=> [Num(arguments(e)[1]) for e in found])
+        )
+    end
+    method = SymbolicIntegration.RuleBasedMethod()
+    for (integrand, t) in [
+            (SymbolicIntegration.real_atanh(1 / x)^2, 0.5),
+            (SymbolicIntegration.real_atanh(x^2)^2, 1.5),
+        ]
+        result = SymbolicIntegration.integrate(integrand, x, method)
+        @test !occursin("acoth", string(result))
+        if isequal(result, SymbolicIntegration.∫(integrand, x))
+            @test SymbolicIntegration.contains_int(result)
+        else
+            f = compiled(integrand)
+            df = compiled(derivative_through_integrals(result))
+            @test isfinite(df(t))
+            @test df(t) ≈ f(t) rtol = 1.0e-8
+        end
+    end
+end
+
+@testset "Real-branch primitives with recursive logarithms stay held" begin
+    @variables x
+    methods = (nothing, SymbolicIntegration.RuleBasedMethod())
+    integral(f, method) = isnothing(method) ? SymbolicIntegration.integrate(f, x) :
+        SymbolicIntegration.integrate(f, x, method)
+    compiled(f) = Symbolics.build_function(f, x; expression = Val(false))
+    chord(f, t) = (f(t + 1.0e-6) - f(t - 1.0e-6)) / 2.0e-6
+    for method in methods
+        cubic_first = integral(3x^2 / (1 - x^6), method)
+        @test !SymbolicIntegration.contains_int(cubic_first)
+        for (integrand, t) in [
+                (cubic_first, 1.25),
+                (integral(1 / (1 - x^2), method) / (1 + x), -1.25),
+            ]
+            result = integral(integrand, method)
+            if isequal(result, SymbolicIntegration.∫(integrand, x))
+                @test SymbolicIntegration.contains_int(result)
+            else
+                f, P = compiled(integrand), compiled(result)
+                @test isfinite(P(t))
+                @test chord(P, t) ≈ f(t) rtol = 1.0e-7
+            end
+        end
+    end
+end
+
+@testset "C code for the quadratic primitive compiles" begin
+    @variables x
+    method = SymbolicIntegration.RuleBasedMethod()
+    first = SymbolicIntegration.integrate(1 / (1 - x^2), x, method)
+    second = SymbolicIntegration.integrate(first, x, method)
+    if isdefined(Symbolics, :c_safe_function_renames)
+        renames = getglobal(Symbolics, :c_safe_function_renames)
+        @test !haskey(renames, :real_atanh)
+        @test !haskey(renames, :branch_log)
+    end
+    function compile_and_call(csrc, points)
+        cc = Sys.which("gcc")
+        (Sys.islinux() && cc !== nothing) || return nothing
+        values = Float64[]
+        mktempdir() do dir
+            cfile = joinpath(dir, "generated.c")
+            lib = joinpath(dir, "generated.so")
+            write(cfile, csrc)
+            cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
+            @test success(cmd)
+            isfile(lib) || return
+            handle = Libdl.dlopen(lib)
+            for t in points
+                du, rhs = zeros(1), [t]
+                ccall(
+                    Libdl.dlsym(handle, :diffeqf), Cvoid,
+                    (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
+                )
+                push!(values, du[1])
+            end
+            Libdl.dlclose(handle)
+        end
+        return values
+    end
+    points = (-1.25, 0.5, 1.25)
+    for expr in (first, second)
+        csrc = Symbolics.build_function(
+            [expr], [x]; target = Symbolics.CTarget(), expression = Val{true}
+        )
+        @test !occursin("real_atanh", csrc)
+        @test !occursin("branch_log", csrc)
+        values = compile_and_call(csrc, points)
+        if values !== nothing
+            expected = [
+                expr === first ? SymbolicIntegration.real_atanh(t) :
+                    t * SymbolicIntegration.real_atanh(t) + log(abs(1 - t^2)) / 2
+                    for t in points
+            ]
+            @test values ≈ expected rtol = 1.0e-12
+        end
+    end
+
+    # An unrelated operation named `branch_log` keeps its own identity in C.
+    custom = CustomBranchLogOps.branch_log(x)
+    csrc = Symbolics.build_function(
+        [custom], [x]; target = Symbolics.CTarget(), expression = Val{true}
+    )
+    @test occursin("branch_log(RHS1[0])", csrc)
+    @test !occursin("= log(", csrc)
+    with_helper = replace(
+        csrc, "#include <math.h>" =>
+            "#include <math.h>\nstatic double branch_log(double v) { return v + 7; }"
+    )
+    values = compile_and_call(with_helper, (0.5,))
+    values === nothing || @test values ≈ [7.5] rtol = 1.0e-12
+end
+
+@testset "Quadratic reciprocals across discriminant cases" begin
+    @variables x
+    cases = (
+        ((1, 0, -1), (-2.0, -0.5, 0.5, 2.0)),
+        ((1, 0, 1), (-2.0, -0.5, 0.5, 2.0)),
+        ((0, 0, 1), (-2.0, -0.5, 0.5, 2.0)),
+        ((-3, 2, 1), (-4.0, -1.0, 0.0, 2.0)),
+        ((2, 2, 1), (-3.0, -1.0, 0.0, 2.0)),
+        ((1, 2, 1), (-3.0, -1.5, -0.5, 2.0)),
+        ((0, 1, 1), (-2.0, -0.5, 0.5, 2.0)),
+    )
+    for ((a, b, c), points) in cases, method in (nothing, RuleBasedMethod())
+        g(t) = 1 / (a + b * t + c * t^2)
+        integral = isnothing(method) ? integrate(g(x), x) : integrate(g(x), x, method)
+        f = Symbolics.build_function(integral, x; expression = Val(false))
+        h = 1.0e-6
+        for t in points
+            @test isfinite(f(t))
+            @test (f(t + h) - f(t - h)) / (2h) ≈ g(t) rtol = 1.0e-7 atol = 1.0e-9
+        end
+        z = 0.2 + 0.3im
+        for direction in (1, im)
+            @test (f(z + h * direction) - f(z - h * direction)) / (2h * direction) ≈
+                g(z) rtol = 1.0e-7 atol = 1.0e-9
+        end
+    end
 end
