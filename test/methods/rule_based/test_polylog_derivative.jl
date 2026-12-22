@@ -468,3 +468,167 @@ end
         end
     end
 end
+
+@testset "BigFloat precision isolation and multi-precision inputs" begin
+    using ForwardDiff
+    @variables x a k
+    method = RuleBasedMethod()
+
+    function euler_reference_prec(prim_order, t, a_val, rate, weighted, ref_prec = 768)
+        return setprecision(BigFloat, ref_prec) do
+            m = prim_order - 1
+            tb = BigFloat(t; precision = ref_prec)
+            ab = BigFloat(a_val; precision = ref_prec)
+            rb = BigFloat(rate; precision = ref_prec)
+            scale = inv(ab)
+            u = weighted ? -rb * tb : rb * tb
+            v = abs(u)
+            s = zero(BigFloat)
+            maxk = max(5000, ceil(Int, 1200 / Float64(v)))
+            tol = eps(BigFloat)
+            if m == 0
+                for j in 1:maxk
+                    term = v * exp(-j * v)
+                    s += term
+                    if j > 1 && j * v > 4 && abs(term) <= tol * max(abs(s), floatmin(BigFloat))
+                        break
+                    end
+                end
+                bp = u > 0 ? s : v + s
+                return scale * bp / rb
+            end
+            for j in 1:maxk
+                jb = BigFloat(j)
+                term = jb^(m - 1) * (jb * v - m) * exp(-jb * v)
+                s += term
+                if j > 1 && j * v > m + 2 && abs(term) <= tol * max(abs(s), floatmin(BigFloat))
+                    break
+                end
+            end
+            isodd(m) && (s = -s)
+            bp = if u > 0
+                s
+            elseif m == 1
+                -one(BigFloat) - s
+            else
+                isodd(m) ? -s : s
+            end
+            weighted && isodd(m) && (bp = -bp)
+            return scale * rb^(m - 1) * bp
+        end
+    end
+
+    function relerr_768(val, ref)
+        return setprecision(BigFloat, 768) do
+            val_768 = BigFloat(val; precision = 768)
+            ref_768 = BigFloat(ref; precision = 768)
+            return Float64(abs(val_768 - ref_768) / abs(ref_768))
+        end
+    end
+
+    start_prec = precision(BigFloat(1))
+    warm = SymbolicIntegration.euler_bernoulli_derivative(16, 1.02)
+    @test warm ≈ 5.223677752808022 rtol = 1.0e-12
+    @test precision(BigFloat(1)) == start_prec
+
+    if Threads.nthreads() >= 2
+        started = Threads.Event()
+        stop = Threads.Atomic{Bool}(false)
+        seen = Set{Int}()
+        t1 = Threads.@spawn begin
+            wait(started)
+            for _ in 1:5000
+                SymbolicIntegration.euler_bernoulli_derivative(16, 1.02)
+            end
+            for p in (128, 512)
+                SymbolicIntegration.euler_bernoulli_derivative(4, BigFloat("0.75"; precision = p))
+                SymbolicIntegration.euler_bernoulli_derivative(4, BigFloat("1.5"; precision = p))
+            end
+            stop[] = true
+        end
+        t2 = Threads.@spawn begin
+            push!(seen, precision(BigFloat(1)))
+            notify(started)
+            while !stop[]
+                push!(seen, precision(BigFloat(1)))
+            end
+        end
+        wait(t1)
+        wait(t2)
+        @test precision(BigFloat(1)) == start_prec
+        @test seen == Set([start_prec])
+
+        ref128 = euler_reference_prec(5, "1.5", 1, 1, false)
+        ref512 = euler_reference_prec(5, "-1.5", 1, 1, false)
+        r_a = Threads.@spawn SymbolicIntegration.euler_bernoulli_derivative(4, BigFloat("1.5"; precision = 128))
+        r_b = Threads.@spawn SymbolicIntegration.euler_bernoulli_derivative(4, BigFloat("-1.5"; precision = 512))
+        r_c = Threads.@spawn SymbolicIntegration.euler_bernoulli_derivative(16, 1.02)
+        res_a, res_b, res_c = fetch(r_a), fetch(r_b), fetch(r_c)
+        @test precision(res_a) == 128
+        @test relerr_768(res_a, ref128) < 2.0^(-112)
+        @test precision(res_b) == 512
+        @test relerr_768(res_b, ref512) < 2.0^(-496)
+        @test res_c ≈ 5.223677752808022 rtol = 1.0e-12
+        @test precision(BigFloat(1)) == start_prec
+    end
+
+    F_plain = integrate(x / (exp(x) - 1), x, method)
+    D4 = F_plain
+    for _ in 1:4
+        D4 = Symbolics.derivative(D4, x)
+    end
+    d4F = Symbolics.build_function(D4, x; expression = Val(false))
+
+    for ambient in (256, 128)
+        setprecision(BigFloat, ambient) do
+            for p in (128, 256, 512)
+                for ts in ("0.75", "1.5", "10.0")
+                    val = d4F(BigFloat(ts; precision = p))
+                    @test precision(val) == p
+                    @test precision(BigFloat) == ambient
+                    ref = euler_reference_prec(4, ts, 1, 1, false)
+                    @test relerr_768(val, ref) < 2.0^(-(p - 16))
+                end
+                for ts in ("-1.5", "-0.75", "0.75", "1.5")
+                    val = SymbolicIntegration.euler_bernoulli_derivative(4, BigFloat(ts; precision = p))
+                    @test precision(val) == p
+                    @test precision(BigFloat) == ambient
+                    ref = euler_reference_prec(5, ts, 1, 1, false)
+                    @test relerr_768(val, ref) < 2.0^(-(p - 16))
+                end
+            end
+        end
+    end
+
+    for weighted in (false, true)
+        x512 = BigFloat("0.25"; precision = 512)
+        val0 = SymbolicIntegration.removable_euler_integrand(x512, 2, weighted, 1, 3)
+        @test precision(val0) == 512
+        @test precision(BigFloat) == start_prec
+        ref0 = euler_reference_prec(1, "0.25", 3, 2, weighted)
+        @test relerr_768(val0, ref0) < 2.0^(-496)
+
+        val2 = SymbolicIntegration.removable_euler_integrand_derivative(2, x512, 2, weighted, 1, 3)
+        @test precision(val2) == 512
+        @test precision(BigFloat) == start_prec
+        ref2 = euler_reference_prec(3, "0.25", 3, 2, weighted)
+        @test relerr_768(val2, ref2) < 2.0^(-496)
+    end
+
+    D2 = Symbolics.derivative(Symbolics.derivative(F_plain, x), x)
+    d2F = Symbolics.build_function(D2, x; expression = Val(false))
+    dual_bf = d2F(ForwardDiff.Dual(BigFloat("0.2"; precision = 256), BigFloat("1.0"; precision = 256)))
+    @test isfinite(ForwardDiff.value(dual_bf))
+    @test isfinite(ForwardDiff.partials(dual_bf, 1))
+    @test precision(BigFloat) == start_prec
+
+    F_param = integrate(x / (a * exp(k * x) - a), x, method)
+    d2F_param = Symbolics.build_function(
+        Symbolics.derivative(Symbolics.derivative(F_param, x), x), x, a, k; expression = Val(false),
+    )
+    val760 = d2F_param(BigFloat(-1.0; precision = 256), BigFloat("1e-20"; precision = 256), 760)
+    @test precision(val760) == 256
+    @test precision(BigFloat) == start_prec
+    ref760 = euler_reference_prec(2, "-1.0", "1e-20", 760, false)
+    @test relerr_768(val760, ref760) < 2.0^(-240)
+end
