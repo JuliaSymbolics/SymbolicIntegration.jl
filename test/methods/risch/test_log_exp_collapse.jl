@@ -80,12 +80,15 @@ end
     end
 end
 
-@testset "[Risch] log/exp collapse inside derivative operators" begin
-    @variables x t u(t) cb(..)
-    operators = if isdefined(Symbolics, :NormalDerivative)
-        (Differential(t), Symbolics.NormalDerivative(Symbolics.DomainSets.UnitInterval()))
-    else
-        (Differential(t),)
+struct PureOperator <: SymbolicUtils.Operator end
+(op::PureOperator)(z::Num) = Num(SymbolicUtils.term(op, Symbolics.unwrap(z); type = Real))
+(::PureOperator)(z::Real) = z
+
+@testset "[Risch] log/exp collapse inside symbolic operators" begin
+    @variables x t u(t) cb(..) xs[1:2]
+    operators = (Differential(t), PureOperator())
+    if isdefined(Symbolics, :NormalDerivative)
+        operators = (operators..., Symbolics.NormalDerivative(Symbolics.DomainSets.UnitInterval()))
     end
     a = 1 + u^2
     @testset "$D" for D in operators
@@ -98,12 +101,16 @@ end
                 @test isequal(integrate(f, x, method), atan(x))
             end
         end
-        opaque = 1 / (1 + x^2) + D(cb(log(exp(t)))) - D(cb(t))
-        @test_throws SymbolicIntegration.NotImplementedError integrate(opaque, x, RischMethod(catch_errors = false))
-        @test isequal(
-            Symbolics.unwrap(integrate(opaque, x, RischMethod())),
-            SymbolicIntegration.∫(Symbolics.unwrap(opaque), Symbolics.unwrap(x)),
-        )
+        for (opaque, v) in (
+                (1 / (1 + x^2) + D(cb(log(exp(t)))) - D(cb(t)), x),
+                (1 / (1 + xs[1]^2) + D(log(exp(u))) - D(u), xs[1]),
+            )
+            @test_throws SymbolicIntegration.NotImplementedError integrate(opaque, v, RischMethod(catch_errors = false))
+            @test isequal(
+                Symbolics.unwrap(integrate(opaque, v, RischMethod())),
+                SymbolicIntegration.∫(Symbolics.unwrap(opaque), Symbolics.unwrap(v)),
+            )
+        end
     end
 end
 

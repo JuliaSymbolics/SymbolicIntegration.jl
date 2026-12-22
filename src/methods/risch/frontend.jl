@@ -493,9 +493,6 @@ function has_distinct_risch_atom(node, x, seen::IdDict{Any, Nothing} = IdDict{An
     return false
 end
 
-is_risch_derivative(op) = op isa Symbolics.Differential ||
-    (isdefined(Symbolics, :NormalDerivative) && op isa Symbolics.NormalDerivative)
-
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
 function contains_fractional_power(node)
@@ -2035,7 +2032,7 @@ function integrate_risch(
             throw(NotImplementedError("integrand contains a callback atom distinct from the integration variable $x"))
         walk_options = (;
             filter = node -> !is_opaque_risch_atom(node) ||
-                (scalar_x && iscall(node) && is_risch_derivative(operation(node))),
+                (scalar_x && iscall(node) && operation(node) isa SymbolicUtils.Operator),
             maketerm = preserve_fractional_power_term,
         )
         exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; walk_options...)(f)
