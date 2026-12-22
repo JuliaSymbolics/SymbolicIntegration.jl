@@ -201,23 +201,26 @@ and `1/(a*(x+b)^2)` integrates to `-1/(a*(x+b))`. A term that needs a new
 denominator, such as the double pole in `x^3 + 1/(a*(x+b)^2)`, is unsupported.
 
 Two simple poles use one scaled pair of logarithms, `scaled_pole_logs(n1, d1,
-u1, n2, d2, u2)`, for `n1/d1*log(abs(u1)) + n2/d2*log(abs(u2))`. Each residue
-is passed as a numerator and the written divisor of its pole. The helper
-divides them, takes the logarithms and adds them in the next wider
-floating-point type, `Float32` for `Float16` and `Float64` for `Float32`, and
-returns the working type. A result representable in native `Float16` stays
-finite when the numerators, divisors and pole arguments are themselves
-representable: `512/(a*(x/16 + b)) + 512/(a*(x/16 + c))` at `a = 1/16`,
-`b = 2`, `c = 1/2` has residues `8192/a` above `floatmax(Float16)` and
-primitive zero. `Float64` has no wider type and `BigFloat` keeps its own
-precision. Differentiation uses each pole's written divisor. Rational pole and
-exponential quotient logarithms retain the written denominator. Tangent
-primitives can contain trigonometric logarithms.
+u1, n2, d2, u2)`, for `n1/d1*log(abs(u1)) + n2/d2*log(abs(u2))`. The returned
+symbolic expression stores the written numerators, divisors and pole arguments
+unevaluated in a `ScaledPoleLogs` evaluator. For `Float16` and `Float32` calls
+with finite rational or floating-point arguments, it evaluates those written
+trees with exact rational arithmetic and adaptive ball arithmetic (without
+changing global precision), keeping results that are representable in the
+working type finite even when intermediate sums, products, powers or residues
+overflow, underflow or cancel—for example,
+`512/(a*(x/16 + b)) + 512/(a*(x/16 + c))` at `a = 1/16`, `b = 2`, `c = 1/2`,
+`1/(a*(x+b)) - 1/(a*(x+c))` at `(65504, 1/16, 32752, 16376)`, and
+`1/(a^2*(x+b)) - 1/(a^2*(x+c))` at `(0, 256, 2, 0.5)`. `Float64`, `BigFloat`,
+complex and generic scalar or automatic-differentiation calls evaluate the
+written trees in their own working type. Differentiation uses each pole's
+written divisor. Rational pole and exponential quotient logarithms retain the
+written denominator. Tangent primitives can contain trigonometric logarithms.
 
 ```julia
 @variables x a b
 integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
-integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # scaled_pole_logs(1, 1, a + x, 1, 1, b + x)
+integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # ScaledPoleLogs(1, 1, a + x, 1, 1, b + x)(a, b, x)
 integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
 integrate(1 / (x + a / b)^2, x, RischMethod())            # -1 / (x + a / b)
 integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0

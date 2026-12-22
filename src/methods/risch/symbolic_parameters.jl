@@ -1,20 +1,357 @@
 const PARAMETERIZED_RISCH_FUNCTIONS = (exp, tan)
 
-# The residue of each pole is passed as a numerator and a divisor so that their
-# quotient, the logarithms and their sum are all evaluated in a wider type.
-function scaled_pole_logs(n1::Number, d1::Number, u1::Number, n2::Number, d2::Number, u2::Number)
-    inexact = filter(v -> !(v isa Union{Integer, Rational}), (n1, d1, u1, n2, d2, u2))
-    T = isempty(inexact) ? Float64 : promote_type(map(v -> typeof(float(v)), inexact)...)
-    W = T === Float16 ? Float32 : T === Float32 ? Float64 : T
-    return T(W(n1) / W(d1) * log(abs(W(u1))) + W(n2) / W(d2) * log(abs(W(u2))))
+# Keeps the written numerators, divisors and pole arguments unevaluated so
+# narrow floating-point calls can avoid intermediate overflow and cancellation.
+struct ScaledPoleLogs{S, L} <: Function
+    variables::Vector{S}
+    n1::Any
+    d1::Any
+    u1::Any
+    n2::Any
+    d2::Any
+    u2::Any
 end
-@register_symbolic scaled_pole_logs(n1, d1, u1, n2, d2, u2)
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 1 log(abs(u1)) / d1
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 2 -n1 * log(abs(u1)) / d1^2
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 3 n1 / d1 * ifelse(signbit(u1), -1, 1) / abs(u1)
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 4 log(abs(u2)) / d2
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 5 -n2 * log(abs(u2)) / d2^2
-Symbolics.@register_derivative scaled_pole_logs(n1, d1, u1, n2, d2, u2) 6 n2 / d2 * ifelse(signbit(u2), -1, 1) / abs(u2)
+
+SymbolicUtils.promote_symtype(::ScaledPoleLogs, Ts...) = Real
+SymbolicUtils.promote_shape(::ScaledPoleLogs, ::SymbolicUtils.ShapeT...) = SymbolicUtils.ShapeVecT()
+function Base.show(io::IO, p::ScaledPoleLogs)
+    return print(io, "ScaledPoleLogs(", p.n1, ", ", p.d1, ", ", p.u1, ", ", p.n2, ", ", p.d2, ", ", p.u2, ")")
+end
+
+function Base.isequal(a::ScaledPoleLogs, b::ScaledPoleLogs)
+    return length(a.variables) == length(b.variables) &&
+        all(pair -> isequal(pair[1], pair[2]), zip(a.variables, b.variables)) &&
+        isequal(a.n1, b.n1) && isequal(a.d1, b.d1) && isequal(a.u1, b.u1) &&
+        isequal(a.n2, b.n2) && isequal(a.d2, b.d2) && isequal(a.u2, b.u2)
+end
+Base.:(==)(a::ScaledPoleLogs, b::ScaledPoleLogs) = isequal(a, b)
+
+function Base.hash(a::ScaledPoleLogs, h::UInt)
+    h = hash(:ScaledPoleLogs, h)
+    for v in a.variables
+        h = hash(v, h)
+    end
+    return hash((a.n1, a.d1, a.u1, a.n2, a.d2, a.u2), h)
+end
+
+is_symbolic_pole_arg(a) = a isa Union{Num, SymbolicUtils.BasicSymbolic}
+
+const POLE_BIT_INTEGER = Union{
+    Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+
+inexact_scalar_type(::Type{<:Union{POLE_BIT_INTEGER, Rational{<:POLE_BIT_INTEGER}}}) = Union{}
+inexact_scalar_type(::Type{BigInt}) = BigFloat
+inexact_scalar_type(::Type{Rational{BigInt}}) = BigFloat
+inexact_scalar_type(::Type{<:AbstractIrrational}) = Float64
+inexact_scalar_type(::Type{T}) where {T <: AbstractFloat} = T
+function inexact_scalar_type(::Type{Complex{T}}) where {T}
+    R = inexact_scalar_type(T)
+    return Complex{R === Union{} ? Float64 : R}
+end
+inexact_scalar_type(::Type{T}) where {T} = T
+
+pole_result_type(::Type{L}) where {L} = L === Union{} ? Float64 : L
+function pole_result_type(::Type{L}, ::Type{A}, rest::Type...) where {L, A}
+    return pole_result_type(promote_type(L, inexact_scalar_type(A)), rest...)
+end
+
+function literal_float_type(expr)
+    expr = unwrap_const(expr)
+    if iscall(expr)
+        T = Union{}
+        for a in arguments(expr)
+            T = promote_type(T, literal_float_type(a))
+        end
+        return T
+    elseif SymbolicUtils.issym(expr) || expr isa Integer || expr isa Rational
+        return Union{}
+    elseif expr isa Number
+        return inexact_scalar_type(typeof(expr))
+    end
+    return Union{}
+end
+
+to_qq(v::Integer) = Nemo.QQ(v)
+to_qq(v::Rational) = Nemo.QQ(numerator(v), denominator(v))
+function to_qq(v::Union{Float16, Float32, Float64})
+    isfinite(v) || return nothing
+    r = Rational{BigInt}(v)
+    return Nemo.QQ(numerator(r), denominator(r))
+end
+to_qq(::Any) = nothing
+
+function eval_qq_expr(expr, vars, vals)
+    expr = unwrap_const(expr)
+    if SymbolicUtils.issym(expr)
+        idx = findfirst(isequal(expr), vars)
+        idx === nothing && return nothing
+        return vals[idx]
+    end
+    iscall(expr) || return to_qq(expr)
+    op, as = operation(expr), arguments(expr)
+    if op === (^)
+        length(as) == 2 || return nothing
+        base = eval_qq_expr(as[1], vars, vals)
+        n = unwrap_const(as[2])
+        (base === nothing || !(n isa Integer)) && return nothing
+        n == 0 && return one(Nemo.QQ)
+        n < 0 && iszero(base) && return nothing
+        return base^Int(n)
+    elseif op === (+)
+        acc = zero(Nemo.QQ)
+        for a in as
+            v = eval_qq_expr(a, vars, vals)
+            v === nothing && return nothing
+            acc += v
+        end
+        return acc
+    elseif op === (-)
+        length(as) == 1 && (v = eval_qq_expr(as[1], vars, vals); return v === nothing ? nothing : -v)
+        length(as) == 2 || return nothing
+        v1 = eval_qq_expr(as[1], vars, vals)
+        v2 = eval_qq_expr(as[2], vars, vals)
+        return (v1 === nothing || v2 === nothing) ? nothing : v1 - v2
+    elseif op === (*)
+        acc = one(Nemo.QQ)
+        for a in as
+            v = eval_qq_expr(a, vars, vals)
+            v === nothing && return nothing
+            acc *= v
+        end
+        return acc
+    elseif op === (/)
+        length(as) == 2 || return nothing
+        num = eval_qq_expr(as[1], vars, vals)
+        den = eval_qq_expr(as[2], vars, vals)
+        (num === nothing || den === nothing || iszero(den)) && return nothing
+        return num / den
+    end
+    return nothing
+end
+
+function exact_iroot(n::BigInt, k::Int)
+    k == 1 && return n
+    lo = BigInt(1) << max(0, (ndigits(n; base = 2) - 1) ÷ k)
+    hi = BigInt(1) << cld(ndigits(n; base = 2), k)
+    while lo <= hi
+        mid = (lo + hi) >> 1
+        p = mid^k
+        if p == n
+            return mid
+        elseif p < n
+            lo = mid + 1
+        else
+            hi = mid - 1
+        end
+    end
+    return nothing
+end
+
+function same_rational_power(x::BigInt, e1::BigInt, y::BigInt, e2::BigInt)
+    if isone(x) || isone(y)
+        return isone(x) && isone(y)
+    end
+    e2 <= ndigits(x; base = 2) - 1 || return false
+    e1 <= ndigits(y; base = 2) - 1 || return false
+    g = exact_iroot(x, Int(e2))
+    return g !== nothing && g^Int(e1) == y
+end
+
+function is_exact_zero_pole_logs(r1, v1, r2, v2)
+    iszero(r1) && return iszero(r2) || isone(v2)
+    iszero(r2) && return isone(v1)
+    isone(v1) && return isone(v2)
+    isone(v2) && return false
+    q = r1 / (-r2)
+    a1, b1 = BigInt(numerator(v1)), BigInt(denominator(v1))
+    a2, b2 = BigInt(numerator(v2)), BigInt(denominator(v2))
+    if q < 0
+        a2, b2 = b2, a2
+        q = -q
+    end
+    e1, e2 = BigInt(numerator(q)), BigInt(denominator(q))
+    return same_rational_power(a1, e1, a2, e2) && same_rational_power(b1, e1, b2, e2)
+end
+
+function pole_limit_term(n, d, u)
+    if iszero(d)
+        iszero(n) && return NaN
+        iszero(u) && return -Float64(sign(n)) * Inf
+        isone(abs(u)) && return NaN
+        return Float64(sign(n)) * (abs(u) > 1 ? Inf : -Inf)
+    elseif iszero(u)
+        iszero(n) && return NaN
+        return -Float64(sign(n) * sign(d)) * Inf
+    end
+    return 0.0
+end
+
+function eval_exact_pole_logs(::Type{T}, n1, d1, u1, n2, d2, u2) where {T <: Union{Float16, Float32}}
+    if iszero(d1) || iszero(d2) || iszero(u1) || iszero(u2)
+        return T(pole_limit_term(n1, d1, u1) + pole_limit_term(n2, d2, u2))
+    end
+    r1, r2 = n1 / d1, n2 / d2
+    v1, v2 = abs(u1), abs(u2)
+    is_exact_zero_pole_logs(r1, v1, r2, v2) && return zero(T)
+    bits = precision(T)
+    work_bits = max(64, bits + 48)
+    limit = 65536
+    max_bound = 2.0 * Float64(floatmax(T))
+    min_bound = Float64(nextfloat(zero(T))) / 4.0
+    while true
+        field = Nemo.ArbField(work_bits)
+        val = if r1 == -r2
+            q = v1 / v2
+            delta = q - 1
+            field(r1) * (abs(delta) <= 1 // 4 ? log1p(field(delta)) : log(field(q)))
+        elseif r1 == r2
+            q = v1 * v2
+            delta = q - 1
+            field(r1) * (abs(delta) <= 1 // 4 ? log1p(field(delta)) : log(field(q)))
+        else
+            field(r1) * log(field(v1)) + field(r2) * log(field(v2))
+        end
+        if isfinite(val)
+            if abs(val) > field(max_bound)
+                return Nemo.is_positive(val) ? T(Inf) : T(-Inf)
+            elseif abs(val) < field(min_bound)
+                return zero(T)
+            elseif Nemo.accuracy_bits(val) >= bits + 16
+                return T(Float64(val))
+            end
+        end
+        work_bits >= limit && return T(Float64(val))
+        work_bits = min(2 * work_bits, limit)
+    end
+    return
+end
+
+function eval_pole_generic_expr(expr, vars, vals, ::Type{T}) where {T}
+    expr = unwrap_const(expr)
+    if SymbolicUtils.issym(expr)
+        idx = findfirst(isequal(expr), vars)
+        return vals[idx]
+    end
+    if !iscall(expr)
+        if expr isa Union{BigInt, Rational{BigInt}} && isconcretetype(T) && !(real(T) <: BigFloat)
+            return convert(T, expr)
+        end
+        return expr
+    end
+    op, as = operation(expr), arguments(expr)
+    if op === (^)
+        base = eval_pole_generic_expr(as[1], vars, vals, T)
+        n = unwrap_const(as[2])
+        return n isa Integer ? base^Int(n) : base^eval_pole_generic_expr(as[2], vars, vals, T)
+    end
+    return op(map(a -> eval_pole_generic_expr(a, vars, vals, T), as)...)
+end
+
+function eval_pole_generic(p::ScaledPoleLogs, args, ::Type{T}) where {T}
+    vals = T === Float64 ? Float64.(args) : T === BigFloat ? BigFloat.(args) : args
+    n1 = eval_pole_generic_expr(p.n1, p.variables, vals, T)
+    d1 = eval_pole_generic_expr(p.d1, p.variables, vals, T)
+    u1 = eval_pole_generic_expr(p.u1, p.variables, vals, T)
+    n2 = eval_pole_generic_expr(p.n2, p.variables, vals, T)
+    d2 = eval_pole_generic_expr(p.d2, p.variables, vals, T)
+    u2 = eval_pole_generic_expr(p.u2, p.variables, vals, T)
+    res = n1 / d1 * log(abs(u1)) + n2 / d2 * log(abs(u2))
+    return isconcretetype(T) ? convert(T, res)::T : res
+end
+
+function (p::ScaledPoleLogs{S, L})(args...) where {S, L}
+    if any(is_symbolic_pole_arg, args)
+        t = SymbolicUtils.term(p, Symbolics.unwrap.(args)...; type = Real, shape = SymbolicUtils.ShapeVecT())
+        return any(a -> a isa Num, args) ? Num(t) : t
+    end
+    T = pole_result_type(L, map(typeof, args)...)
+    if T <: Union{Float16, Float32}
+        if all(a -> a isa Union{Integer, Rational, Float16, Float32, Float64} && isfinite(a), args)
+            qq_vals = map(to_qq, args)
+            qn1 = eval_qq_expr(p.n1, p.variables, qq_vals)
+            qd1 = eval_qq_expr(p.d1, p.variables, qq_vals)
+            qu1 = eval_qq_expr(p.u1, p.variables, qq_vals)
+            qn2 = eval_qq_expr(p.n2, p.variables, qq_vals)
+            qd2 = eval_qq_expr(p.d2, p.variables, qq_vals)
+            qu2 = eval_qq_expr(p.u2, p.variables, qq_vals)
+            if !(
+                    qn1 === nothing || qd1 === nothing || qu1 === nothing ||
+                        qn2 === nothing || qd2 === nothing || qu2 === nothing
+                )
+                return eval_exact_pole_logs(T, qn1, qd1, qu1, qn2, qd2, qu2)::T
+            end
+        end
+        return T(eval_pole_generic(p, args, Float64))::T
+    end
+    return eval_pole_generic(p, args, T)
+end
+
+function collect_pole_variables(exprs)
+    seen = Any[]
+    for expr in exprs
+        for v in Symbolics.get_variables(expr)
+            uv = unwrap_const(v)
+            any(isequal(uv), seen) || push!(seen, uv)
+        end
+    end
+    sort!(seen; by = string)
+    return identity.(seen)
+end
+
+function scaled_pole_logs(n1, d1, u1, n2, d2, u2)
+    raw = (n1, d1, u1, n2, d2, u2)
+    unwrapped = map(a -> unwrap_const(Symbolics.unwrap(a)), raw)
+    vars = collect_pole_variables(unwrapped)
+    if isempty(vars)
+        L = promote_type(map(literal_float_type, unwrapped)...)
+        T = pole_result_type(L)
+        if T <: Union{Float16, Float32} && all(a -> a isa Union{Integer, Rational, Float16, Float32, Float64} && isfinite(a), unwrapped)
+            qs = map(to_qq, unwrapped)
+            if all(!isnothing, qs)
+                return eval_exact_pole_logs(T, qs...)::T
+            end
+        end
+        a1, b1, c1, a2, b2, c2 = unwrapped
+        return a1 / b1 * log(abs(c1)) + a2 / b2 * log(abs(c2))
+    end
+    L = promote_type(map(literal_float_type, unwrapped)...)
+    op = ScaledPoleLogs{eltype(vars), L}(vars, unwrapped...)
+    t = SymbolicUtils.term(op, vars...; type = Real, shape = SymbolicUtils.ShapeVecT())
+    return any(a -> a isa Num, raw) ? Num(t) : t
+end
+
+function symbolic_pole_derivative(expr, v)
+    expr = unwrap_const(expr)
+    (SymbolicUtils.issym(expr) || iscall(expr)) || return 0
+    return Symbolics.expand_derivatives(Symbolics.Differential(v)(expr))
+end
+
+function pole_partial(n, d, u, v)
+    dn = symbolic_pole_derivative(n, v)
+    dd = symbolic_pole_derivative(d, v)
+    du = symbolic_pole_derivative(u, v)
+    acc = 0
+    if !isequal(unwrap_const(dn), 0)
+        acc = acc + dn * log(abs(u)) / d
+    end
+    if !isequal(unwrap_const(dd), 0)
+        acc = acc - n * dd * log(abs(u)) / d^2
+    end
+    if !isequal(unwrap_const(du), 0)
+        acc = acc + n / d * ifelse(signbit(u), -1, 1) / abs(u) * du
+    end
+    return acc
+end
+
+Symbolics.@register_derivative (p::ScaledPoleLogs)(args...) i begin
+    v = p.variables[i]
+    dexpr = pole_partial(p.n1, p.d1, p.u1, v) + pole_partial(p.n2, p.d2, p.u2, v)
+    if !all(pair -> isequal(pair[1], pair[2]), zip(p.variables, args))
+        dexpr = substitute(dexpr, Dict(p.variables .=> args); fold = Val(false))
+    end
+    return dexpr
+end
 
 # Node count with each power counted as repeated multiplication, which bounds all degrees.
 function within_size(f, budget)

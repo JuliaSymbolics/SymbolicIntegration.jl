@@ -927,3 +927,215 @@ end
         @test isequal(Symbolics.unwrap(unevaluated), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(v)))
     end
 end
+
+struct PoleTestScalar <: Real
+    val::Float64
+end
+Base.:+(x::PoleTestScalar, y::PoleTestScalar) = PoleTestScalar(x.val + y.val)
+Base.:-(x::PoleTestScalar, y::PoleTestScalar) = PoleTestScalar(x.val - y.val)
+Base.:*(x::PoleTestScalar, y::PoleTestScalar) = PoleTestScalar(x.val * y.val)
+Base.:/(x::PoleTestScalar, y::PoleTestScalar) = PoleTestScalar(x.val / y.val)
+Base.abs(x::PoleTestScalar) = PoleTestScalar(abs(x.val))
+Base.log(x::PoleTestScalar) = PoleTestScalar(log(x.val))
+Base.promote_rule(::Type{PoleTestScalar}, ::Type{<:Real}) = PoleTestScalar
+Base.convert(::Type{PoleTestScalar}, x::Real) = PoleTestScalar(Float64(x))
+Base.convert(::Type{PoleTestScalar}, x::PoleTestScalar) = x
+
+struct PoleTestDual <: Real
+    val::Float64
+    der::Float64
+end
+Base.:+(x::PoleTestDual, y::PoleTestDual) = PoleTestDual(x.val + y.val, x.der + y.der)
+Base.:-(x::PoleTestDual, y::PoleTestDual) = PoleTestDual(x.val - y.val, x.der - y.der)
+Base.:-(x::PoleTestDual) = PoleTestDual(-x.val, -x.der)
+Base.:*(x::PoleTestDual, y::PoleTestDual) = PoleTestDual(x.val * y.val, x.val * y.der + x.der * y.val)
+Base.:/(x::PoleTestDual, y::PoleTestDual) = PoleTestDual(x.val / y.val, (x.der * y.val - x.val * y.der) / y.val^2)
+Base.abs(x::PoleTestDual) = x.val < 0 ? -x : x
+Base.log(x::PoleTestDual) = PoleTestDual(log(x.val), x.der / x.val)
+Base.float(x::PoleTestDual) = x
+Base.promote_rule(::Type{PoleTestDual}, ::Type{<:Real}) = PoleTestDual
+Base.convert(::Type{PoleTestDual}, x::Real) = PoleTestDual(Float64(x), 0.0)
+Base.convert(::Type{PoleTestDual}, x::PoleTestDual) = x
+
+@testset "Risch two-pole intermediate overflow, cancellation and generic evaluation" begin
+    @variables x a b c y
+    key = Symbolics.unwrap.((x, a, b, c))
+    compiled(expr) = Symbolics.build_function(expr, x, a, b, c; expression = Val(false))
+    folded(expr, pt) = Symbolics.value(substitute(expr, Dict(x => pt[1], a => pt[2], b => pt[3], c => pt[4]); fold = Val(true)))
+    eval_dict(pt) = Dict(key .=> pt)
+
+    function check_exact_modes(f, pt, ref_fn; rtol = 0)
+        T = typeof(first(pt))
+        ref_big = setprecision(() -> ref_fn(BigFloat.(pt)...), BigFloat, 512)
+        expected = T(ref_big)
+        @test isfinite(expected)
+        for catch_errors in (false, true)
+            p = integrate(f, x, RischMethod(; catch_errors))
+            F = compiled(p)
+            v_comp = F(pt...)
+            v_fold = folded(p, pt)
+            v_eval = evaluate_in(T, p, eval_dict(pt))
+            for v in (v_comp, v_fold, v_eval)
+                @test v isa T
+                @test isfinite(v)
+                if rtol == 0
+                    @test v === expected
+                else
+                    @test isapprox(v, expected; rtol)
+                end
+            end
+        end
+        return
+    end
+
+    @testset "Repro A: affine sums overflow before paired log" begin
+        f = 1 / (a * (x + b)) - 1 / (a * (x + c))
+        pt = Float16.((65504, 1 / 16, 32752, 16376))
+        check_exact_modes(f, pt, (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av)
+    end
+
+    @testset "Repro B: divisor square overflows before paired log" begin
+        f = 1 / (a^2 * (x + b)) - 1 / (a^2 * (x + c))
+        pt = Float16.((0, 256, 2, 0.5))
+        check_exact_modes(f, pt, (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av^2)
+    end
+
+    @testset "numerator overflow, Float32-exceeding products, and conditioned cancellation" begin
+        f_num = b^4 / (a^4 * (x + c)) - b^4 / (a^4 * (x + 1))
+        check_exact_modes(
+            f_num,
+            Float16.((0, 65504, 65504, 2)),
+            (xv, av, bv, cv) -> (bv^4 / av^4) * log(abs((xv + cv) / (xv + 1))),
+        )
+
+        f_cancel = 1 / (c^4 * (x + b^4 / a^4)) - 1 / (c^4 * x)
+        check_exact_modes(
+            f_cancel,
+            Float16.((1, 65504, 1 / 16, 2.0^-20)),
+            (xv, av, bv, cv) -> log1p(bv^4 / (av^4 * xv)) / cv^4,
+        )
+
+        f_ratio = 1 / (2a * (x + b)) - 1 / (3a * (x + c))
+        for av in (Float16(1 / 16), Float16(256))
+            check_exact_modes(
+                f_ratio,
+                (Float16(0), av, Float16(4), Float16(8)),
+                (xv, av_, bv, cv) -> log(abs(xv + bv)) / (2av_) - log(abs(xv + cv)) / (3av_),
+            )
+        end
+
+        f_a = 1 / (a * (x + b)) - 1 / (a * (x + c))
+        check_exact_modes(
+            f_a,
+            Float32.((3.0f38, 1 / 16, 2.0f38, 1.0f38)),
+            (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av,
+        )
+        f_b = 1 / (a^2 * (x + b)) - 1 / (a^2 * (x + c))
+        check_exact_modes(
+            f_b,
+            Float32.((0, 1.0f20, 2, 0.5)),
+            (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av^2,
+        )
+    end
+
+    @testset "valid signed poles" begin
+        f_a = 1 / (a * (x + b)) - 1 / (a * (x + c))
+        check_exact_modes(
+            f_a,
+            Float16.((-65504, 1 / 16, -32752, -16376)),
+            (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av,
+        )
+
+        f_b = 1 / (a^2 * (x + b)) - 1 / (a^2 * (x + c))
+        check_exact_modes(
+            f_b,
+            Float16.((-1, 256, -1, 1.5)),
+            (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av^2,
+        )
+
+        pt_signed = Float16.((-3, 1 / 16, 1, 5))
+        check_exact_modes(
+            f_a,
+            pt_signed,
+            (xv, av, bv, cv) -> log(abs((xv + bv) / (xv + cv))) / av,
+        )
+        p_signed = integrate(f_a, x, RischMethod(catch_errors = false))
+        dF = compiled(expand_derivatives(Differential(x)(p_signed)))
+        direct = compiled(f_a)
+        @test dF(pt_signed...) === Float16(-16)
+        @test direct(pt_signed...) === Float16(-16)
+    end
+
+    @testset "generic types, AD, partial substitution, precision isolation and edge safety" begin
+        f_a = 1 / (a * (x + b)) - 1 / (a * (x + c))
+        p_a = integrate(f_a, x, RischMethod(catch_errors = false))
+        F = compiled(p_a)
+
+        # Global MPFR precision is untouched even under custom precision.
+        prev_prec = precision(BigFloat)
+        setprecision(BigFloat, 80) do
+            @test F(Float16.((65504, 1 / 16, 32752, 16376))...) === Float16(2.918)
+            @test precision(BigFloat) == 80
+            @test F(Float32.((3.0f38, 1 / 16, 2.0f38, 1.0f38))...) isa Float32
+            @test precision(BigFloat) == 80
+        end
+        @test precision(BigFloat) == prev_prec
+
+        # Generic numeric return types and accuracy.
+        v64 = F(1.0, 2.0, 3.0, 5.0)
+        @test v64 isa Float64
+        @test v64 ≈ log(4.0 / 6.0) / 2.0
+        v_int = F(1, 2, 3, 5)
+        @test v_int isa Float64
+        @test v_int ≈ log(4.0 / 6.0) / 2.0
+        v_rat = F(1 // 1, 2 // 1, 3 // 1, 5 // 1)
+        @test v_rat isa Float64
+        @test v_rat ≈ log(4.0 / 6.0) / 2.0
+        v_big = F(big"1.0", big"2.0", big"3.0", big"5.0")
+        @test v_big isa BigFloat
+        @test v_big ≈ log(big"4.0" / big"6.0") / big"2.0"
+        v_c = F(1.0 + 2.0im, 2.0, 3.0, 5.0)
+        @test v_c isa ComplexF64
+        @test v_c ≈ (log(abs(4.0 + 2.0im)) - log(abs(6.0 + 2.0im))) / 2.0
+
+        # Type stability for compiled calls.
+        @test Base.return_types(F, (Float16, Float16, Float16, Float16)) == [Float16]
+        @test Base.return_types(F, (Float32, Float32, Float32, Float32)) == [Float32]
+        @test Base.return_types(F, (Float64, Float64, Float64, Float64)) == [Float64]
+        @test Base.return_types(F, (BigFloat, BigFloat, BigFloat, BigFloat)) == [BigFloat]
+        @test Base.return_types(F, (ComplexF64, Float64, Float64, Float64)) == [ComplexF64]
+
+        # Custom scalar without `float` defined and dual-number AD.
+        v_custom = F(PoleTestScalar(1.0), PoleTestScalar(2.0), PoleTestScalar(3.0), PoleTestScalar(5.0))
+        @test v_custom isa PoleTestScalar
+        @test v_custom.val ≈ log(4.0 / 6.0) / 2.0
+
+        v_dual_x = F(PoleTestDual(1.0, 1.0), PoleTestDual(2.0, 0.0), PoleTestDual(3.0, 0.0), PoleTestDual(5.0, 0.0))
+        @test v_dual_x isa PoleTestDual
+        @test v_dual_x.val ≈ log(4.0 / 6.0) / 2.0
+        @test v_dual_x.der ≈ 1 / (2.0 * 4.0) - 1 / (2.0 * 6.0)
+
+        v_dual_a = F(PoleTestDual(1.0, 0.0), PoleTestDual(2.0, 1.0), PoleTestDual(3.0, 0.0), PoleTestDual(5.0, 0.0))
+        @test v_dual_a.der ≈ -log(4.0 / 6.0) / 4.0
+
+        # Partial symbolic substitution and differentiation.
+        p_sub_y = substitute(p_a, Dict(x => 2y + 1))
+        dy = expand_derivatives(Differential(y)(p_sub_y))
+        F_dy = Symbolics.build_function(dy, y, a, b, c; expression = Val(false))
+        @test F_dy(0.5, 2.0, 3.0, 5.0) ≈ 2 * (1 / (2.0 * 5.0) - 1 / (2.0 * 7.0))
+
+        p_sub_b = substitute(p_a, Dict(b => Float16(32752)))
+        F_sub_b = Symbolics.build_function(p_sub_b, x, a, c; expression = Val(false))
+        @test F_sub_b(Float16(65504), Float16(1 / 16), Float16(16376)) === Float16(2.918)
+
+        # Non-finite inputs and internal zero-division return Float16 without throwing.
+        @test F(Float16(NaN), Float16(1), Float16(2), Float16(3)) isa Float16
+        @test isnan(F(Float16(NaN), Float16(1), Float16(2), Float16(3)))
+        @test F(Float16(Inf), Float16(1), Float16(2), Float16(3)) isa Float16
+        p_div = integrate(1 / (x + a / b) + 1 / (x + c), x, RischMethod(catch_errors = false))
+        F_div = compiled(p_div)
+        v_div = F_div(Float16(1), Float16(1), Float16(0), Float16(2))
+        @test v_div isa Float16
+        @test isinf(v_div)
+    end
+end
