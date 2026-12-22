@@ -218,9 +218,85 @@ end
         end
     end
 
+    @testset "scaled decaying first derivative" begin
+        for (weighted, t) in ((false, 1.0), (true, -1.0))
+            integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+            D = Symbolics.derivative(integrate(integrand, x, method), x)
+            dF = Symbolics.build_function(D, x, a, k; expression = Val(false))
+            ref = setprecision(BigFloat, 256) do
+                tb, ab, rb = BigFloat(t), BigFloat(1.0e-20), BigFloat(750)
+                v = tb / (ab * expm1(rb * tb))
+                weighted ? v * exp(rb * tb) : v
+            end
+            val = dF(t, 1.0e-20, 750)
+            @test val > 0
+            @test isfinite(log(val))
+            @test val ≈ Float64(ref) rtol = 1.0e-12
+        end
+    end
+
+    @testset "series cutoff weighted=$weighted" for weighted in (false, true)
+        integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+        F = integrate(integrand, x, method)
+        D2 = Symbolics.derivative(Symbolics.derivative(F, x), x)
+        D3 = Symbolics.derivative(D2, x)
+        d2F = Symbolics.build_function(D2, x, a, k; expression = Val(false))
+        d3F = Symbolics.build_function(D3, x, a, k; expression = Val(false))
+        # |k*x| = 1/2 uses the series; one float step outward uses the recurrence.
+        for t in (0.25, nextfloat(0.25), -0.25, prevfloat(-0.25))
+            ref2, ref3 = setprecision(BigFloat, 256) do
+                euler_derivative_reference(2, t, 3, 2, weighted),
+                    euler_derivative_reference(3, t, 3, 2, weighted)
+            end
+            @test d2F(t, 3, 2) ≈ Float64(ref2) rtol = 1.0e-12
+            @test d3F(t, 3, 2) ≈ Float64(ref3) rtol = 1.0e-12
+        end
+    end
+
+    @testset "weighted decaying second derivative" begin
+        weighted_integrand = x * exp(k * x) / (a * exp(k * x) - a)
+        plain_integrand = x / (a * exp(k * x) - a)
+        d2w = Symbolics.build_function(
+            Symbolics.derivative(Symbolics.derivative(integrate(weighted_integrand, x, method), x), x),
+            x, a, k; expression = Val(false),
+        )
+        d2u = Symbolics.build_function(
+            Symbolics.derivative(Symbolics.derivative(integrate(plain_integrand, x, method), x), x),
+            x, a, k; expression = Val(false),
+        )
+        ref = setprecision(BigFloat, 256) do
+            euler_derivative_reference(2, -25.0, 3, 2, true)
+        end
+        val = d2w(-25.0, 3, 2)
+        @test val > 0
+        @test val ≈ Float64(ref) rtol = 1.0e-12
+        @test val ≈ -d2u(25.0, 3, 2) rtol = 1.0e-12
+    end
+
     # The ratio 1e-50 is below the Float32 range.
     d, b = 1.0f-20, 1.0f30
     D = Symbolics.derivative(integrate(d * x / (b * exp(x) - b), x, method), x)
     dF = Symbolics.build_function(D, x; expression = Val(false))
     @test dF(0.5) ≈ Float64(d) / Float64(b) * 0.5 / expm1(0.5) rtol = 1.0e-12
+end
+
+@testset "ForwardDiff Euler series derivatives" begin
+    using ForwardDiff
+    @variables x a k
+    @testset "weighted=$weighted" for weighted in (false, true)
+        integrand = (weighted ? x * exp(k * x) : x) / (a * exp(k * x) - a)
+        F = integrate(integrand, x, RuleBasedMethod())
+        d2F = Symbolics.build_function(
+            Symbolics.derivative(Symbolics.derivative(F, x), x), x, a, k; expression = Val(false),
+        )
+        for t in (0.0, 0.2)
+            ref2, ref3 = setprecision(BigFloat, 256) do
+                euler_derivative_reference(2, t, 3, 2, weighted),
+                    euler_derivative_reference(3, t, 3, 2, weighted)
+            end
+            dual = d2F(ForwardDiff.Dual(t, 1.0), 3, 2)
+            @test ForwardDiff.value(dual) ≈ Float64(ref2) rtol = 1.0e-12
+            @test ForwardDiff.partials(dual, 1) ≈ Float64(ref3) rtol = 1.0e-12
+        end
+    end
 end

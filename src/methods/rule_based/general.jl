@@ -122,12 +122,23 @@ function euler_div_expm1(numer, u)
     return numer / expm1(u)
 end
 
+function euler_div_expm1(numer, u, scale)
+    if !(u > zero(u))
+        return euler_div_expm1(numer, u) * scale
+    end
+    iszero(numer) && return zero(numer) * scale
+    iszero(scale) && return zero(scale) + zero(numer)
+    # Put `scale` in the exponent so `scale * exp(-u)` is rounded in range.
+    logmag = log(abs(numer)) + log(abs(scale)) - u
+    signed = copysign(exp(logmag), numer) * sign(scale)
+    return -signed / expm1(-u)
+end
+
 function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
     u = (weighted ? -rate : rate) * x
     iszero(u) && return scale / rate
-    q = euler_div_expm1(x, u)
-    return (weighted ? -q : q) * scale
+    return euler_div_expm1(x, u, weighted ? -scale : scale)
 end
 @register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
 
@@ -153,21 +164,74 @@ function euler_bernoulli_numbers(m, ::Type{T}) where {T <: AbstractFloat}
     return B
 end
 
+_euler_primal(x::AbstractFloat) = x
+function _euler_primal(x::Real)
+    T = typeof(x)
+    if isconcretetype(T) && hasfield(T, :value)
+        return _euler_primal(getfield(x, :value))
+    end
+    return float(x)
+end
+
+function _euler_term_majorant(m, k, t_abs::T, twopi) where {T <: AbstractFloat}
+    if k == 0
+        return one(T)
+    elseif k == 1
+        return (T(1) / 2) * t_abs^m
+    elseif isodd(k)
+        return zero(T)
+    end
+    # |B_{2n}| = 2*ζ(2n)*(2n)!/(2π)^{2n} < 4*(2n)!/(2π)^{2n}; 8 covers rounding.
+    mag = T(8)
+    for j in 1:(k - m)
+        mag *= (m + j) / twopi
+    end
+    return mag * (t_abs / twopi)^m
+end
+
+function _euler_tail_bound(m_start, order, t_abs::T) where {T <: AbstractFloat}
+    twopi = 2 * T(π)
+    total = zero(T)
+    tiny = eps(T)
+    stagnant = 0
+    for m in m_start:(m_start + 256)
+        maj = _euler_term_majorant(m, m + order, t_abs, twopi)
+        total += maj
+        if iszero(t_abs) && m > 0
+            return total
+        elseif maj <= tiny * max(total, one(T))
+            stagnant += 1
+            stagnant >= order + 3 && return total
+        else
+            stagnant = 0
+        end
+    end
+    return total
+end
+
 function euler_bernoulli_series_derivative(order, t)
-    T = typeof(t)
-    iszero(t) && return euler_bernoulli_numbers(order, T)[order + 1]
-    maxn = max(32, precision(T) ÷ 2)
+    w = _euler_primal(t)
+    T = typeof(w)
+    maxn = max(32, precision(w) ÷ 2)
     B = euler_bernoulli_numbers(order + maxn, T)
-    s = B[order + 1]
-    pow = one(T)
+    if t isa AbstractFloat && iszero(t)
+        return B[order + 1]
+    end
+    s = B[order + 1] * one(t)
+    pow = one(t)
     fact = one(T)
+    t_abs = abs(w)
+    tol = eps(T)
     for n in 1:maxn
         pow *= t
         fact *= n
-        term = B[n + order + 1] * pow / fact
-        s_new = s + term
-        s_new == s && n > order + 4 && return s
-        s = s_new
+        coeff = B[n + order + 1]
+        iszero(coeff) && continue
+        s += coeff * pow / fact
+        tail = _euler_tail_bound(n + 1, order, t_abs)
+        if tail <= tol * max(abs(_euler_primal(s)), one(T))
+            return s
+        end
     end
     return s
 end
@@ -196,8 +260,10 @@ function removable_euler_integrand_derivative(
     )
     order == 0 && return removable_euler_integrand(x, rate, weighted, d, b)
     x, rate, scale = removable_euler_arguments(x, rate, d, b)
-    bp = euler_bernoulli_derivative(order, rate * x)
-    weighted && order == 1 && (bp += one(bp))
+    # Weighted integrand: scale * B(-rate * x) / rate, hence a factor (-1)^order.
+    argument = weighted ? -rate * x : rate * x
+    bp = euler_bernoulli_derivative(order, argument)
+    weighted && isodd(order) && (bp = -bp)
     return scale * rate^(order - 1) * bp
 end
 @register_symbolic removable_euler_integrand_derivative(
