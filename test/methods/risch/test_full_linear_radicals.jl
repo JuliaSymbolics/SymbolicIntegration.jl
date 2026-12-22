@@ -1,3 +1,85 @@
+@testset "Transcendental functions with a single affine radicand" begin
+    @variables t
+    cases = (
+        sin(sqrt(1 + t)) / sqrt(1 + t),
+        exp(sqrt(t)),
+        atan(sqrt(t)),
+        atan(sqrt(t)) / (sqrt(t) * (1 + t)),
+        sin(sqrt(t)),
+        log(sqrt(t)),
+        log(t) * sqrt(t),
+        cos(sqrt(t))^2 / sqrt(t),
+        exp(t^(1 // 3)),
+        atan(sqrt(t)) / sqrt(t),
+        log(t)^2 / t^(5 // 2),
+    )
+    method = RischMethod(catch_errors = false)
+    for integrand in cases
+        @testset "$integrand" begin
+            primitive = integrate(integrand, t, method)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+            derivative = Symbolics.derivative(primitive, t)
+            residual = Symbolics.build_function(derivative - integrand, t; expression = Val(false))
+            for point in (0.25, 0.7, 1.3, 2.0, 4.0)
+                @test abs(residual(point)) < 1.0e-9
+            end
+        end
+    end
+
+    integrand = exp(cbrt(2t - 1))
+    primitive = integrate(integrand, t, method)
+    residual = Symbolics.build_function(Symbolics.derivative(primitive, t) - integrand, t; expression = Val(false))
+    @test abs(residual(-2.0)) < 1.0e-9
+    @test abs(residual(2.0)) < 1.0e-9
+end
+
+@testset "Exact indexed affine cosine" begin
+    @variables xs[1:1]
+    v = xs[1]
+    large_slope = Int64(1) << 54
+    for (offset, slope, point) in (
+            (-1 // 10, 1, 0.1),
+            (-3 // 10, 1, 0.3),
+            (1 - large_slope, large_slope, nextfloat(1.0)),
+        )
+        radicand = offset + slope * Rational{BigInt}(point)
+        result = integrate(cos(sqrt(offset + slope * v)), v, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        derivative = Symbolics.derivative(result, v)
+        evaluate = Symbolics.build_function(derivative, xs; expression = Val(false))
+        substitutions = Dict(v => point)
+        if radicand < 0
+            @test_throws DomainError evaluate([point])
+            @test_throws DomainError Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+        else
+            expected = Float64(cos(sqrt(BigFloat(radicand))))
+            @test evaluate([point]) ≈ expected rtol = 8eps(Float64)
+            @test Symbolics.value(substitute(derivative, substitutions; fold = Val(true))) ≈ expected rtol = 8eps(Float64)
+        end
+    end
+end
+
+@testset "Exact dependent and differential affine cosine" begin
+    @variables t u(t)
+    for v in (u, Differential(t)(u))
+        for (offset, point) in ((-1 // 10, 0.1), (-3 // 10, 0.3))
+            radicand = offset + Rational{BigInt}(point)
+            result = integrate(cos(sqrt(offset + v)), v, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            derivative = Symbolics.derivative(result, v)
+            evaluate = Symbolics.build_function(derivative, v; expression = Val(false))
+            substitutions = Dict(v => point)
+            if radicand < 0
+                @test_throws DomainError evaluate(point)
+                @test_throws DomainError Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+            else
+                @test evaluate(point) == 1.0
+                @test Symbolics.value(substitute(derivative, substitutions; fold = Val(true))) == 1.0
+            end
+        end
+    end
+end
+
 @testset "Risch integration after a square-root substitution" begin
     @variables x a b A B
     value_at(expr, substitutions) = Symbolics.value(substitute(expr, substitutions; fold = Val(true)))
@@ -289,7 +371,7 @@
 
     @testset "Declined square-root substitutions" begin
         for integrand in (
-                exp(sqrt(x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
+                exp(sqrt(x) + sqrt(1 + x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
                 cos(sqrt(x)) + sin(sqrt(1 + x)), sqrt(a + x) / (1 + x^2),
                 (2x)^(1 // 2) * (A + B * x), (b * x)^(3 // 2) * (A + B * x),
                 (3 + 0 * x)^(1 // 2) * (A + B * x), (a + 0 * x)^(3 // 2) * (A + B * x),

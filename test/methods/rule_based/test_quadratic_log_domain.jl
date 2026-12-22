@@ -1,6 +1,8 @@
 using Test
 using SymbolicIntegration
 using Symbolics
+using ForwardDiff
+using SymbolicUtils: @syms
 
 @testset "Quadratic logarithm domain" begin
     @variables x a
@@ -281,12 +283,25 @@ precise_quadratic_log(u) = contains_abs(u) ||
             ((-3, ℯ, -2, ℯ, -4), true),
             ((-3, ℯ, -2, Float64(ℯ), -4), false),
             ((-3, ℯ, -2, π, -4), false),
-            ((-3, π, -2, a, -4), false),
+            ((-3, π, -2, a, -4), nothing),
             ((3, 1, π, 1, 2Float64(π)), false),
             ((-3, π, -2, 0, 0), true),
             ((-3, 1, -2, 1 // 10, -0.4), true),
+            ((-3, π, -2, 2 * Num(π), -8), true),
+            ((-3, ℯ, -2, 2 * Num(ℯ), -8), true),
+            ((-3, π, -2, 2Float64(π), -8), false),
+            ((-3, π, -2, Num(π) / 2, -2), true),
+            ((-3, π, -2, (1 // 2) * Num(π), -2), true),
+            ((-3, ℯ, -2, Num(ℯ) / 3, -4 // 3), true),
+            ((-3, π, -2, Num(π) / (2 // 3), -6), true),
+            ((-3, π, -2, Float64(π) / 2, -2), false),
+            ((-3, π, -2, Num(π) / a, -2), nothing),
+            ((-3, π, -2, Num(π) / Num(ℯ), -2), nothing),
+            ((-3, π, -2, Num(π) / (2 * Num(ℯ)), -2), nothing),
+            ((-3, π, -2, Num(π) / Inf, -2), nothing),
+            ((-3, π, -2, Num(π) / 0, -2), nothing),
         )
-        @test SymbolicIntegration.exact_quadratic_log_match(args...) == expected
+        @test SymbolicIntegration.exact_quadratic_log_match(args...) === expected
     end
     X = Symbolics.value(x)
     δ = 2.0^-55
@@ -311,6 +326,29 @@ precise_quadratic_log(u) = contains_abs(u) ||
     end
 end
 
+@testset "Rounded numerator real primitive" begin
+    @variables x
+    q = -3 + π * x - 2x^2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) - 4x) / q, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        @test isfinite(f(0.0))
+        setprecision(BigFloat, 256) do
+            t, h = big"0.0", big"1e-30"
+            slope = (f(t + h) - f(t - h)) / (2h)
+            @test isapprox(slope, -BigFloat(Float64(π)) / 3; rtol = big"1e-20")
+        end
+    end
+    for a in (-3, -2.4674011002723404)
+        q = a + π * x - x^2
+        F = integrate((Float64(π) - 2x) / q, x, RuleBasedMethod())
+        f = Symbolics.build_function(F, x; expression = Val(false))
+        point, h = 0.5 + 0.2im, 1.0e-5
+        @test isfinite(f(point))
+        @test (f(point + h) - f(point - h)) / (2h) ≈ (Float64(π) - 2point) / (a + π * point - point^2) rtol = 1.0e-8
+    end
+end
+
 @testset "Rounded named-constant numerators" begin
     @variables x
     for args in ((), (RuleBasedMethod(),)), catch_errors in (true, false)
@@ -330,6 +368,93 @@ end
                 slope = (f(t + h) - f(t - h)) / (2h)
                 reference = (BigFloat(numerator) - 2t) / (BigFloat(c₀) + BigFloat(π) * t - t^2)
                 @test (!exact && !isfinite(slope)) || isapprox(slope, reference; rtol = big"1e-20")
+            end
+        end
+    end
+end
+
+@testset "Rounded numerator near the vertex" begin
+    @variables x
+    a = -2.4674011002723404
+    q = a + π * x - x^2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false), scale in (1, 2)
+        F = integrate((scale * Float64(π) - 2scale * x) / q, x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        setprecision(BigFloat, 256) do
+            t = BigFloat(π) / 2 + big"1e-17"
+            h = big"1e-36"
+            slope = (f(t + h) - f(t - h)) / (2h)
+            reference = scale * (BigFloat(Float64(π)) - 2t) / (BigFloat(a) + BigFloat(π) * t - t^2)
+            @test isfinite(f(t))
+            @test isfinite(slope)
+            @test isapprox(slope, reference; rtol = big"1e-20")
+        end
+    end
+end
+
+@testset "Scaled named-constant numerators" begin
+    @variables x
+    q = -3 + π * x - 2x^2
+    for (integrand, scale) in (
+            ((π - 8x + π) / q, 2),
+            (((1 // 2) * Num(π) - 2x) / q, 1 // 2),
+            ((Num(π) / 2 - 2x) / q, 1 // 2),
+        )
+        for method in (nothing, RuleBasedMethod())
+            result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+            @test precise_quadratic_log(result)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            for nanmath in (true, false)
+                f = Symbolics.build_function(result, x; expression = Val(false), nanmath)
+                df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath)
+                for point in (big"0.5", big"-1.0", big"0.0")
+                    ref, dref = setprecision(BigFloat, 512) do
+                        X = BigFloat(point)
+                        Q = -3 + π * X - 2X^2
+                        (scale * log(-Q), scale * (π - 4X) / Q)
+                    end
+                    value = f(point)
+                    @test isfinite(value)
+                    @test value ≈ ref
+                    @test df(point) ≈ dref
+                end
+            end
+        end
+    end
+end
+
+@testset "Real quadratic primitive with a named numerator" begin
+    @variables x
+    for (d, b, e, constant, divisor) in (
+                (ℯ, π, -2 * Float64(ℯ) / Float64(π), ℯ, 1),
+                (π, ℯ, -2 * Float64(π) / Float64(ℯ), π, 1),
+                (Num(π) / 3, π, -2 / 3, π, 3),
+                (π, π, -2, π, 1),
+            ),
+            args in ((), (RuleBasedMethod(),))
+        F = integrate((d + e * x) / (-3 + b * x - x^2), x, args...)
+        @test precise_quadratic_log(F) == (d === b)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        for nanmath in (false, true)
+            f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+            df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+            setprecision(BigFloat, 256) do
+                vertex = BigFloat(Float64(b)) / 2
+                for point in (0.5, vertex)
+                    reference = setprecision(BigFloat, 512) do
+                        B, D, E, X = BigFloat.((b, constant, e, point))
+                        (D / divisor + E * X) / (-3 + B * X - X^2)
+                    end
+                    @test begin
+                        value = f(point)
+                        value isa Real && isfinite(value)
+                    end
+                    @test isapprox(df(point), reference; rtol = 4eps(typeof(point)))
+                    if point === vertex
+                        h = BigFloat("1e-32")
+                        @test isapprox((f(point + h) - f(point - h)) / (2h), reference; rtol = BigFloat("1e-24"))
+                    end
+                end
             end
         end
     end
@@ -680,7 +805,6 @@ end
         end
     end
 end
-
 @testset "Binomial logarithm domain" begin
     @variables x a
     for (n, c, d) in ((4, 1, 1), (6, 2, 3), (8, 3 // 2, 1 // 2))
@@ -754,6 +878,48 @@ end
     end
 end
 
+@testset "Affine reciprocal logarithm domain" begin
+    @variables x a b
+    # (integrand, parameter values, pole, primitive `log(abs(affine)) * scale`)
+    cases = (
+        (1 / (x + 1), (0, 1), -1, v -> log(abs(v + 1))),
+        (1 / (1 - x), (0, 1), 1, v -> -log(abs(1 - v))),
+        (3 / (2x + 3), (0, 1), -3 // 2, v -> 3 * log(abs(2v + 3)) / 2),
+        (1 / (a + b * x), (2, 5), -2 // 5, v -> log(abs(2 + 5v)) / 5),
+        (1 / (a + b * x), (-2, -5), -2 // 5, v -> -log(abs(-2 - 5v)) / 5),
+        (1 / (x + a / b), (2, 1), -2, v -> log(abs(v + 2))),
+        (1 / (a * (x + b)), (2, 5), -5, v -> log(abs(v + 5)) / 2),
+    )
+    for (integrand, parameters, pole, primitive) in cases, method in (nothing, RuleBasedMethod())
+        result = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for nanmath in (true, false)
+            f = Symbolics.build_function(result, x, a, b; expression = Val(false), nanmath)
+            df = Symbolics.build_function(derivative, x, a, b; expression = Val(false), nanmath)
+            expected = Symbolics.build_function(integrand, x, a, b; expression = Val(false))
+            for T in (Float64, BigFloat), offset in (-3, -1 // 2, 1 // 2, 3)
+                point = (T(pole + offset), T.(parameters)...)
+                @test f(point...) ≈ primitive(point[1])
+                @test df(point...) ≈ expected(point...)
+            end
+        end
+    end
+end
+
+@testset "Complex affine reciprocal keeps the complex logarithm" begin
+    @syms z::Complex{Real} w::Number t::Real
+    for (integrand, variable) in (
+            (1 / (1 + z), z),
+            (1 / (1 + w), w),
+            (1 / (t + im), t),
+            (1 / (1 + im * t), t),
+        )
+        result = SymbolicIntegration.integrate_rule_based(integrand, variable)
+        @test !SymbolicIntegration.contains_op(abs, result)
+        @test SymbolicIntegration.contains_op(log, result)
+    end
+end
+
 @testset "Irrational quadratic logarithm" begin
     @variables x z
     SI = SymbolicIntegration
@@ -800,7 +966,7 @@ end
         F = integrate((b + 2c * x) / q, x, RuleBasedMethod())
         @test !SI.contains_op(SI.log_negative_quadratic, F)
         expected = if isequal((a, b, c), (-1, 2, -1))
-            2.0 * log(1 - x)
+            2.0 * log(abs(1 - x))
         else
             SI.negative_definite_quadratic(Symbolics.value(a), Symbolics.value(b), Symbolics.value(c)) ? log(-q) : log(q)
         end
@@ -811,4 +977,404 @@ end
         F = SI.trinomial_log_primitive(a, π, -1, π, -2, Symbolics.value(x))
         @test !SI.contains_op(SI.log_negative_quadratic, F)
     end
+end
+
+@testset "Substitution preserves logarithm phase" begin
+    @syms t::Real
+    for c in (im, 2)
+        F = integrate(Num(1 / (t * (1 + log(c * t)))), Num(t))
+        f = build_function(F, t; expression = Val(false), nanmath = false)
+        p, h = 1.1, 1.0e-5
+        @test (f(p + h) - f(p - h)) / (2h) ≈ 1 / (p * (1 + log(c * p))) rtol = 1.0e-8
+    end
+    for c in (1, im)
+        F = integrate(Num(1 / (1 - cos(c * t) + sin(c * t))), Num(t), RuleBasedMethod())
+        @test !SymbolicIntegration.contains_int(F)
+        f = build_function(F, t; expression = Val(false), nanmath = false)
+        p, h = 1.1, 1.0e-5
+        @test (f(p + h) - f(p - h)) / (2h) ≈ 1 / (1 - cos(c * p) + sin(c * p)) rtol = 1.0e-8
+    end
+end
+
+@testset "Composite substitutions preserve remaining variables" begin
+    @syms x::Real u::Real
+    SI = SymbolicIntegration
+    integrand = 1 / (1 + x)
+    @test isequal(SI.int_and_subst(integrand, x, x^2, im * x, "composite"), log(abs(1 + x)))
+    @test isequal(SI.int_and_subst(integrand, x, 1 + x, im * x, "composite"), log(im * x))
+    marked = SI.SymbolicUtils.setmetadata(u, SI.ComplexSubstitution, (x, x, im * x))
+    @test !SI.real_after_substitution(1 + marked)
+    @test SI.real_after_substitution(1 - abs(marked))
+end
+
+@testset "Repeat affine reciprocal integration" begin
+    @variables x
+    for (integrand, points, expected) in (
+                (1 / (1 + x), (-3.0, 2.0), p -> log(abs(1 + p))),
+                (2 / (3 + 2x), (-3.0, 2.0), p -> log(abs(3 + 2p))),
+                (1 / x, (0.5, 2.0), log),
+            ), method in (nothing, RuleBasedMethod())
+        first = isnothing(method) ? integrate(integrand, x) : integrate(integrand, x, method)
+        second = isnothing(method) ? integrate(first, x) : integrate(first, x, method)
+        @test !SymbolicIntegration.contains_int(second)
+        if !SymbolicIntegration.contains_int(second)
+            f = build_function(second, x; expression = Val(false), nanmath = false)
+            for p in points
+                h = 1.0e-5
+                @test (f(p + h) - f(p - h)) / (2h) ≈ expected(p) rtol = 1.0e-8
+            end
+        end
+    end
+end
+
+@testset "Affine absolute logarithm rule guards" begin
+    @syms x::Real u::Real z::Complex{Real}
+    index = findfirst(==("3_3_affine_abs_log"), SymbolicIntegration.IDENTIFIERS)
+    rule = SymbolicIntegration.RULES[index]
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + 2x)), x) !== nothing
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + x^2)), x) === nothing
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + z * x)), x) === nothing
+    marked = SymbolicIntegration.SymbolicUtils.setmetadata(u, SymbolicIntegration.ComplexSubstitution, (x, x, im * x))
+    @test SymbolicIntegration.rule3(rule, log(abs(1 + marked)), marked) === nothing
+end
+
+@testset "Rounded quadratic compiled derivatives" begin
+    @variables x
+    a = -2.4674011002723404
+    point = Float64(π) / 2 + 1.0e-8
+    reference = setprecision(BigFloat, 512) do
+        A, B, D, X = BigFloat.((a, π, Float64(π), point))
+        (D - 2X) / (A + B * X - X^2)
+    end
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) - 2x) / (a + π * x - x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        @test isapprox(df(point), reference; rtol = 1.0e-8)
+        D = Differential(x)
+        dF = Symbolics.expand_derivatives(D(F))
+        ddF = Symbolics.expand_derivatives(D(dF))
+        dddF = Symbolics.expand_derivatives(D(ddF))
+        refs = setprecision(BigFloat, 512) do
+            A, B, N, X = BigFloat.((a, π, Float64(π), 0.5))
+            q = A + B * X - X^2
+            n = N - 2X
+            qp = B - 2X
+            (-2 / q - n * qp / q^2, 4qp / q^2 + 2n / q^2 + 2n * qp^2 / q^3)
+        end
+        for (expr, ref) in zip((ddF, dddF), refs)
+            derivative = Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+            @test isapprox(derivative(0.5), ref; rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "Rounded quadratic integer coefficients" begin
+    @variables x
+    c = -(Int64(1) << 31)
+    ref = setprecision(BigFloat, 512) do
+        A, B, D, X = BigFloat.((c, π, Float64(π), π))
+        scale = one(A)
+        root = sqrt(4A^2 - B^2)
+        scale * log(-(A + B * X + A * X^2)) + (D - B) * (2 / root) * atan((2A * X + B) / root)
+    end
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((Float64(π) + 2c * x) / (c + π * x + c * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        @test isfinite(f(π))
+        @test isapprox(f(π), ref; rtol = 1.0e-12)
+        @test ForwardDiff.derivative(f, 0.5) ≈ (Float64(π) + 2c * 0.5) / (c + π * 0.5 + c * 0.5^2)
+    end
+end
+
+@testset "Rounded quadratic stationary points" begin
+    @variables x
+    a = -2.4674011002723404
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 2x) / (a + π * x - x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        for point in (d / 2, nextfloat(d / 2))
+            dual = f(ForwardDiff.Dual(point, 1.0))
+            reference = setprecision(BigFloat, 512) do
+                A, B, D, X = BigFloat.((a, π, d, point))
+                (D - 2X) / (A + B * X - X^2)
+            end
+            @test isapprox(ForwardDiff.value(dual), f(point); rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], reference; rtol = 1.0e-8, atol = 1.0e-12)
+        end
+        F = integrate((d - 6x) / (-3 + π * x - 3x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        root = Rational{BigInt}(d) / 6
+        slope = df(root)
+        @test slope isa BigFloat
+        @test iszero(slope)
+        @test begin
+            complex_slope = df(complex(root))
+            complex_slope isa Complex{BigFloat} && iszero(complex_slope)
+        end
+        nearby = root + 1 // big(10)^20
+        reference = setprecision(BigFloat, 512) do
+            B, D, X = BigFloat.((π, d, nearby))
+            (D - 6X) / (-3 + B * X - 3X^2)
+        end
+        @test isfinite(df(nearby))
+        @test isapprox(df(nearby), reference; rtol = big"1e-30")
+        @test isapprox(df(complex(nearby)), reference; rtol = big"1e-30")
+    end
+    root = Rational{BigInt}(d) / 6
+    @test begin
+        slope = SymbolicIntegration.rounded_quadratic_derivative(-3, π, -3, d, -6, complex(root), 1)
+        slope isa Complex{BigFloat} && iszero(slope)
+    end
+    point = complex(root, 1 // big(10)^20)
+    reference = setprecision(BigFloat, 512) do
+        X = Complex{BigFloat}(point)
+        (BigFloat(d) - 6X) / (-3 + BigFloat(π) * X - 3X^2)
+    end
+    @test isapprox(SymbolicIntegration.rounded_quadratic_derivative(-3, π, -3, d, -6, point, 1), reference; rtol = big"1e-30")
+end
+
+@testset "Rounded quadratic zero enclosures" begin
+    R = SymbolicIntegration.Nemo.ArbField(256; cached = false)
+    small = R("0 +/- 1e-330")
+    wide = R("0 +/- 1e-320")
+    @test SymbolicIntegration.quadratic_ball_accurate(small, Float64, 53)
+    @test !SymbolicIntegration.quadratic_ball_accurate(wide, Float64, 53)
+    @test !SymbolicIntegration.quadratic_ball_accurate(small, BigFloat, 256)
+end
+
+function quadratic_dual_batch(f, count)
+    total = 0.0
+    for i in 1:count
+        total += ForwardDiff.derivative(f, 0.5 + i * 1.0e-8)
+    end
+    return total
+end
+
+@testset "Float32 rounded quadratic stationary point" begin
+    @variables x
+    a, d = -1.233701f0, Float32(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 4.0f0 * x) / (a + π * x - 2.0f0 * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        point = d / 4
+        for t in (prevfloat(point), point, nextfloat(point))
+            dual = f(ForwardDiff.Dual(t, 1.0f0))
+            reference = setprecision(BigFloat, 512) do
+                A, B, D, X = BigFloat.((a, π, d, t))
+                (D - 4X) / (A + B * X - 2X^2)
+            end
+            @test isapprox(ForwardDiff.value(dual), f(t); rtol = 2.0f-6)
+            @test isapprox(ForwardDiff.partials(dual)[1], reference; rtol = 5.0f-5, atol = 2.0f-6)
+        end
+    end
+end
+
+@testset "Rounded quadratic repeated dual evaluation" begin
+    @variables x
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 6x) / (-3.0 + π * x - 3.0 * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        for t in (0.5, 0.500001, 0.7)
+            reference = setprecision(BigFloat, 512) do
+                B, D, X = BigFloat.((π, d, t))
+                (D - 6X) / (-3 + B * X - 3X^2)
+            end
+            @test isapprox(ForwardDiff.derivative(f, t), reference; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(f, 200)
+        bytes = @allocated quadratic_dual_batch(f, 200)
+        @test bytes < 256 * 200
+    end
+end
+
+@testset "Rounded quadratic scaled duals" begin
+    @variables x
+    for (a, c, point) in (
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e153),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e155),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e160),
+                (-ldexp(1.0, 43), -ldexp(1.0, -40), 1.0e161),
+                (-ldexp(1.0, 523), -ldexp(1.0, -520), 0.5),
+            ),
+            args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        d, e = Float64(π), 2c
+        F = integrate((d + e * x) / (a + π * x + c * x^2), x, args...)
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        reference = setprecision(BigFloat, 512) do
+            A, B, C, D, E, X = BigFloat.((a, π, c, d, e, point))
+            q = A + B * X + C * X^2
+            scale = E / (2C)
+            root = sqrt(4A * C - B^2)
+            n = D + E * X
+            (
+                scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root), n / q,
+                (E * q - n * (B + 2C * X)) / q^2,
+            )
+        end
+        dual = f(ForwardDiff.Dual(point, 1.0))
+        @test isfinite(ForwardDiff.value(dual))
+        @test isapprox(ForwardDiff.value(dual), reference[1]; rtol = 1.0e-12)
+        @test isapprox(ForwardDiff.partials(dual)[1], reference[2]; rtol = 1.0e-10)
+        derivative_dual = df(ForwardDiff.Dual(point, 1.0))
+        @test isapprox(ForwardDiff.value(derivative_dual), reference[2]; rtol = 1.0e-10)
+        @test isapprox(ForwardDiff.partials(derivative_dual)[1], reference[3]; rtol = 1.0e-8, atol = 4.0e-323)
+    end
+end
+
+@testset "Rounded quadratic derivative repeated dual evaluation" begin
+    @variables x
+    d = Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 4x) / (-3.0 + π * x - 2.0 * x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        for t in (0.5, 0.500001, 0.7)
+            slope, curvature = setprecision(BigFloat, 512) do
+                B, D, X = BigFloat.((π, d, t))
+                q = -3 + B * X - 2X^2
+                n = D - 4X
+                (n / q, (-4q - n * (B - 4X)) / q^2)
+            end
+            dual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(dual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], curvature; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(df, 200)
+        bytes = @allocated quadratic_dual_batch(df, 200)
+        @test bytes < 256 * 200
+    end
+end
+
+@testset "Symbolic quadratic logarithm coefficient" begin
+    @variables x t
+    q = -3 + π * x - x^2
+    d = Num(π) * (sin(t)^2 + cos(t)^2)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (true, false)
+        F = integrate((d - 2x) / q, x, args...)
+        f = Symbolics.build_function(F, x, t; expression = Val(false), nanmath)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x, t; expression = Val(false), nanmath)
+        for point in (-1.0, 0.5, 2.0)
+            denominator = -3 + Float64(π) * point - point^2
+            @test isapprox(f(point, 0.7), log(-denominator); rtol = 1.0e-12)
+            @test isapprox(df(point, 0.7), (Float64(π) - 2point) / denominator; rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "Named quadratic prepared dual evaluation" begin
+    @variables x
+    e = -2 * Float64(ℯ) / Float64(π)
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true)
+        F = integrate((ℯ + e * x) / (-3 + π * x - x^2), x, args...)
+        @test SymbolicIntegration.contains_op(SymbolicIntegration.rounded_quadratic_prepared, F)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        f = Symbolics.build_function(F, x; expression = Val(false), nanmath)
+        df = Symbolics.build_function(dF, x; expression = Val(false), nanmath)
+        for t in (0.1, 0.5, 0.9)
+            prim, slope, curv = setprecision(BigFloat, 512) do
+                A, B, C, D, E, X = BigFloat.((-3, π, -1, ℯ, e, t))
+                q = A + B * X + C * X^2
+                n = D + E * X
+                scale = E / (2C)
+                root = sqrt(4A * C - B^2)
+                (
+                    scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root),
+                    n / q,
+                    (E * q - n * (B + 2C * X)) / q^2,
+                )
+            end
+            @test isapprox(f(t), prim; rtol = 1.0e-12)
+            @test isapprox(df(t), slope; rtol = 1.0e-12)
+            dual = f(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(dual), prim; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(dual)[1], slope; rtol = 1.0e-12)
+            ddual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(ddual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(ddual)[1], curv; rtol = 1.0e-12)
+        end
+        quadratic_dual_batch(f, 200)
+        @test (@allocated quadratic_dual_batch(f, 200)) < 256 * 200
+        quadratic_dual_batch(df, 200)
+        @test (@allocated quadratic_dual_batch(df, 200)) < 256 * 200
+    end
+    a_vertex = -2.4674011002723404
+    vertex = Float64(π) / 2
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true)
+        F = integrate((ℯ + e * x) / (a_vertex + π * x - x^2), x, args...)
+        df = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F)), x; expression = Val(false), nanmath)
+        for t in (prevfloat(vertex), vertex, nextfloat(vertex))
+            slope, curv = setprecision(BigFloat, 512) do
+                A, B, C, D, E, X = BigFloat.((a_vertex, π, -1, ℯ, e, t))
+                q = A + B * X + C * X^2
+                n = D + E * X
+                (n / q, (E * q - n * (B + 2C * X)) / q^2)
+            end
+            ddual = df(ForwardDiff.Dual(t, 1.0))
+            @test isapprox(ForwardDiff.value(ddual), slope; rtol = 1.0e-12)
+            @test isapprox(ForwardDiff.partials(ddual)[1], curv; rtol = 1.0e-12)
+        end
+    end
+end
+
+@testset "Float32 promotion with named quadratic coefficients" begin
+    @variables x
+    consume(y::Float32) = y
+    a, b, c, d = -3.0f0, π, -1.0f0, ℯ
+    e = -2.0f0 * Float32(d) / Float32(b)
+    point = 0.5f0
+    prim_ref, slope_ref, curv_ref = setprecision(BigFloat, 512) do
+        A, B, C, D, E, X = BigFloat.((a, b, c, d, e, point))
+        q = A + B * X + C * X^2
+        n = D + E * X
+        scale = E / (2C)
+        root = sqrt(4A * C - B^2)
+        (
+            scale * log(-q) + (D - scale * B) * (2 / root) * atan((2C * X + B) / root),
+            n / q,
+            (E * q - n * (B + 2C * X)) / q^2,
+        )
+    end
+    @test Float32(slope_ref) === -1.1035147f0
+    for args in ((), (RuleBasedMethod(),)), nanmath in (false, true), expr_mode in (false, true)
+        F = integrate((d + e * x) / (a + b * x + c * x^2), x, args...)
+        dF = Symbolics.expand_derivatives(Differential(x)(F))
+        build_fn(expr) = expr_mode ?
+            Core.eval(@__MODULE__, Symbolics.build_function(expr, x; expression = Val(true), nanmath)) :
+            Symbolics.build_function(expr, x; expression = Val(false), nanmath)
+        f = build_fn(F)
+        df = build_fn(dF)
+        val = f(point)
+        @test val isa Float32
+        @test abs(val - Float32(prim_ref)) <= 2eps(Float32(prim_ref))
+        slope = df(point)
+        @test slope isa Float32
+        @test consume(slope) === slope
+        @test abs(slope - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        dual = f(ForwardDiff.Dual(point, 1.0f0))
+        @test ForwardDiff.value(dual) isa Float32
+        @test ForwardDiff.partials(dual)[1] isa Float32
+        @test abs(ForwardDiff.value(dual) - Float32(prim_ref)) <= 2eps(Float32(prim_ref))
+        @test abs(ForwardDiff.partials(dual)[1] - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        ddual = df(ForwardDiff.Dual(point, 1.0f0))
+        @test ForwardDiff.value(ddual) isa Float32
+        @test ForwardDiff.partials(ddual)[1] isa Float32
+        @test abs(ForwardDiff.value(ddual) - Float32(slope_ref)) <= 2eps(abs(Float32(slope_ref)))
+        @test abs(ForwardDiff.partials(ddual)[1] - Float32(curv_ref)) <= 2eps(abs(Float32(curv_ref)))
+        @test f(0.5) isa Float64 && df(0.5) isa Float64
+        @test f(big"0.5") isa BigFloat && df(big"0.5") isa BigFloat
+    end
+    F_int = Num(SymbolicIntegration.trinomial_log_fallback(-3, π, -1, ℯ, e, Symbolics.value(x)))
+    df_int = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F_int)), x; expression = Val(false), nanmath = false)
+    @test df_int(0.5f0) isa Float32
+    F_div = integrate((Num(π) / 3 - (2 / 3) * x) / (-3 + π * x - x^2), x, RuleBasedMethod())
+    df_div = Symbolics.build_function(Symbolics.expand_derivatives(Differential(x)(F_div)), x; expression = Val(false), nanmath = false)
+    @test df_div(0.5f0) isa Float64
+    d_big = SymbolicIntegration.SymbolicUtils.term(*, BigFloat(2), ℯ)
+    e_big = -4 * BigFloat(ℯ) / BigFloat(π)
+    F_big = integrate((Num(d_big) + e_big * x) / (-3 + π * x - x^2), x, RuleBasedMethod())
+    f_big = Symbolics.build_function(F_big, x; expression = Val(false), nanmath = false)
+    @test f_big(0.5f0) isa BigFloat
+    @test ForwardDiff.value(f_big(ForwardDiff.Dual(big"0.5", big"1.0"))) isa BigFloat
 end
