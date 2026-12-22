@@ -18,6 +18,7 @@ const INTENTIONAL_EXTENSIONS = (
     SymbolicIntegration.FresnelIntegrals.fresnels,
     SymbolicIntegration.PolyLog.reli,
     SymbolicIntegration.SpecialFunctions.gamma,
+    typeof(SymbolicIntegration.SpecialFunctions.gamma),
 )
 
 run_qa(

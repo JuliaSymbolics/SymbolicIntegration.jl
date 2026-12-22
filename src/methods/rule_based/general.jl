@@ -94,24 +94,18 @@ if !hasmethod(
         b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
     ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
 
-    SpecialFunctions.gamma(a::Num, b::Num) =
-        Num(SpecialFunctions.gamma(Symbolics.unwrap(a), Symbolics.unwrap(b)))
-    SpecialFunctions.gamma(a::Num, b::Real) =
-        Num(SpecialFunctions.gamma(Symbolics.unwrap(a), Symbolics.unwrap(b)))
-    SpecialFunctions.gamma(a::Real, b::Num) =
-        Num(SpecialFunctions.gamma(Symbolics.unwrap(a), Symbolics.unwrap(b)))
-    SpecialFunctions.gamma(a::Num, b::Number) =
-        Num(SpecialFunctions.gamma(Symbolics.unwrap(a), Symbolics.unwrap(b)))
-    SpecialFunctions.gamma(a::Number, b::Num) =
-        Num(SpecialFunctions.gamma(Symbolics.unwrap(a), Symbolics.unwrap(b)))
+    SpecialFunctions.gamma(a::Num, b::Complex) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(a::Complex, b::Num) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
     SpecialFunctions.gamma(
         a::Num,
         b::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
-    ) = Num(SpecialFunctions.gamma(Symbolics.unwrap(a), b))
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
     SpecialFunctions.gamma(
         a::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
         b::Num,
-    ) = Num(SpecialFunctions.gamma(a, Symbolics.unwrap(b)))
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
     SpecialFunctions.gamma(
         a::Num,
         b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
@@ -122,12 +116,11 @@ if !hasmethod(
     ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
 end
 
-if !any(
-        m -> m.sig == Tuple{typeof(SpecialFunctions.gamma), Integer, Num},
-        methods(SpecialFunctions.gamma),
-    )
-    SpecialFunctions.gamma(a::Integer, b::Num) =
-        invoke(SpecialFunctions.gamma, Tuple{Real, Num}, a, b)
+if let
+        SymbolicUtils.@syms _gamma_a _gamma_x
+        Symbolics.@derivative_rule(SpecialFunctions.gamma(_gamma_a, _gamma_x), 2) === nothing
+    end
+    Symbolics.@register_derivative SpecialFunctions.gamma(a, x) 2 -(x^(a - 1)) * exp(-x)
 end
 
 using Elliptic: Elliptic
