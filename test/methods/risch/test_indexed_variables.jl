@@ -27,6 +27,13 @@ struct TypedRead end
 (::TypedRead)(::Float64) = [0.25, 0.0]
 (::TypedRead)(::Int) = [1.5, 0.0]
 
+struct CalibratedRead <: SymbolicUtils.Operator end
+struct Calibration end
+
+function SymbolicUtils.Code.function_to_expr(::CalibratedRead, node, state)
+    return :(Float64($(SymbolicUtils.getmetadata(node, Calibration))))
+end
+
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
     strict = RischMethod(catch_errors = false)
     relaxed = RischMethod(catch_errors = true)
@@ -311,6 +318,32 @@ struct TypedRead end
             cast, Symbolics.unwrap(sample_id); type = Vector{Real}, shape = SymbolicUtils.ShapeVecT((1:n,))
         )
         @test !SymbolicIntegration.same_risch_atom(shaped(2), shaped(3))
+    end
+
+    @testset "Callback arguments with code generation metadata" begin
+        @variables reading::Float64 sensor(..)[1:2]
+        calibrated(n) = Num(
+            SymbolicUtils.setmetadata(
+                SymbolicUtils.term(CalibratedRead(), Symbolics.unwrap(reading); type = Float64), Calibration, n
+            )
+        )
+        v, other = sensor(calibrated(1))[1], sensor(calibrated(2))[1]
+        f = inv(1 + v^2)
+        evaluate(g) = Symbolics.build_function(g, reading, sensor; expression = Val(false))(0.0, z -> [z, 0.0])
+        @test evaluate(v) == 1.0
+        @test evaluate(other) == 2.0
+        @test evaluate(f) == 0.5
+        @test_throws SymbolicIntegration.NotImplementedError integrate(f, other, strict)
+        uneval = Symbolics.unwrap(integrate(f, other, relaxed))
+        @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(other)))
+        @test SymbolicUtils.arguments(uneval)[1] === Symbolics.unwrap(f)
+        @test SymbolicUtils.arguments(uneval)[2] === Symbolics.unwrap(other)
+        for method in (strict, relaxed)
+            result = integrate(f, v, method)
+            @test isequal(result, atan(v))
+            @test evaluate(result) ≈ atan(1.0)
+            @test evaluate(Symbolics.derivative(result, v)) == 0.5
+        end
     end
 
     @testset "Callback log-exp rewrite identity" begin

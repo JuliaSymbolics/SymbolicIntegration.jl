@@ -152,7 +152,7 @@ end
 end
 
 @testset "[Risch] log/exp collapse inside scalar dependent calls" begin
-    @variables x t::Float64 n::Int cb(..) cb2(..) vec_cb(..)[1:2]
+    @variables x t::Float64 n::Int q::Rational{Int} cb(..) cb2(..) vec_cb(..)[1:2]
     rational = 1 / (1 + x^2)
     pure_callback(z::Float64) = z * z + 1
     cases = (
@@ -160,20 +160,23 @@ end
         (cb(exp(log(t))), cb(t)),
         (cb(1 + log(exp(t))), cb(1 + t)),
         (cb(sin(log(exp(t)))), cb(sin(t))),
+        (cb(exp(2 * log(t))), cb(t^2)),
+        (cb(floor(log(exp(t)))), cb(floor(t))),
         (cb(log(exp(t)) + t), cb(2t)),
         (cb(log(exp(log(exp(t))))), cb(t)),
         (cb(1 + exp(log(t))), cb(1 + t)),
         (cb2(cb(log(exp(t)))), cb2(cb(t))),
         (cb2(cb(1 + log(exp(t)))), cb2(cb(1 + t))),
     )
-    for (lhs, rhs) in cases
+    @testset "$lhs - $rhs" for (lhs, rhs) in cases
         f = rational + lhs - rhs
         integrand = build_function(f, x, t, cb, cb2; expression = Val(false))
         for catch_errors in (true, false)
             result = integrate(f, x, RischMethod(; catch_errors))
             @test isequal(result, atan(x))
             slope = build_function(Symbolics.derivative(result, x), x; expression = Val(false))
-            for (point, sample) in ((0.75, 2.0), (-0.25, 1.0))
+            for (point, sample) in ((0.75, 0.3), (0.75, 1.3), (0.75, 2.0), (-0.25, 1.0))
+                @test integrand(point, sample, pure_callback, pure_callback) ≈ inv(1 + point^2)
                 @test slope(point) ≈ integrand(point, sample, pure_callback, pure_callback)
             end
         end
@@ -181,10 +184,14 @@ end
 
     typed_callback(::Float64) = 0.25
     typed_callback(::Int) = 1.5
+    typed_callback(::Rational) = 1.5
+    typed_callback(::BigFloat) = 1.5
     typed_cases = (
         (rational + cb(log(exp(n))) - cb(n), n, 0),
         (rational + cb2(cb(1 + log(exp(n)))) - cb2(cb(1 + n)), n, 0),
         (rational + cb(1 + log(exp(t)) - t) - cb(1), t, 2.0),
+        (rational + cb(exp(2 * log(q))) - cb(q^2), q, 3 // 2),
+        (rational + cb(t^2) - cb(exp(big(2) * log(t))), t, 1.3),
     )
     for (f, arg, sample) in typed_cases
         integrand = build_function(f, x, arg, cb, cb2; expression = Val(false))
@@ -198,6 +205,23 @@ end
             Symbolics.unwrap(integrate(f, x, RischMethod())),
             SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
         )
+    end
+
+    @testset "Shared scalar callback arguments" begin
+        function rewrite_allocations(depth)
+            fraction = Symbolics.unwrap(foldl((z, _) -> (z + 1) / (z + 2), 1:depth; init = t))
+            base = Num(
+                SymbolicUtils.Term{SymbolicUtils.SymReal}(
+                    /, SymbolicUtils.arguments(fraction); type = Float64, shape = SymbolicUtils.shape(fraction)
+                )
+            )
+            node = Symbolics.unwrap(cb(exp(2 * log(base))))
+            T = typeof(node)
+            rewrite() = SymbolicIntegration.collapse_callback_argument(node, IdDict{T, T}())
+            @test isequal(rewrite(), Symbolics.unwrap(cb(base^2)))
+            return minimum(@allocated(rewrite()) for _ in 1:5)
+        end
+        @test rewrite_allocations(14) <= 3 * rewrite_allocations(10)
     end
 end
 

@@ -442,16 +442,38 @@ function is_risch_operator_application(node)
     return false
 end
 
+function same_risch_metadata(a, b)
+    ma, mb = metadata(a), metadata(b)
+    ma === mb && return true
+    for (from, to) in ((ma, mb), (mb, ma))
+        from === nothing && continue
+        for (key, value) in from
+            key === Symbolics.VariableDefaultValue && is_risch_variable(a) && continue
+            to !== nothing && haskey(to, key) && to[key] === value || return false
+        end
+    end
+    return true
+end
+
 function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bool
     a === b && return true
+    if SymbolicUtils.issym(a) && SymbolicUtils.issym(b)
+        return Symbol(a) === Symbol(b) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+            isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && same_risch_metadata(a, b)
+    end
     if !iscall(a) || !iscall(b)
         a, b = unwrap_const(a), unwrap_const(b)
         return typeof(a) === typeof(b) && isequal(a, b)
     end
-    isequal(operation(a), operation(b)) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+    opa, opb = operation(a), operation(b)
+    # An external operator's code generator can inspect the whole subtree.
+    (opa isa SymbolicUtils.Operator || opb isa SymbolicUtils.Operator) && return false
+    (opa === opb || (SymbolicUtils.issym(opa) && same_risch_atom(opa, opb, matched))) &&
+        SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
         isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
     pair = (a, b)
     haskey(matched, pair) && return true
+    same_risch_metadata(a, b) || return false
     aa, bb = arguments(a), arguments(b)
     length(aa) == length(bb) || return false
     all(i -> same_risch_atom(aa[i], bb[i], matched), eachindex(aa)) || return false
@@ -459,27 +481,34 @@ function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bo
     return true
 end
 
-function has_distinct_risch_atom(node, x, seen = IdDict{Any, Nothing}())::Bool
+function has_distinct_risch_atom(
+        node, x, seen = IdDict{Any, Nothing}(), matched = IdDict{Tuple{Any, Any}, Nothing}()
+    )::Bool
     (iscall(node) || SymbolicUtils.issym(node)) || return false
     haskey(seen, node) && return false
     seen[node] = nothing
     SymbolicUtils.issym(node) && return false
-    is_risch_variable(node) && return !same_risch_atom(node, x)
-    return any(arg -> has_distinct_risch_atom(arg, x, seen), arguments(node))
+    is_risch_variable(node) && return !same_risch_atom(node, x, matched)
+    return any(arg -> has_distinct_risch_atom(arg, x, seen, matched), arguments(node))
 end
 
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
-function contains_fractional_power(node)
+function contains_fractional_power(node, seen = nothing)
     iscall(node) || return false
     op, args = operation(node), arguments(node)
+    op in (+, *, /, ^) || return false
+    if seen !== nothing
+        node in seen && return false
+        push!(seen, node)
+    end
     if op === (^)
         is_fractional_exponent(unwrap_const(args[2])) && return true
     end
-    return op in (+, *, /, ^) && any(contains_fractional_power, args)
+    return any(arg -> contains_fractional_power(arg, seen), args)
 end
 
-function branch_preserving_power(base, exponent)
+function branch_preserving_power(base, exponent, seen = nothing)
     is_fractional_exponent(exponent) && return SymbolicUtils.term(^, base, exponent)
     n = numerator(exponent)
     if iscall(base) && operation(base) === (^)
@@ -490,10 +519,10 @@ function branch_preserving_power(base, exponent)
             # An integer outer power can cancel the root entirely. Leave a
             # remaining fractional power intact rather than distributing it.
             isone(denominator(combined)) &&
-                return branch_preserving_power(radicand, numerator(combined))
+                return branch_preserving_power(radicand, numerator(combined), seen)
         end
     end
-    contains_fractional_power(base) && return SymbolicUtils.term(^, base, n)
+    contains_fractional_power(base, seen) && return SymbolicUtils.term(^, base, n)
     return base^n
 end
 
@@ -512,6 +541,15 @@ function preserve_fractional_power_term(T, op, args, metadata)
     return maketerm(T, op, args, metadata)
 end
 
+function scaled_log_factors(arg)
+    SymbolicUtils.ismul(arg) || return nothing
+    factors = arguments(arg)
+    length(factors) == 2 || return nothing
+    c, l = factors
+    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log && length(arguments(l)) == 1 || return nothing
+    return unwrap_const(c), l
+end
+
 # `log(exp(u)) == u` for real `u` and `exp(c * log(u)) == u^c` for rational `c`.
 # Collapsing them first keeps the tower free of the hidden algebraic
 # dependency that the structure theorems would otherwise reject.
@@ -527,12 +565,9 @@ function collapse_log_exp(node)
         return nothing
     end
     iscall(arg) && operation(arg) === log && return only(arguments(arg))
-    SymbolicUtils.ismul(arg) || return nothing
-    factors = arguments(arg)
-    length(factors) == 2 || return nothing
+    factors = scaled_log_factors(arg)
+    factors === nothing && return nothing
     c, l = factors
-    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log || return nothing
-    c = SymbolicUtils.unwrap_const(c)
     c isa Union{Integer, Rational} || return nothing
     return branch_preserving_power(only(arguments(l)), c)
 end
@@ -542,12 +577,23 @@ const _RISCH_CALLBACK_FLOAT = Union{Float16, Float32, Float64, BigFloat}
 function callback_log_exp_value(op, args)
     (op === log || op === exp) && length(args) == 1 || return nothing
     inner = only(args)
-    iscall(inner) && operation(inner) === (op === log ? exp : log) || return nothing
-    length(arguments(inner)) == 1 && metadata(inner) === nothing || return nothing
-    value = only(arguments(inner))
+    iscall(inner) && metadata(inner) === nothing || return nothing
     # On their common real domain, both functions preserve these floating types.
-    SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT || return nothing
-    return value
+    if operation(inner) === (op === log ? exp : log)
+        length(arguments(inner)) == 1 || return nothing
+        value = only(arguments(inner))
+        return SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT ? value : nothing
+    end
+    op === exp || return nothing
+    factors = scaled_log_factors(inner)
+    factors === nothing && return nothing
+    c, l = factors
+    c isa Integer && metadata(l) === nothing || return nothing
+    base = only(arguments(l))
+    type = SymbolicUtils.symtype(base)
+    type <: _RISCH_CALLBACK_FLOAT && promote_type(typeof(c), type) === type || return nothing
+    seen = iscall(base) ? Base.IdSet{typeof(base)}() : nothing
+    return branch_preserving_power(base, c, seen)
 end
 
 function collapse_callback_argument(node, cache)
@@ -557,8 +603,11 @@ function collapse_callback_argument(node, cache)
         shape = SymbolicUtils.shape(node)
         type <: Real && shape isa AbstractVector && isempty(shape) || return node
         op = operation(node)
-        (SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS) || return node
         args = arguments(node)
+        (
+            SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS ||
+                (op === floor && length(args) == 1)
+        ) || return node
         rewritten = map(arg -> collapse_callback_argument(arg, cache), args)
         meta = metadata(node)
         if meta === nothing
@@ -568,10 +617,14 @@ function collapse_callback_argument(node, cache)
             end
         end
         all(i -> args[i] === rewritten[i], eachindex(args)) && return node
-        if SymbolicUtils.isterm(node)
+        if SymbolicUtils.isterm(node) && op !== floor
             return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, rewritten; type, shape, metadata = meta)
         end
-        result = maketerm(typeof(node), op, rewritten, meta; type)
+        result = if op === floor
+            maketerm(typeof(node), op, rewritten, meta)
+        else
+            maketerm(typeof(node), op, rewritten, meta; type)
+        end
         result_type = SymbolicUtils.symtype(result)
         iscall(result) && result_type <: type && isequal(SymbolicUtils.shape(result), shape) &&
             isequal(metadata(result), meta) || return node
@@ -2042,14 +2095,15 @@ function _is_risch_symbolic_constant(f, x)
     return _risch_x_independent_check(f, x, IdDict{Any, Bool}()) === true
 end
 
-function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}) where {T}
+function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}, matched) where {T}
     iscall(node) || return node
-    isequal(node, x) && return coordinate
-    SymbolicUtils.default_substitute_filter(node) || return node
+    node === x && return coordinate
     return get!(cache, node) do
+        same_risch_atom(node, x, matched) && return coordinate
+        SymbolicUtils.default_substitute_filter(node) || return node
         args = arguments(node)
         all(SymbolicUtils.isconst, args) && return node
-        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache), args)
+        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache, matched), args)
         all(i -> args[i] === replaced[i], eachindex(args)) && return node
         op, meta = operation(node), metadata(node)
         if SymbolicUtils.isterm(node)
@@ -2072,10 +2126,11 @@ function integrate_risch(
     !non_symbol_coordinate && _is_risch_symbolic_constant(f, x) && return f * x
     return try
         if !SymbolicUtils.issym(x)
-            is_risch_variable(x) && !has_distinct_risch_atom(f, x) ||
+            matched = IdDict{Tuple{Any, Any}, Nothing}()
+            is_risch_variable(x) && !has_distinct_risch_atom(f, x, IdDict{Any, Nothing}(), matched) ||
                 throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
             coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
-            scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}())
+            scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}(), matched)
             result = integrate_risch(
                 scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
                 catchNotImplementedError = false, catchAlgorithmFailedError = false

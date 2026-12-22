@@ -394,10 +394,11 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 For plain-symbol integration, exact coefficient conversion and log-exp simplification
 reach symbolic operators through array indices and record fields. Dependent calls
 and their projections are opaque to coefficient conversion. Log-exp simplification
-can also collapse type-preserving inverse pairs in unprojected scalar dependent-call
-arguments, including inside scalar arithmetic and nested scalar dependent calls.
-For example, `log(exp(t))` can collapse for `t::Float64` on its usual real
-domain. Non-symbol integration coordinates stay opaque.
+can also collapse type-preserving rewrites in unprojected scalar dependent-call
+arguments, including inside scalar arithmetic, unary `floor`, and nested scalar
+dependent calls. For example, `log(exp(t))` and `exp(2 * log(t))` can collapse
+to `t` and `t^2` for `t::Float64` on their usual real domains. Non-symbol
+integration coordinates stay opaque.
 
 The Risch method, following Bronstein's book, does not handle:
 
