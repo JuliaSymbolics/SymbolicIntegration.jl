@@ -23,7 +23,10 @@ end
 function evaluate_constant(v)
     v = SymbolicUtils.unwrap_const(Symbolics.value(v))
     v isa Number && return ComplexF64(v)
-    return SymbolicUtils.operation(v)(map(evaluate_constant, SymbolicUtils.arguments(v))...)
+    op, args = SymbolicUtils.operation(v), map(evaluate_constant, SymbolicUtils.arguments(v))
+    # The derivative of `log(abs(u))` branches on the sign of the real `u`.
+    op === signbit && return signbit(Real(only(args)))
+    return op(args...)
 end
 
 function is_antiderivative(F, f, x; points = (1 // 4, 1 // 2, 5 // 4))
