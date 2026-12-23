@@ -96,12 +96,130 @@ function real_after_substitution(u)
 end
 
 reciprocal_log(u) = real_after_substitution(u) ? log(abs(u)) : log(u)
+# Symbolics stores an irrational coefficient such as `π` as `identity(π)`.
+const CONSTANT_OPERATIONS = (+, -, *, /, ^, sqrt, exp, log, identity)
 
-function negative_definite_rational_quadratic(a, b, c)
-    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
-    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
-    a, b, c = map(Rational{BigInt}, (a, b, c))
-    return c < 0 && b^2 < 4 * a * c
+function is_constant(u)
+    return !SymbolicUtils.query(SymbolicUtils.unwrap(u)) do v
+        v = SymbolicUtils.unwrap_const(v)
+        v isa Number && return v isa Complex{Num}
+        return !SymbolicUtils.iscall(v) || all(f -> f !== SymbolicUtils.operation(v), CONSTANT_OPERATIONS)
+    end
+end
+
+# Evaluate `u` bottom up, visiting a shared subexpression once. `leaf` converts a number
+# and `call(op, args, vals)` combines the values of the arguments of a call.
+function evaluate_constant(leaf, call, u, cache = IdDict{Any, Any}())
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Number && return leaf(u)
+    SymbolicUtils.iscall(u) || return nothing
+    return get!(cache, u) do
+        args = SymbolicUtils.arguments(u)
+        call(SymbolicUtils.operation(u), args, map(arg -> evaluate_constant(leaf, call, arg, cache), args))
+    end
+end
+
+# The cost of exact arithmetic grows with the degree and the coefficient size of the
+# minimal polynomial. A sum of `k` independent square roots has degree `2^k`, and a power
+# multiplies the coefficient size. Constants above these limits are not evaluated exactly.
+const MAX_ALGEBRAIC_DEGREE = 32
+const MAX_ALGEBRAIC_BITS = 4096
+
+function bounded_algebraic(op, a, b)
+    (a === nothing || b === nothing) && return nothing
+    return Nemo.degree(a) * Nemo.degree(b) > MAX_ALGEBRAIC_DEGREE ? nothing : op(a, b)
+end
+
+# Only evaluate arithmetic calls, even when a registered function has no variables.
+algebraic_constant_value(u) = evaluate_constant(algebraic_number, algebraic_call, u)
+
+function algebraic_number(u)
+    u isa Union{Integer, Rational, Complex{<:Union{Integer, Rational}}} || return nothing
+    return isfinite(u) ? QQBarFieldElem(u) : NaN
+end
+
+function algebraic_call(op, args, vals)
+    any(v -> v === NaN, vals) && return NaN
+    op === (/) && vals[2] !== nothing && iszero(vals[2]) && return NaN
+    any(isnothing, vals) && return nothing
+
+    if op === (^)
+        exponent = SymbolicUtils.unwrap_const(args[2])
+        exponent isa Integer || exponent == 1 // 2 || return nothing
+        iszero(vals[1]) && exponent < 0 && return NaN
+        if exponent isa Integer
+            Nemo.height_bits(vals[1]) * abs(big(exponent)) <= MAX_ALGEBRAIC_BITS || return nothing
+        else
+            2 * Nemo.degree(vals[1]) <= MAX_ALGEBRAIC_DEGREE || return nothing
+        end
+        return vals[1]^exponent
+    end
+    op === log && iszero(vals[1]) && return NaN
+    op === sqrt && return 2 * Nemo.degree(vals[1]) > MAX_ALGEBRAIC_DEGREE ? nothing : sqrt(vals[1])
+    op === identity && return vals[1]
+    op === (-) && length(vals) == 1 && return -vals[1]
+    op in (+, *, -, /) && return reduce((a, b) -> bounded_algebraic(op, a, b), vals)
+    return nothing
+end
+
+# Only for a `u` that satisfies `is_constant`. Complex arithmetic lets the fold
+# pass through nonreal intermediate values without a `DomainError`.
+approximate_constant_value(u) = evaluate_constant(ComplexF64, (op, _, vals) -> op(vals...), u)
+
+# Certified enclosure of a `u` that satisfies `is_constant`.
+function constant_enclosure(C, u)
+    function call(op, args, vals)
+        exponent = op === (^) ? SymbolicUtils.unwrap_const(args[2]) : nothing
+        return exponent isa Integer ? vals[1]^exponent : op(vals...)
+    end
+    return evaluate_constant(v -> number_enclosure(C, v), call, u)
+end
+
+# A number type without a known enclosure becomes `NaN`, which leaves every comparison
+# undecided. The conversion of a float is exact whatever the ambient `BigFloat` precision.
+function number_enclosure(C, u)
+    u isa Complex && return number_enclosure(C, real(u)) + number_enclosure(C, imag(u)) * Nemo.onei(C)
+    u isa BigFloat && return C(u)
+    u isa AbstractFloat && return isfinite(u) ? C(Rational{BigInt}(u)) : C(NaN)
+    return u isa Union{Integer, Rational, AbstractIrrational} ? C(u) : C(NaN)
+end
+
+# Compare exactly where possible. Otherwise decide only when interval arithmetic
+# certifies the sign of the difference, and return `nothing` when it does not.
+function compare_constants(u, v)
+    (is_constant(u) && is_constant(v)) || return nothing
+    a, b = algebraic_constant_value(u), algebraic_constant_value(v)
+    (a === NaN || b === NaN) && return NaN
+    if a !== nothing && b !== nothing
+        return Nemo.is_real(a) && Nemo.is_real(b) ? cmp(a, b) : nothing
+    end
+    C = Nemo.AcbField(256; cached = false)
+    c, d = constant_enclosure(C, u), constant_enclosure(C, v)
+    all(w -> isfinite(w) && iszero(imag(w)), (c, d)) || return nothing
+    difference = real(c - d)
+    Nemo.contains_zero(difference) && return iszero(difference) ? 0 : nothing
+    return Nemo.is_positive(difference) ? 1 : -1
+end
+
+constant_sign(u) = compare_constants(u, 0)
+
+# Normalize exact zero coefficients before the rules inspect the integrand.
+function fold_zero_constants(u, cache = IdDict{Any, Any}())
+    SymbolicUtils.iscall(u) || return u
+    return get!(cache, u) do
+        if is_constant(u)
+            v = algebraic_constant_value(u)
+            return v isa QQBarFieldElem && iszero(v) ? zero(u) : u
+        end
+        op = SymbolicUtils.operation(u)
+        any(f -> f === op, (+, -, *, /, ^, sqrt)) || return u
+        args = SymbolicUtils.arguments(u)
+        folded = map(arg -> fold_zero_constants(arg, cache), args)
+        all(splat(===), zip(args, folded)) && return u
+        op === (/) && symbolic_iszero(folded[2]) && return u
+        op === (^) && symbolic_iszero(folded[1]) && return u
+        return op(folded...)
+    end
 end
 
 function unwrap_named_constant(v)
@@ -114,19 +232,16 @@ function unwrap_named_constant(v)
     return v
 end
 
+# Irrational constants other than `π` and `ℯ` stay undecided: `eq` also accepts a rounded
+# numerator for them, and `log(-q)` would then have the wrong slope near the vertex.
 function negative_definite_quadratic(a, b, c)
-    a, b, c = map(unwrap_named_constant, (a, b, c))
-    exact_number(v) = v isa Union{Integer, Rational, AbstractFloat} && isfinite(v)
-    all(exact_number, (a, b, c)) && return negative_definite_rational_quadratic(a, b, c)
-    all(v -> exact_number(v) || v === π || v === ℯ, (a, b, c)) || return false
-    R = Nemo.ArbField(256)
-    a, b, c = map((a, b, c)) do v
-        v === π && return Nemo.const_pi(R)
-        v === ℯ && return Nemo.const_e(R)
-        return R(Nemo.QQ(Rational{BigInt}(v)))
-    end
-    # Strict ball comparisons require the intervals to be disjoint.
-    return c < 0 && b^2 < 4 * a * c
+    other_irrational(v) = v isa AbstractIrrational && v !== π && v !== ℯ
+    any((a, b, c)) do u
+        SymbolicUtils.query(v -> other_irrational(SymbolicUtils.unwrap_const(v)), SymbolicUtils.unwrap(u))
+    end && return false
+    term(op, args...) = SymbolicUtils.term(op, args...; type = Real)
+    discriminant = term(-, term(*, 4, a, c), term(^, b, 2))
+    return isequal(constant_sign(c), -1) && isequal(constant_sign(discriminant), 1)
 end
 
 # `(r, k)` with `v == r * prod(k)` exactly, `r` rational and `k` a tuple of π and ℯ.
@@ -439,7 +554,9 @@ function negative_definite_binomial(a, b, n)
     return all(v -> -numerator(v) > 0, (a, b)) && b * n == Rational{BigInt}(b) * n
 end
 
+# Quadratics with `π` or `ℯ` have their own primitive, `named_quadratic_log_integral`.
 function negative_definite_composed_quadratic(q, x)
+    contains_named_constant(q) && return false
     degree = poly_degree(q, x)
     degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false
     n = div(degree, 2)
@@ -447,7 +564,7 @@ function negative_definite_composed_quadratic(q, x)
     symbolic_iszero(residual) || return false
     terms = (x^0, x^n, x^degree)
     all(term -> any(t -> isequal(term, t), terms), keys(coeffs)) || return false
-    return negative_definite_rational_quadratic((get(coeffs, term, 0) for term in terms)...)
+    return negative_definite_quadratic((get(coeffs, term, 0) for term in terms)...)
 end
 
 function eq(a, b)
@@ -643,30 +760,20 @@ function intpart(a)
     end
 end
 
-# Greater than
-function gt(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u > v
+function ordered(op, u, v)
+    u, v = map(SymbolicUtils.unwrap_const, (u, v))
+    (s(u) || s(v)) || return op(u, v)
+    c = compare_constants(u, v)
+    return c !== nothing && op(c, 0)
 end
+
+gt(u, v) = ordered(>, u, v)
 gt(u, v, w) = gt(u, v) && gt(v, w)
-function ge(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u >= v
-end
+ge(u, v) = ordered(>=, u, v)
 ge(u, v, w) = ge(u, v) && ge(v, w)
-function lt(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u < v
-end
+lt(u, v) = ordered(<, u, v)
 lt(u, v, w) = lt(u, v) && lt(v, w)
-function le(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u <= v
-end
+le(u, v) = ordered(<=, u, v)
 le(u, v, w) = le(u, v) && le(v, w)
 
 # If a is an integer and a>b, igtQ(a,b) returns true, else it returns false.
@@ -675,15 +782,31 @@ ige(a, b) = ext_isinteger(a) && ge(a, b)
 ilt(a, b) = ext_isinteger(a) && lt(a, b)
 ile(a, b) = ext_isinteger(a) && le(a, b)
 
+rubi_sqrt(u) = sqrt(u)
+function rubi_sqrt(u::Union{Integer, Rational})
+    u >= 0 && return SymbolicUtils.simplify(SymbolicUtils.term(sqrt, u))
+    # Widen before negating typemin.
+    magnitude = numerator(u) == -numerator(u) ? -big(u) : -u
+    return im * rubi_sqrt(magnitude)
+end
+
 # returns the simplest nth root of u
 # TODO this doesnt allow for exact simplification of roots, maybe use SymbolicUtils.Pow{Real}(u, 1⨸n)?
 function rt(u, n::Integer)
     ext_isodd(n) && lt(u, 0) && return -((-u)^(1 ⨸ n))
+    n == 2 && isrational(u) && return rubi_sqrt(u)
     if !s(u) && u < 0
         u = Complex(u)
     end
-    n == 2 && return sqrt(u)
+    n == 2 && return rubi_sqrt(u)
     return u^(1 ⨸ n)
+end
+
+# An exact nonzero constant such as `2sqrt(10^16 + 1) - 2 * 10^8` still evaluates to
+# zero in `Float64`, so an antiderivative must not divide by it.
+function rounds_to_zero(u)
+    eq(u, 0) && return true
+    return is_constant(u) && (constant_sign(u) == 0 || iszero(approximate_constant_value(u)))
 end
 
 function integrate_rational_quartic(a, b, c, d, e, x)
@@ -697,12 +820,22 @@ end
 function pos(u)
     u = SymbolicUtils.unwrap(u)
     !s(u) && return !eq(u, 0) && (u > 0)
+    sg = constant_sign(u)
+    sg === nothing || return sg > 0
     u = simplify(u)
     atom(u) && return true
     (isprod(u) || isdiv(u)) && return all(pos(arg) for arg in Symbolics.arguments(u))
     return true
 end
-neg(u) = !pos(u) && !eq(u, 0)
+function neg(u)
+    # A certified sign settles it; `eq` goes through `simplify`, which misses
+    # zeros such as `sqrt(2)*sqrt(3) - sqrt(6)`.
+    if s(SymbolicUtils.unwrap(u))
+        sg = constant_sign(u)
+        sg === nothing || return sg < 0
+    end
+    return !pos(u) && !eq(u, 0)
+end
 
 # extended denominator
 ext_den(u::Union{Num, SymbolicUtils.BasicSymbolic, Rational, Integer}) = denominator(u)
@@ -1529,7 +1662,8 @@ function trinomial_log_primitive(a, b, c, d, e, x)
         end
     end
     q = a + b * x + c * x^2
-    return d * log(negative_definite_rational_quadratic(a, b, c) ? -q : q) ⨸ b
+    negate = !any(contains_named_constant, (a, b, c)) && negative_definite_quadratic(a, b, c)
+    return d * log(negate ? -q : q) ⨸ b
 end
 
 function trinomial_log_fallback(a, b, c, d, e, x)

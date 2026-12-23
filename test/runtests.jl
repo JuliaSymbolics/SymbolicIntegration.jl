@@ -161,6 +161,7 @@ end
             include("methods/rule_based/test_rule2.jl")
             include("methods/rule_based/test_operation_identity.jl")
             include("methods/rule_based/test_special_functions.jl")
+            include("methods/rule_based/test_exact_roots.jl")
             include("methods/rule_based/test_exponential_quotient.jl")
             include("methods/rule_based/test_substitution_domain.jl")
             include("methods/rule_based/test_two_arg_simplify_rules.jl")

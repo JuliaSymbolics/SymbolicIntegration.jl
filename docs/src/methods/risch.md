@@ -455,52 +455,24 @@ integrate(tan(x), x)            # Uses differential field extension
 
 ## Exact algebraic coefficients
 
-A rational function whose denominator does not factor over the rationals needs
-an algebraic extension for its partial fraction decomposition. The roots
-involved are computed exactly, in the field of algebraic numbers, and
-coefficients of degree at most two are returned as exact radicals rather than
-as floating point approximations:
+Rational integrals can have exact algebraic coefficients. The Risch frontend
+returns quadratic coefficients as reduced radicals, such as `(2//7)*sqrt(3)`
+for `sqrt(12//49)`, and uses exact `Root` placeholders for degree three and above.
 
 ```julia
 integrate(1/(x^2 - 2), x, RischMethod())
 # (1//4)*log(sqrt(2) - x)*sqrt(2) - (1//4)*log(sqrt(2) + x)*sqrt(2)
-
-integrate(1/(x^3 - 1), x, RischMethod())
-# (1//3)*log(1 - x) - (1//6)*log(1 + x + x^2) +
-#     (1//3)*atan(-(1//3)*sqrt(3) - (2//3)*sqrt(3)*x)*sqrt(3)
-
-integrate(1/(x^4 + 1), x, RischMethod())
-# (1//4)*atan(-1 + sqrt(2)*x)*sqrt(2) + (1//4)*atan(1 + sqrt(2)*x)*sqrt(2) -
-#     (1//8)*log(1 - sqrt(2)*x + x^2)*sqrt(2) +
-#     (1//8)*log(1 + sqrt(2)*x + x^2)*sqrt(2)
 ```
 
-As written with real logarithms, the first formula applies on
-`-sqrt(2) < x < sqrt(2)` and the second on `x < 1`. Using `log(abs(argument))`
-for the real logarithms gives a real antiderivative on each interval that
-excludes a pole.
+This real logarithmic form applies for `-sqrt(2) < x < sqrt(2)`. Use
+`log(abs(argument))` for a real antiderivative on other intervals that exclude
+the poles.
 
-The simplifier extracts square factors it finds in a radicand. For example, a
-coefficient of `sqrt(12//49)` is returned as `(2//7)*sqrt(3)`. A simplified
-radicand may still contain square factors.
+SymbolicUtils 4.49 and later preserve exact radicals during simplification.
+To verify an antiderivative when conjugate factors survive simplification,
+evaluate the derivative residual at sample points or compare with an expected
+expression using `isequal`.
 
-Radical forms are only produced for algebraic numbers of degree at most two.
-A coefficient of higher degree is kept exact as a `Root` placeholder holding
-the algebraic number, even when, like the roots of a cubic or a quartic, it
-could be written with radicals.
-
-!!! note
-    Simplifying an antiderivative keeps it exact. This requires
-    SymbolicUtils ≥ 4.49, whose `simplify` leaves a radical such as `sqrt(2)`
-    exact, which is why the package bounds it there.
-
-    `simplify` still does not always cancel the difference between an
-    antiderivative's derivative and the integrand down to zero — for
-    `1/(x^2 - 2)` and `1/(x^2 - 3)` it stops at an uncancelled product of
-    conjugate factors, which is exact but not visibly zero. To check such a
-    result, evaluate the residual numerically at a few points, or compare
-    against an expected expression with `isequal`, rather than relying on the
-    difference simplifying to zero.
 When exponential or trigonometric arguments are rational multiples, Risch can
 represent them with a shared generator. The numerator and denominator of each
 reduced ratio must have magnitude at most 64, including after a generator is

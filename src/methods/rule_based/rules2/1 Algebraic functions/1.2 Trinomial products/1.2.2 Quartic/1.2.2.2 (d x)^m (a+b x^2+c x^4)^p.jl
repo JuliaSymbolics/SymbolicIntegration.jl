@@ -267,7 +267,7 @@ file_rules = [
                 pos((~a) * (~c)) ?
                 let q = rt((~a) ⨸ (~c), 2)
                     # The rounded split can incorrectly cancel a factor in the first integral.
-                    eq(2 * q - (~b) ⨸ (~c), 0) ?
+                    rounds_to_zero(2 * q - (~b) ⨸ (~c)) ?
                     integrate_rational_quartic((~a), (~b), (~c), 0, 1, (~x)) :
                     1 ⨸ 2 * ∫((q + (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x)) - 1 ⨸ 2 * ∫((q - (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x))
             end : nothing
