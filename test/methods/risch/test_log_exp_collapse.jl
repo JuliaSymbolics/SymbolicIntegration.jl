@@ -152,7 +152,7 @@ end
 end
 
 @testset "[Risch] log/exp collapse inside scalar dependent calls" begin
-    @variables x t::Float64 n::Int cb(..) cb2(..) vec_cb(..)[1:2]
+    @variables x t::Float64 n::Int q::Rational{Int} cb(..) cb2(..) vec_cb(..)[1:2]
     rational = 1 / (1 + x^2)
     pure_callback(z::Float64) = z * z + 1
     cases = (
@@ -166,14 +166,15 @@ end
         (cb2(cb(log(exp(t)))), cb2(cb(t))),
         (cb2(cb(1 + log(exp(t)))), cb2(cb(1 + t))),
     )
-    for (lhs, rhs) in cases
+    @testset "$lhs - $rhs" for (lhs, rhs) in cases
         f = rational + lhs - rhs
         integrand = build_function(f, x, t, cb, cb2; expression = Val(false))
         for catch_errors in (true, false)
             result = integrate(f, x, RischMethod(; catch_errors))
             @test isequal(result, atan(x))
             slope = build_function(Symbolics.derivative(result, x), x; expression = Val(false))
-            for (point, sample) in ((0.75, 2.0), (-0.25, 1.0))
+            for (point, sample) in ((0.75, 0.3), (0.75, 1.3), (0.75, 2.0), (-0.25, 1.0))
+                @test integrand(point, sample, pure_callback, pure_callback) ≈ inv(1 + point^2)
                 @test slope(point) ≈ integrand(point, sample, pure_callback, pure_callback)
             end
         end
@@ -181,10 +182,14 @@ end
 
     typed_callback(::Float64) = 0.25
     typed_callback(::Int) = 1.5
+    typed_callback(::Rational) = 1.5
+    typed_callback(::BigFloat) = 1.5
     typed_cases = (
         (rational + cb(log(exp(n))) - cb(n), n, 0),
         (rational + cb2(cb(1 + log(exp(n)))) - cb2(cb(1 + n)), n, 0),
         (rational + cb(1 + log(exp(t)) - t) - cb(1), t, 2.0),
+        (rational + cb(exp(2 * log(q))) - cb(q^2), q, 3 // 2),
+        (rational + cb(t^2) - cb(exp(big(2) * log(t))), t, 1.3),
     )
     for (f, arg, sample) in typed_cases
         integrand = build_function(f, x, arg, cb, cb2; expression = Val(false))
@@ -198,6 +203,42 @@ end
             Symbolics.unwrap(integrate(f, x, RischMethod())),
             SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
         )
+    end
+
+    @testset "Discontinuous and numerically distinct scalar callback arguments" begin
+        function assert_preserved(expr)
+            @test_throws SymbolicIntegration.NotImplementedError integrate(
+                expr, x, RischMethod(catch_errors = false)
+            )
+            uneval = Symbolics.unwrap(integrate(expr, x, RischMethod(catch_errors = true)))
+            @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(expr), Symbolics.unwrap(x)))
+            @test SymbolicUtils.arguments(uneval)[1] === Symbolics.unwrap(expr)
+            @test SymbolicUtils.arguments(uneval)[2] === Symbolics.unwrap(x)
+        end
+
+        floor_diff = rational + cb(floor(log(exp(t)))) - cb(floor(t))
+        eval_floor = build_function(floor_diff, x, t, cb; expression = Val(false))
+        @test eval_floor(0.75, prevfloat(1.0), identity) == inv(1 + 0.75^2) + 1.0
+        @test eval_floor(0.75, 0.3, identity) == inv(1 + 0.75^2)
+        assert_preserved(floor_diff)
+
+        scaled_diff = rational + cb(exp(2 * log(t))) - cb(t^2)
+        eval_scaled = build_function(scaled_diff, x, t, cb; expression = Val(false))
+        threshold(z) = Float64(z > 9.0)
+        @test eval_scaled(0.75, 3.0, threshold) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(scaled_diff)
+
+        @variables a::Float64 b::Float64
+        product_diff = rational + cb(exp(160 * log(a * b))) - cb(a^160 * b^160)
+        eval_product = build_function(product_diff, x, a, b, cb; expression = Val(false))
+        is_fin(z) = Float64(isfinite(z))
+        @test eval_product(0.75, 100.0, 0.01, is_fin) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(product_diff)
+
+        extreme_exp = rational + cb(exp(typemin(Int) * log(t)))
+        eval_extreme = build_function(extreme_exp, x, t, cb; expression = Val(false))
+        @test eval_extreme(0.75, 1.0, identity) == inv(1 + 0.75^2) + 1.0
+        assert_preserved(extreme_exp)
     end
 end
 
