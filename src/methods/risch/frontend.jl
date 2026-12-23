@@ -440,6 +440,30 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function exact_integer_value(value)
+    value isa Integer && return value
+    value isa Rational && isone(denominator(value)) && return numerator(value)
+    return nothing
+end
+
+function exact_integer_exponent(value)
+    n = exact_integer_value(value)
+    return n !== nothing && -typemax(Int) <= n <= typemax(Int) ? Int(n) : nothing
+end
+
+# A symbolic base keeps the integer type the exponent was written in, since
+# SymbolicUtils distributes the power over numeric coefficients in that type.
+function exact_integer_power(base, exponent::Int, written::Integer = exponent)
+    if base isa Integer
+        return exponent < 0 ? (1 // big(base))^(-exponent) : big(base)^exponent
+    elseif base isa Rational
+        return Rational{BigInt}(base)^exponent
+    end
+    return base^written
+end
+
+written_integer_exponent(value) = value isa Rational ? numerator(value) : value
+
 function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
     SymbolicUtils.issym(x) && return true
     return iscall(x) && SymbolicUtils.default_is_atomic(x)
@@ -752,8 +776,12 @@ function analyze_expr(
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
         p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names, memo)
         p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names, memo)
-        if isa(p2, Integer)
-            res = p1^p2
+        float_exponent = exact_float_coefficient(p2)
+        exponent = exact_integer_exponent(something(float_exponent, p2))
+        if exponent !== nothing
+            base = something(exact_float_coefficient(p1), p1)
+            written = float_exponent === nothing ? written_integer_exponent(p2) : exponent
+            res = exact_integer_power(base, exponent, written)
             memo[f] = res
             return res
         elseif isa(p2, Number)
@@ -1191,11 +1219,15 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        @assert isa(as[2], Integer)
-        if as[2] >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^as[2]
+        exponent = exact_integer_exponent(something(exact_float_coefficient(as[2]), as[2]))
+        @assert exponent !== nothing
+        base = transform_symtree_to_mpoly(as[1], vars, vars_mpoly)
+        if base isa Union{Integer, Rational}
+            return exact_integer_power(base, exponent)
+        elseif exponent >= 0
+            return base^exponent
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-as[2])
+            return 1 // base^(-exponent)
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
@@ -1372,8 +1404,9 @@ function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     end
     exponent = if op === (^)
         value = unwrap_const(args[2])
-        if value isa Integer
-            extended && !(0 <= value <= 6) && return false
+        degree = exact_integer_exponent(value)
+        if degree !== nothing
+            extended && !(0 <= degree <= 6) && return false
             return collect_radicals!(radicals, args[1], x, extended, transcendental)
         end
         value
@@ -1564,6 +1597,8 @@ function evaluate_radical_result(expr, values, field)
     if op === (^)
         base = evaluate_radical_result(args[1], values, field)
         exponent = unwrap_const(args[2])
+        degree = exact_integer_exponent(exponent)
+        degree === nothing || return base^degree
         return exponent isa Integer ? base^exponent : radical_sqrt(base)^numerator(exponent)
     end
     inputs = map(arg -> evaluate_radical_result(arg, values, field), args)
