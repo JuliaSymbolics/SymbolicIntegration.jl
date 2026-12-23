@@ -138,6 +138,7 @@ end
             include("methods/risch/test_zero_array.jl")
             include("methods/risch/test_textbook_transcendentals.jl")
             include("methods/risch/test_trig_integrals.jl")
+            include("methods/risch/test_exact_algebraic_coefficients.jl")
             include("methods/risch/test_algebraic_closure.jl")
             include("methods/risch/test_log_exp_collapse.jl")
             include("methods/risch/test_commensurate_arguments.jl")
