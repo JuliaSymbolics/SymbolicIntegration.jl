@@ -69,8 +69,8 @@ function substitution_monomial_degree(f, x)
     SymbolicUtils.issym(base) && is_same_symbol(base, x) || return nothing
     exponent = args[2]
     SymbolicUtils.isconst(exponent) || return nothing
-    n = unwrap_const(exponent)
-    return n isa Integer && n > 0 ? n : nothing
+    n = exact_integer_value(unwrap_const(exponent))
+    return n !== nothing && n > 0 ? n : nothing
 end
 
 function match_monomial_derivative(radicand, factor, inverted::Bool, x)
@@ -130,7 +130,7 @@ function substitution_argument(f, x)::Bool
     if op === (^)
         args = arguments(f)
         exponent = args[2]
-        SymbolicUtils.isconst(exponent) && unwrap_const(exponent) isa Integer || return false
+        SymbolicUtils.isconst(exponent) && exact_integer_value(unwrap_const(exponent)) !== nothing || return false
         return substitution_argument(args[1], x)
     end
     if op === (+) || op === (*) || op === (/) ||
