@@ -279,16 +279,16 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
     end
 
     neim_pass || matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
-    if rule.args[1] === :* && length(arg_data) > length(arg_rule)
-        # Bind the whole coefficient of a product such as -sqrt(2)*x.
+    if (rule.args[1] === :* || rule.args[1] === :+) && length(arg_data) > length(arg_rule)
+        # Bind the whole constant of a product such as -sqrt(2)*x or a sum such as 2 - sqrt(2) + x^2.
         constants = SymsType[]
-        factors = SymsType[]
+        others = SymsType[]
         for arg in arg_data
-            push!(is_constant(arg) ? constants : factors, arg)
+            push!(is_constant(arg) ? constants : others, arg)
         end
-        length(factors) + 1 == length(arg_rule) || return FAIL_DICT
-        pushfirst!(factors, reduce(*, constants))
-        arg_data = factors
+        length(others) + 1 == length(arg_rule) || return FAIL_DICT
+        pushfirst!(others, reduce(operation(data) === (+) ? (+) : (*), constants))
+        arg_data = others
     end
     length(arg_data) == length(arg_rule) || return FAIL_DICT
 

@@ -55,7 +55,13 @@ end
     end
 
     @testset "antiderivatives are exact" begin
-        for f in [1 / (x^2 - 2), 1 / (x^2 + 2), 1 / sqrt(2 + x^2), sqrt(3 - x^2)]
+        r = Num(SI.rubi_sqrt(2))
+        for f in [
+                1 / (x^2 - 2), 1 / (x^2 + 2), 1 / sqrt(2 + x^2), sqrt(3 - x^2),
+                # Rules bind the whole constant of a product and of a sum.
+                1 / (1 - r * x), 1 / (2 - r + x^2), 1 / (3 + r + x),
+                x^2 / (2 + 4x^2 + x^4), 1 / (2 + 4x^2 + x^4), x^2 / (1 + 3x^2 + x^4),
+            ]
             result = integrate(f, x, RuleBasedMethod())
             @test !SI.contains_int(result)
             @test !has_inexact_number(result)
@@ -145,6 +151,35 @@ end
         # Dependent roots stay exact however many terms there are.
         d = sum(SymbolicUtils.term(sqrt, 2 * n^2) for n in 1:10) - 55 * SI.rubi_sqrt(2)
         @test SI.constant_sign(d) == 0
+    end
+
+    @testset "large powers are not evaluated exactly" begin
+        c = SymbolicUtils.term(^, 1 - SI.rubi_sqrt(2) / 1_000_000, 10_000)
+        @test SI.algebraic_constant_value(c) === nothing
+        @test SI.constant_sign(c) == 1
+        @test SI.constant_sign(-c) == -1
+        @test isequal(integrate(x * Num(c), x, RuleBasedMethod()), Num(c) * x^2 / 2)
+    end
+
+    @testset "a shared constant is evaluated once" begin
+        # Without sharing, the walk visits 2^40 nodes.
+        c = SymbolicUtils.term(sqrt, 2; type = Real)
+        for _ in 1:40
+            c = SymbolicUtils.term(/, SymbolicUtils.term(+, c, c; type = Real), 2; type = Real)
+        end
+        @test SI.constant_sign(c) == 1
+        @test SI.constant_sign(c - SymbolicUtils.term(exp, 1)) == -1
+        @test isequal(SI.fold_zero_constants(c + Symbolics.value(x)), c + Symbolics.value(x))
+    end
+
+    @testset "comparisons ignore the ambient BigFloat precision" begin
+        # The difference is about -1.03e-38.
+        c = SymbolicUtils.term(sqrt, 2) - big"1.41421356237309504880168872420969807858"
+        @test SI.constant_sign(c) == -1
+        setprecision(BigFloat, 8) do
+            @test SI.constant_sign(c) == -1
+            @test SI.gt(SymbolicUtils.term(exp, 1), 2.718281828)
+        end
     end
 
     @testset "a coefficient that almost cancels selects the right logarithm" begin

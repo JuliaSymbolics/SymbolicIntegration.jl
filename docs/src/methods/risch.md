@@ -375,6 +375,10 @@ integrate(1/(x^2 - 2), x, RischMethod())
 # (1//4)*log(sqrt(2) - x)*sqrt(2) - (1//4)*log(sqrt(2) + x)*sqrt(2)
 ```
 
+This real logarithmic form applies for `-sqrt(2) < x < sqrt(2)`. Use
+`log(abs(argument))` for a real antiderivative on other intervals that exclude
+the poles.
+
 SymbolicUtils 4.49 and later preserve exact radicals during simplification.
 To verify an antiderivative when conjugate factors survive simplification,
 evaluate the derivative residual at sample points or compare with an expected
