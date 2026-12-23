@@ -2114,6 +2114,10 @@ function integrate_risch(
             analyze_expr(collapsed, x; merged_tangents)
         catch e
             e isa NotImplementedError || rethrow()
+            if !non_symbol_coordinate
+                params = supported_parameters(f, x)
+                isempty(params) || return integrate_parameterized(f, x, params)
+            end
             rewritten = !isequal(collapsed, exact_f)
             fallback = rewritten ? collapsed : f
             result = integrate_linear_radicals(fallback, x; max_residue_degree = max_radical_residue_degree)
