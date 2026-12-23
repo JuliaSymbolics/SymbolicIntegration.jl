@@ -136,9 +136,37 @@ end
         @test SI.constant_sign(-c) == -1
         result = integrate(Num(c) / (x^2 + 1), x, RuleBasedMethod())
         @test !SI.contains_int(result)
+        # The same roots in the opposite order: rounding must not invent a sign.
+        roots = [SymbolicUtils.term(sqrt, p) for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29)]
+        z = SymbolicUtils.term(-, SymbolicUtils.term(+, roots...), SymbolicUtils.term(+, reverse(roots)...))
+        @test SI.constant_sign(z) === nothing
+        @test !SI.gt(z, 0)
+        @test !SI.lt(z, 0)
         # Dependent roots stay exact however many terms there are.
         d = sum(SymbolicUtils.term(sqrt, 2 * n^2) for n in 1:10) - 55 * SI.rubi_sqrt(2)
         @test SI.constant_sign(d) == 0
+    end
+
+    @testset "a coefficient that almost cancels selects the right logarithm" begin
+        # `p - q * sqrt(2)` is about 1.7e-14, but `Float64` rounds it to -0.0039.
+        p, q = 30122754096401, 21300003689580
+        term(op, args...) = SymbolicUtils.term(op, args...; type = Real)
+        a = term(+, term(-, p, term(*, q, term(sqrt, 2))))
+        @test setprecision(() -> p - q * sqrt(big(2)) > 0, BigFloat, 256)
+        @test SI.constant_sign(a) == 1
+        @test !SI.negative_definite_quadratic(a, 0, -1)
+        @test SI.negative_definite_quadratic(term(-, a), 0, -1)
+        @test isequal(integrate(x / (Num(a) - x^2), x, RuleBasedMethod()), log(p - q * term(sqrt, 2) - x^2) / -2)
+        # The same decision when a transcendental term rules out exact arithmetic.
+        e = term(exp, 1)
+        b = term(-, term(+, a, e), e)
+        @test SI.algebraic_constant_value(b) === nothing
+        @test SI.constant_sign(b) == 1
+        @test !SI.negative_definite_quadratic(b, 0, -1)
+        # Coefficients that are not finite real constants are never definite.
+        @test !SI.negative_definite_quadratic(-1 + im, 0, -1)
+        @test !SI.negative_definite_quadratic(-Inf, 0, -1)
+        @test !SI.negative_definite_quadratic(-1, NaN, -1)
     end
 
     @testset "a zero coefficient does not abort the integration" begin
@@ -155,11 +183,17 @@ end
     @testset "registered functions are not executed" begin
         a = Num(SymbolicUtils.term(counted_constant, 77; type = Real))
         COUNTED_CALLS[] = 0
-        integrate(1 / (1 + a * x^2), x, RuleBasedMethod())
+        for f in (1 / (1 + a * x^2), x / (a + x^2), x / (a - x^2), x^3 / (a - x^4))
+            integrate(f, x, RuleBasedMethod())
+        end
+        @test !SI.negative_definite_quadratic(Symbolics.value(a), 0, -1)
         @test COUNTED_CALLS[] == 0
 
         @test SI.neg(1 - SymbolicUtils.term(exp, 1))
         @test SI.gt(SymbolicUtils.term(exp, 1), 2)
+        # An irrational coefficient, which Symbolics wraps in `identity`.
+        @test SI.negative_definite_quadratic(-3, SymbolicUtils.term(identity, π; type = Real), -2)
+        @test !SI.negative_definite_quadratic(-2, SymbolicUtils.term(identity, π; type = Real), -1)
     end
 
     @testset "exact operands of a comparison do not overflow" begin

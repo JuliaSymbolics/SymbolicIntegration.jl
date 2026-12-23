@@ -96,7 +96,8 @@ function real_after_substitution(u)
 end
 
 reciprocal_log(u) = real_after_substitution(u) ? log(abs(u)) : log(u)
-const CONSTANT_OPERATIONS = (+, -, *, /, ^, sqrt, exp, log)
+# Symbolics stores an irrational coefficient such as `π` as `identity(π)`.
+const CONSTANT_OPERATIONS = (+, -, *, /, ^, sqrt, exp, log, identity)
 
 function is_constant(u)
     u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
@@ -137,6 +138,7 @@ function algebraic_constant_value(u)
     end
     op === log && iszero(vals[1]) && return NaN
     op === sqrt && return 2 * Nemo.degree(vals[1]) > MAX_ALGEBRAIC_DEGREE ? nothing : sqrt(vals[1])
+    op === identity && return vals[1]
     op === (-) && length(vals) == 1 && return -vals[1]
     op in (+, *, -, /) && return reduce((a, b) -> bounded_algebraic(op, a, b), vals)
     return nothing
@@ -150,7 +152,24 @@ function approximate_constant_value(u)
     return SymbolicUtils.operation(u)(map(approximate_constant_value, SymbolicUtils.arguments(u))...)
 end
 
-# Keep comparisons exact even when floating-point cancellation changes the sign.
+# Certified enclosure of a `u` that satisfies `is_constant`. A number type without a
+# known enclosure becomes `NaN`, which leaves every comparison undecided.
+function constant_enclosure(C, u)
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Complex && return constant_enclosure(C, real(u)) + constant_enclosure(C, imag(u)) * Nemo.onei(C)
+    u isa AbstractFloat && return C(big(u))
+    u isa Union{Integer, Rational, AbstractIrrational} && return C(u)
+    u isa Number && return C(NaN)
+    op, args = SymbolicUtils.operation(u), SymbolicUtils.arguments(u)
+    if op === (^)
+        exponent = SymbolicUtils.unwrap_const(args[2])
+        exponent isa Integer && return constant_enclosure(C, args[1])^exponent
+    end
+    return op((constant_enclosure(C, arg) for arg in args)...)
+end
+
+# Compare exactly where possible. Otherwise decide only when interval arithmetic
+# certifies the sign of the difference, and return `nothing` when it does not.
 function compare_constants(u, v)
     (is_constant(u) && is_constant(v)) || return nothing
     a, b = algebraic_constant_value(u), algebraic_constant_value(v)
@@ -158,9 +177,12 @@ function compare_constants(u, v)
     if a !== nothing && b !== nothing
         return Nemo.is_real(a) && Nemo.is_real(b) ? cmp(a, b) : nothing
     end
-    c, d = approximate_constant_value(u), approximate_constant_value(v)
-    all(w -> isreal(w) && isfinite(w), (c, d)) || return nothing
-    return cmp(real(c), real(d))
+    C = Nemo.AcbField(256; cached = false)
+    c, d = constant_enclosure(C, u), constant_enclosure(C, v)
+    all(w -> isfinite(w) && iszero(imag(w)), (c, d)) || return nothing
+    difference = real(c - d)
+    Nemo.contains_zero(difference) && return iszero(difference) ? 0 : nothing
+    return Nemo.is_positive(difference) ? 1 : -1
 end
 
 constant_sign(u) = compare_constants(u, 0)
@@ -182,37 +204,10 @@ function fold_zero_constants(u)
     return op(folded...)
 end
 
-# The value of a numeric constant coefficient: exact for rational and floating
-# point numbers, a `BigFloat` for an exact irrational constant such as `π` or
-# `sqrt(2)`, and `nothing` for anything that is not a finite real constant.
-function definite_coefficient_value(v)
-    v = SymbolicUtils.unwrap_const(v)
-    v isa Union{Integer, Rational} && return Rational{BigInt}(v)
-    v isa AbstractFloat && return isfinite(v) ? Rational{BigInt}(v) : nothing
-    v isa AbstractIrrational && return setprecision(() -> big(v), BigFloat, 256)
-    v isa SymbolicUtils.BasicSymbolic || return nothing
-    isempty(Symbolics.get_variables(v)) || return nothing
-    value = try
-        setprecision(BigFloat, 256) do
-            SymbolicUtils.unwrap_const(substitute(v, Dict(); fold = Val(true)))
-        end
-    catch
-        return nothing
-    end
-    value isa Real && isfinite(value) || return nothing
-    return big(value)
-end
-
 function negative_definite_quadratic(a, b, c)
-    values = map(definite_coefficient_value, (a, b, c))
-    any(isnothing, values) && return false
-    a, b, c = values
-    discriminant = 4 * a * c - b^2
-    all(v -> v isa Rational, values) && return c < 0 && discriminant > 0
-    # An irrational coefficient is known only to working precision: decide
-    # only when the margin is far above the rounding error.
-    tolerance = 1.0e-40 * (abs(4 * a * c) + b^2)
-    return c < 0 && discriminant > tolerance
+    term(op, args...) = SymbolicUtils.term(op, args...; type = Real)
+    discriminant = term(-, term(*, 4, a, c), term(^, b, 2))
+    return isequal(constant_sign(c), -1) && isequal(constant_sign(discriminant), 1)
 end
 
 function negative_definite_binomial(a, b, n)
