@@ -369,12 +369,26 @@ end
         )
     end
 
+    @testset "Constant square root times a parameter polynomial" begin
+        integrand = (3 + 0 * x)^(1 // 2) * (A + B * x)
+        simplified = 1.7320508075688772(A + B * x)
+        primitive = integrate(integrand, x, RischMethod(catch_errors = false))
+        @test isequal(
+            integrate(integrand, x, RischMethod()),
+            (3900231685776981 // 2251799813685248) * A * x +
+                (3900231685776981 // 4503599627370496) * B * (x^2),
+        )
+        derivative = Symbolics.expand_derivatives(Differential(x)(primitive))
+        @test value_at(derivative, Dict(x => 2.0, A => 3.0, B => 4.0)) ≈
+            value_at(simplified, Dict(x => 2.0, A => 3.0, B => 4.0)) rtol = 8eps()
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x) + sqrt(1 + x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
                 cos(sqrt(x)) + sin(sqrt(1 + x)), sqrt(a + x) / (1 + x^2),
                 (2x)^(1 // 2) * (A + B * x), (b * x)^(3 // 2) * (A + B * x),
-                (3 + 0 * x)^(1 // 2) * (A + B * x), (a + 0 * x)^(3 // 2) * (A + B * x),
+                (a + 0 * x)^(3 // 2) * (A + B * x),
             )
             @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
             @test_throws SymbolicIntegration.NotImplementedError integrate(
