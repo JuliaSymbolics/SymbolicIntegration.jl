@@ -1200,7 +1200,9 @@ function is_affine_coefficient(coefficient, extended)
         extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false)
+function integrate_linear_radicals(
+        f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false, decline_nonnegative_poles::Bool = false
+    )
     change = linear_radical_change(f, x)
     change === nothing && return nothing
     _, u = polynomial_ring(Nemo.QQ, :u)
@@ -1209,6 +1211,10 @@ function integrate_linear_radicals(f, x; max_residue_degree::Integer, decline_ze
     catch e
         decline_zero_denominator && e isa DivideError || rethrow()
         return nothing
+    end
+    if decline_nonnegative_poles
+        poles = distinct_euler_roots(denominator(rational))
+        all(r -> isreal(r) && real(r) < 0, poles) || return nothing
     end
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
@@ -1900,7 +1906,7 @@ function integrate_square_radicand(integrand, u, x, center, scale; max_residue_d
     return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
 end
 
-function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+function quadratic_radical_scope(f, x)
     found = find_radicals(f, x)
     found === nothing && return nothing
     f, radicals = found
@@ -1913,21 +1919,29 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     radicand, _ = first(values(radicals))
     quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
     isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
-
-    y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
-    replacements = Dict{typeof(x), typeof(x)}()
-    for (radical, (base, exponent)) in radicals
-        isequal(base, radicand) ||
-            transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
-        replacements[radical] = y^Int(numerator(exponent))
+    for (base, _) in values(radicals)
+        isequal(base, radicand) || transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
     end
-    rational_expression = substitute(f, replacements; fold = Val(true))
-
     c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
     center = -b / (2a)
     vertex = c + b * center / 2
     # Radicands with two distinct real zeros or without a real domain are not supported.
     a > 0 && vertex >= 0 || return nothing
+    return (; f, radicals, a, center, vertex)
+end
+
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    scope = quadratic_radical_scope(f, x)
+    scope === nothing && return nothing
+    (; f, radicals, a, center, vertex) = scope
+
+    y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
+    replacements = Dict{typeof(x), typeof(x)}()
+    for (radical, (_, exponent)) in radicals
+        replacements[radical] = y^Int(numerator(exponent))
+    end
+    rational_expression = substitute(f, replacements; fold = Val(true))
+
     # The primitive is accurate next to the center when x - center is exact there, or when
     # rounding the center stays far below the vertex half-width.
     binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)

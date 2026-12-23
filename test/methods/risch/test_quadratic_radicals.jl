@@ -550,6 +550,7 @@ end
         ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1, -3),
         ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1, -3),
         ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1, nothing),
+        ("sqrt(1 + x^2) - 3, x > 0", sqrt(1 + x^2) - 3, sqrt(8.0), 1, nothing),
     )
     @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side, vertex_parameter) in branches,
             k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)

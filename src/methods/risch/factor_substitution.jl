@@ -177,9 +177,11 @@ function format_substitution_primitive(f)
     return nothing
 end
 
-function substitution_primitive(transformed, t, radicand; max_residue_degree, decline_zero_denominator = false)
+function substitution_primitive(transformed, t, radicand; max_residue_degree, rational = false, quadratic_scope = false)
     result = try
-        integrate_linear_radicals(transformed, t; max_residue_degree, decline_zero_denominator)
+        integrate_linear_radicals(
+            transformed, t; max_residue_degree, decline_zero_denominator = rational, decline_nonnegative_poles = quadratic_scope
+        )
     catch e
         e isa Union{NotImplementedError, AlgorithmFailedError} || rethrow()
         return nothing
@@ -361,7 +363,7 @@ function rational_substitution_candidates(factors, x)
     return unique!(radicands)
 end
 
-function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
+function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree, quadratic_scope = false)
     candidates = rational_substitution_candidates(factors, x)
     (candidates === nothing || isempty(candidates)) && return nothing
     derivative_factors = empty(factors)
@@ -394,7 +396,7 @@ function integrate_rational_factor_substitution(factors, scalar, x; max_residue_
             g = substitute(factor, replacements; fold = Val(true))
             transformed = inverse ? transformed / g : transformed * g
         end
-        result = substitution_primitive(transformed, t, radicand; max_residue_degree, decline_zero_denominator = true)
+        result = substitution_primitive(transformed, t, radicand; max_residue_degree, rational = true, quadratic_scope)
         result === nothing || return result
     end
     return nothing
@@ -410,5 +412,8 @@ function integrate_factor_substitution(f, x; max_residue_degree)
         result = integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
         result === nothing || return result
     end
-    return integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree)
+    # The quadratic Euler primitive keeps its centered factors and pole guards for clustered poles,
+    # so a quadratic radical integrand is substituted only when every pole is real and negative.
+    quadratic_scope = quadratic_radical_scope(f, x) !== nothing
+    return integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree, quadratic_scope)
 end
