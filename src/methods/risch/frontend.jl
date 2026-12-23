@@ -2180,8 +2180,11 @@ function integrate_risch(
                 # Use the original expression if back-substitution could
                 # distribute a rewritten fractional power.
                 factor_input = rewritten && contains_fractional_power(fallback) ? f : fallback
-                if iscall(factor_input) && operation(factor_input) in (*, /)
-                    result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                if iscall(factor_input)
+                    op = operation(factor_input)
+                    if op === (*) || op === (/)
+                        result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                    end
                 end
             end
             if result === nothing && (!non_symbol_coordinate || (iscall(fallback) && operation(fallback) === cos))
