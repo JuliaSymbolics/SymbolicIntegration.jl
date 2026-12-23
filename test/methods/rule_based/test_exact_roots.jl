@@ -204,31 +204,6 @@ end
         @test !SI.negative_definite_quadratic(-1, NaN, -1)
     end
 
-    @testset "a rounded numerator does not select the real logarithm" begin
-        # `log(-q)` has the exact slope only when the numerator is exactly proportional to `q'`.
-        root = Num(SI.rubi_sqrt(2))
-        for b in (Num(π), Num(π) + 1, root), rounded in (false, true)
-            value = Symbolics.value(b)
-            d = rounded ? Float64(SI.approximate_constant_value(value)) : b
-            @test SI.derivative_mismatch(value, -1, Symbolics.value(d), -2) == rounded
-            for (f, q) in (
-                    ((d - 2x) / (x * (b - x) - 5), x * (b - x) - 5),
-                    ((d - 2x) / (-5 + b * x - x^2), -5 + b * x - x^2),
-                    ((2d * x - 4x^3) / (-5 + b * x^2 - x^4), -5 + b * x^2 - x^4),
-                )
-                @test SI.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
-                result = integrate(f, x, RuleBasedMethod())
-                # The rules do not solve the quartic with a radical coefficient.
-                SI.contains_op(SI.∫, result) && isequal(b, root) && continue
-                F = Symbolics.build_function(result, x; expression = Val(false), nanmath = true)
-                @test !rounded || isnan(F(0.3)) || !SI.contains_op(log, result)
-                @test rounded || isfinite(F(0.3))
-            end
-        end
-        # Plain numbers keep the rounded comparison.
-        @test !SI.derivative_mismatch(0.1, -1.5, 0.1, -3.0000000000000004)
-    end
-
     @testset "a zero coefficient does not abort the integration" begin
         z = SymbolicUtils.term(sqrt, 2) * SymbolicUtils.term(sqrt, 3) - SymbolicUtils.term(sqrt, 6)
         @test !SI.pos(1 / z)

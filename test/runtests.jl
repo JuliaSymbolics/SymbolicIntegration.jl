@@ -123,10 +123,12 @@ end
             # Include Risch method test suites
             include("methods/risch/test_constant_integrands.jl")
             include("methods/risch/test_float_coefficients.jl")
+            include("methods/risch/test_rational_integer_exponents.jl")
             include("methods/risch/test_rational_integration.jl")
             include("methods/risch/test_integrate_rational.jl")
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_full_linear_radicals.jl")
+            include("methods/risch/test_integration_by_parts.jl")
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_paired_residues.jl")
             include("methods/risch/test_euler_primitive.jl")

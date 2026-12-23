@@ -57,8 +57,6 @@ Rule replacements preserve exact square roots. Sign predicates compare rational
 radical expressions exactly. Constants built from `exp`, `log` and general powers,
 such as `π - exp(1)`, and sums of many independent roots are compared with interval
 arithmetic, and the predicate stays undecided when that cannot certify the sign.
-The form `log(-q)` is used for a negative quadratic `q` only when the numerator is not
-provably different from a multiple of `q'`, so `Float64(π)` does not count as `π`.
 Other functions, including registered ones, are never evaluated. Some results, including the rule-based integral
 of `1/(x^3 - 1)`, still contain floating-point coefficients.
 
