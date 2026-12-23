@@ -119,12 +119,26 @@ end
         # through `simplify`, which does not see that.
         z = SI.rubi_sqrt(2) * SI.rubi_sqrt(3) - SI.rubi_sqrt(6)
         @test SI.constant_sign(z) == 0
+        @test SI.rounds_to_zero(z)
         @test !SI.pos(z)
         @test !SI.neg(z)
         @test SI.ge(z, 0)
         @test SI.le(z, 0)
         @test !SI.gt(z, 0)
         @test !SI.lt(z, 0)
+    end
+
+    @testset "many independent roots are not evaluated exactly" begin
+        # The sum has degree 2^10. Computing it exactly takes longer than ten minutes.
+        c = sum(SI.rubi_sqrt(p) for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29))
+        @test SI.algebraic_constant_value(c) === nothing
+        @test SI.constant_sign(c) == 1
+        @test SI.constant_sign(-c) == -1
+        result = integrate(Num(c) / (x^2 + 1), x, RuleBasedMethod())
+        @test !SI.contains_int(result)
+        # Dependent roots stay exact however many terms there are.
+        d = sum(SymbolicUtils.term(sqrt, 2 * n^2) for n in 1:10) - 55 * SI.rubi_sqrt(2)
+        @test SI.constant_sign(d) == 0
     end
 
     @testset "a zero coefficient does not abort the integration" begin

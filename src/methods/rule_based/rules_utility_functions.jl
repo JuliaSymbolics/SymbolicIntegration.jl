@@ -106,6 +106,15 @@ function is_constant(u)
     return any(f -> f === op, CONSTANT_OPERATIONS) && all(is_constant, SymbolicUtils.arguments(u))
 end
 
+# A sum of `k` independent square roots has degree `2^k`, and the cost of exact
+# arithmetic grows with the degree. Constants above this degree are not evaluated exactly.
+const MAX_ALGEBRAIC_DEGREE = 32
+
+function bounded_algebraic(op, a, b)
+    (a === nothing || b === nothing) && return nothing
+    return Nemo.degree(a) * Nemo.degree(b) > MAX_ALGEBRAIC_DEGREE ? nothing : op(a, b)
+end
+
 # Only evaluate arithmetic calls, even when a registered function has no variables.
 function algebraic_constant_value(u)
     u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
@@ -122,11 +131,14 @@ function algebraic_constant_value(u)
     if op === (^)
         exponent = SymbolicUtils.unwrap_const(args[2])
         exponent isa Integer || exponent == 1 // 2 || return nothing
-        return iszero(vals[1]) && exponent < 0 ? NaN : vals[1]^exponent
+        iszero(vals[1]) && exponent < 0 && return NaN
+        exponent isa Integer || 2 * Nemo.degree(vals[1]) <= MAX_ALGEBRAIC_DEGREE || return nothing
+        return vals[1]^exponent
     end
     op === log && iszero(vals[1]) && return NaN
-    op in (+, *) && return reduce(op, vals)
-    op in (-, /, sqrt) && return op(vals...)
+    op === sqrt && return 2 * Nemo.degree(vals[1]) > MAX_ALGEBRAIC_DEGREE ? nothing : sqrt(vals[1])
+    op === (-) && length(vals) == 1 && return -vals[1]
+    op in (+, *, -, /) && return reduce((a, b) -> bounded_algebraic(op, a, b), vals)
     return nothing
 end
 
@@ -461,7 +473,10 @@ end
 
 # An exact nonzero constant such as `2sqrt(10^16 + 1) - 2 * 10^8` still evaluates to
 # zero in `Float64`, so an antiderivative must not divide by it.
-rounds_to_zero(u) = eq(u, 0) || (is_constant(u) && iszero(approximate_constant_value(u)))
+function rounds_to_zero(u)
+    eq(u, 0) && return true
+    return is_constant(u) && (constant_sign(u) == 0 || iszero(approximate_constant_value(u)))
+end
 
 function integrate_rational_quartic(a, b, c, d, e, x)
     coefficients = (a, b, c, d, e)
