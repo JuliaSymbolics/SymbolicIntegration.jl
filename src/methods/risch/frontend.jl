@@ -1200,6 +1200,13 @@ function is_affine_coefficient(coefficient, extended)
         extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
 end
 
+# Whether a polynomial has at most one distinct root, which is real and negative.
+function has_single_negative_pole(q)
+    reduced = divexact(q, gcd(q, derivative(q)))
+    degree(reduced) <= 0 && return true
+    return degree(reduced) == 1 && coeff(reduced, 0) * coeff(reduced, 1) > 0
+end
+
 function integrate_linear_radicals(
         f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false, decline_nonnegative_poles::Bool = false
     )
@@ -1212,10 +1219,7 @@ function integrate_linear_radicals(
         decline_zero_denominator && e isa DivideError || rethrow()
         return nothing
     end
-    if decline_nonnegative_poles
-        poles = distinct_euler_roots(denominator(rational))
-        all(r -> isreal(r) && real(r) < 0, poles) || return nothing
-    end
+    decline_nonnegative_poles && !has_single_negative_pole(denominator(rational)) && return nothing
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
 end
