@@ -23,6 +23,106 @@
 
 using SpecialFunctions: SpecialFunctions
 
+# SymbolicUtils/Symbolics register 1-argument `SpecialFunctions.gamma(x)` as monadic,
+# but omit the 2-argument upper incomplete gamma `SpecialFunctions.gamma(a, x)` used by
+# exponential integration rules (e.g. rules 2_1_4, 2_1_6, 2_3_15, 2_3_26).
+function _symbolic_gamma(::Type{V}, a, b) where {V}
+    a = Symbolics.unwrap(a)
+    b = Symbolics.unwrap(b)
+    SymbolicUtils.symtype(a) <: Number || throw(
+        ArgumentError(
+            "The function $(SpecialFunctions.gamma) cannot be applied to $a which is not a Number-like object."
+        )
+    )
+    SymbolicUtils.symtype(b) <: Number || throw(
+        ArgumentError(
+            "The function $(SpecialFunctions.gamma) cannot be applied to $b which is not a Number-like object."
+        )
+    )
+    return SymbolicUtils.term(
+        SpecialFunctions.gamma,
+        SymbolicUtils.Const{V}(a),
+        SymbolicUtils.Const{V}(b);
+        vartype = V,
+    )
+end
+
+if !hasmethod(
+        SpecialFunctions.gamma,
+        Tuple{
+            SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+            SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        },
+    )
+    function SymbolicUtils.promote_symtype(
+            ::typeof(SpecialFunctions.gamma),
+            ::Type{T},
+            ::Type{S},
+        ) where {T <: Number, S <: Number}
+        return promote_type(T, S, Real)
+    end
+
+    function SymbolicUtils.promote_shape(
+            ::typeof(SpecialFunctions.gamma),
+            sh1::SymbolicUtils.ShapeT,
+            sh2::SymbolicUtils.ShapeT,
+        )
+        @nospecialize sh1 sh2
+        if (sh1 isa SymbolicUtils.Unknown || !isempty(sh1)) ||
+                (sh2 isa SymbolicUtils.Unknown || !isempty(sh2))
+            throw(ArgumentError("Invalid shapes for $(SpecialFunctions.gamma): $((sh1, sh2))."))
+        end
+        return SymbolicUtils.ShapeVecT()
+    end
+
+    for V in (SymbolicUtils.SymReal, SymbolicUtils.TreeReal)
+        T = SymbolicUtils.BasicSymbolic{V}
+        @eval begin
+            SpecialFunctions.gamma(a::$T, b::$T) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::$T, b::Real) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::Real, b::$T) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::$T, b::Number) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::Number, b::$T) = _symbolic_gamma($V, a, b)
+        end
+    end
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+
+    SpecialFunctions.gamma(a::Num, b::Complex) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(a::Complex, b::Num) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::Num,
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        b::Num,
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::Num,
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+        b::Num,
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+end
+
+if let
+        SymbolicUtils.@syms _gamma_a _gamma_x
+        Symbolics.@derivative_rule(SpecialFunctions.gamma(_gamma_a, _gamma_x), 2) === nothing
+    end
+    Symbolics.@register_derivative SpecialFunctions.gamma(a, x) 2 -(x^(a - 1)) * exp(-x)
+end
+
 using Elliptic: Elliptic
 @register_symbolic Elliptic.F(phi, m) # incomplete first kind
 @register_symbolic Elliptic.E(phi, m) # incomplete second kind
