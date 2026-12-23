@@ -320,6 +320,26 @@ function negative_definite_composed_quadratic(q, x)
     return negative_definite_quadratic((get(coeffs, term, 0) for term in terms)...)
 end
 
+# The same for the primitive `log(q)` of `p / q`, which also needs `p` proportional to `q'`.
+function negative_definite_composed_quadratic(p, q, x)
+    negative_definite_composed_quadratic(q, x) || return false
+    n = div(poly_degree(q, x), 2)
+    numerator, denominator = (first(Symbolics.polynomial_coeffs(u, [x])) for u in (p, q))
+    b, c = (get(denominator, x^k, 0) for k in (n, 2n))
+    d, e = (get(numerator, x^k, 0) for k in (n - 1, 2n - 1))
+    return !derivative_mismatch(b, c, d, e)
+end
+
+# Whether `2*c*d != b*e` is proven. `eq` accepts a rounded constant such as `Float64(π)` for `π`.
+# Plain numbers keep the rounded comparison of `eq`.
+function derivative_mismatch(b, c, d, e)
+    plain(v) = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(v)) isa Union{Integer, Rational, AbstractFloat}
+    all(plain, (b, c, d, e)) && return false
+    term(op, args...) = SymbolicUtils.term(op, args...; type = Real)
+    difference = constant_sign(term(-, term(*, 2, c, d), term(*, b, e)))
+    return isequal(difference, 1) || isequal(difference, -1)
+end
+
 function eq(a, b)
     a = SymbolicUtils.unwrap_const(a)
     b = SymbolicUtils.unwrap_const(b)
@@ -1415,7 +1435,8 @@ function trinomial_log_primitive(a, b, c, d, e, x)
         end
     end
     q = a + b * x + c * x^2
-    return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
+    negate = negative_definite_quadratic(a, b, c) && !derivative_mismatch(b, c, d, e)
+    return d * log(negate ? -q : q) ⨸ b
 end
 
 function trinomial_log_fallback(a, b, c, d, e, x)
