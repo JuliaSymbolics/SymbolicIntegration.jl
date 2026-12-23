@@ -440,6 +440,47 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
+    SymbolicUtils.issym(x) && return true
+    return iscall(x) && SymbolicUtils.default_is_atomic(x)
+end
+
+function is_risch_operator_application(node)
+    while iscall(node)
+        op = operation(node)
+        is_field = isdefined(Symbolics, :SymbolicGetproperty) && op isa Symbolics.SymbolicGetproperty
+        op === getindex || is_field || return op isa SymbolicUtils.Operator
+        node = first(arguments(node))
+    end
+    return false
+end
+
+function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any}, Nothing}())::Bool
+    a === b && return true
+    if !iscall(a) || !iscall(b)
+        a, b = unwrap_const(a), unwrap_const(b)
+        return typeof(a) === typeof(b) && isequal(a, b)
+    end
+    isequal(operation(a), operation(b)) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+        isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
+    pair = (a, b)
+    haskey(matched, pair) && return true
+    aa, bb = arguments(a), arguments(b)
+    length(aa) == length(bb) || return false
+    all(i -> same_risch_atom(aa[i], bb[i], matched), eachindex(aa)) || return false
+    matched[pair] = nothing
+    return true
+end
+
+function has_distinct_risch_atom(node, x, seen = IdDict{Any, Nothing}())::Bool
+    (iscall(node) || SymbolicUtils.issym(node)) || return false
+    haskey(seen, node) && return false
+    seen[node] = nothing
+    SymbolicUtils.issym(node) && return false
+    is_risch_variable(node) && return !same_risch_atom(node, x)
+    return any(arg -> has_distinct_risch_atom(arg, x, seen), arguments(node))
+end
+
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
 function contains_fractional_power(node)
@@ -507,6 +548,65 @@ function collapse_log_exp(node)
     c = SymbolicUtils.unwrap_const(c)
     c isa Union{Integer, Rational} || return nothing
     return branch_preserving_power(only(arguments(l)), c)
+end
+
+const _RISCH_CALLBACK_FLOAT = Union{Float16, Float32, Float64, BigFloat}
+
+function callback_log_exp_value(op, args)
+    (op === log || op === exp) && length(args) == 1 || return nothing
+    inner = only(args)
+    iscall(inner) && operation(inner) === (op === log ? exp : log) || return nothing
+    length(arguments(inner)) == 1 && metadata(inner) === nothing || return nothing
+    value = only(arguments(inner))
+    # On their common real domain, both functions preserve these floating types.
+    SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT || return nothing
+    return value
+end
+
+function collapse_callback_argument(node, cache)
+    iscall(node) || return node
+    return get!(cache, node) do
+        type = SymbolicUtils.symtype(node)
+        shape = SymbolicUtils.shape(node)
+        type <: Real && shape isa AbstractVector && isempty(shape) || return node
+        op = operation(node)
+        (SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS) || return node
+        args = arguments(node)
+        rewritten = map(arg -> collapse_callback_argument(arg, cache), args)
+        meta = metadata(node)
+        if meta === nothing
+            value = callback_log_exp_value(op, rewritten)
+            if value !== nothing && SymbolicUtils.symtype(value) <: type && isequal(SymbolicUtils.shape(value), shape)
+                return value
+            end
+        end
+        all(i -> args[i] === rewritten[i], eachindex(args)) && return node
+        if SymbolicUtils.isterm(node)
+            return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, rewritten; type, shape, metadata = meta)
+        end
+        result = maketerm(typeof(node), op, rewritten, meta; type)
+        result_type = SymbolicUtils.symtype(result)
+        iscall(result) && result_type <: type && isequal(SymbolicUtils.shape(result), shape) &&
+            isequal(metadata(result), meta) || return node
+        if op === (/)
+            # Keep the original division domain when its operands simplify.
+            return operation(result) === op && all(i -> arguments(result)[i] === rewritten[i], eachindex(args)) ? result : node
+        end
+        operation(result) === op && length(arguments(result)) == length(args) && return result
+        # Canonical addition can collect equal terms, as in t + t becoming 2t.
+        op === (+) && length(args) == 2 && rewritten[1] === rewritten[2] &&
+            SymbolicUtils.ismul(result) && result_type <: _RISCH_CALLBACK_FLOAT &&
+            SymbolicUtils.symtype(rewritten[1]) === result_type && return result
+        return node
+    end
+end
+
+function collapse_scalar_log_exp(node, callback_cache)
+    iscall(node) || return nothing
+    if SymbolicUtils.issym(operation(node)) && SymbolicUtils.symtype(node) <: Real
+        return collapse_callback_argument(node, callback_cache)
+    end
+    return collapse_log_exp(node)
 end
 
 function has_complex_constant(node)
@@ -706,7 +806,7 @@ function analyze_expr(
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(x -> hash(x) == hash(f), funs)
+    i = findfirst(x -> isequal(x, f), funs)
     if i !== nothing
         return vars[i]
     end
@@ -1955,18 +2055,58 @@ function _is_risch_symbolic_constant(f, x)
     return _risch_x_independent_check(f, x, IdDict{Any, Bool}()) === true
 end
 
+function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}) where {T}
+    iscall(node) || return node
+    isequal(node, x) && return coordinate
+    SymbolicUtils.default_substitute_filter(node) || return node
+    return get!(cache, node) do
+        args = arguments(node)
+        all(SymbolicUtils.isconst, args) && return node
+        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache), args)
+        all(i -> args[i] === replaced[i], eachindex(args)) && return node
+        op, meta = operation(node), metadata(node)
+        if SymbolicUtils.isterm(node)
+            # Keep held arithmetic intact until the exact-coefficient pass.
+            return SymbolicUtils.Term{SymbolicUtils.SymReal}(
+                op, replaced; type = SymbolicUtils.symtype(node), shape = SymbolicUtils.shape(node), metadata = meta
+            )
+        end
+        return maketerm(T, op, replaced, meta)
+    end
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
-        max_radical_residue_degree::Integer = 4
+        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false
     )
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
-    _is_risch_symbolic_constant(f, x) && return f * x
+    !non_symbol_coordinate && _is_risch_symbolic_constant(f, x) && return f * x
     return try
-        # Collapse can combine coefficients when it rebuilds arithmetic.
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; maketerm = preserve_fractional_power_term)(f)
-        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; maketerm = preserve_fractional_power_term)(exact_f)
+        if !SymbolicUtils.issym(x)
+            is_risch_variable(x) && !has_distinct_risch_atom(f, x) ||
+                throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
+            coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
+            scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}())
+            result = integrate_risch(
+                scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+            # Keep explicitly shaped algebraic residues intact.
+            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
+            return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
+        end
+        filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
+        options = (; filter, maketerm = preserve_fractional_power_term)
+        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; options...)(f)
+        rewrite = if non_symbol_coordinate
+            collapse_log_exp
+        else
+            callback_cache = IdDict{typeof(f), typeof(f)}()
+            node -> collapse_scalar_log_exp(node, callback_cache)
+        end
+        collapsed = SymbolicUtils.Rewriters.Postwalk(rewrite; options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
@@ -1985,13 +2125,13 @@ function integrate_risch(
                     result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
                 end
             end
-            if result === nothing
+            if result === nothing && (!non_symbol_coordinate || (iscall(fallback) && operation(fallback) === cos))
                 result = integrate_full_linear_radicals(fallback, x; useQQBar)
             end
             if result === nothing
                 result = integrate_transcendental_linear_radicals(f, x; useQQBar)
             end
-            if result === nothing
+            if result === nothing && !non_symbol_coordinate
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
@@ -2045,7 +2185,7 @@ function integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
                     catchAlgorithmFailedError = catchAlgorithmFailedError,
-                    max_radical_residue_degree = max_radical_residue_degree
+                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate
                 )
             end
             rethrow(e)

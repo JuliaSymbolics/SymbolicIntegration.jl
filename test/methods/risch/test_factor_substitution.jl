@@ -64,6 +64,29 @@
         end
     end
 
+    @testset "Widen constants outside the coordinate" begin
+        @variables xs[1:2] sensor(..)[1:2]
+        v = sensor(1)[1]
+        for coord in (x, xs[1], v)
+            radicand = Symbolics.unwrap(4 - sin(2coord))
+            widened = SymbolicIntegration.widen_substitution_constants(radicand, Symbolics.unwrap(coord))
+            @test isequal(widened, radicand)
+            args = Symbolics.SymbolicUtils.arguments(widened)
+            @test any(a -> Symbolics.SymbolicUtils.unwrap_const(a) isa BigInt, args)
+        end
+        selected(::Int) = [0.75, 0.0]
+        selected(::BigInt) = [1.5, 0.0]
+        radicand = 4 - sin(2v)
+        widened = SymbolicIntegration.widen_substitution_constants(Symbolics.unwrap(radicand), Symbolics.unwrap(v))
+        evaluate = build_function(Num(widened), sensor; expression = Val(false))
+        @test evaluate(selected) ≈ 4 - sin(1.5)
+
+        f = cos(2v) * sqrt(radicand)
+        result = integrate(f, v, RischMethod(catch_errors = false))
+        slope = build_function(Symbolics.derivative(result, v), sensor; expression = Val(false))
+        @test slope(selected) ≈ cos(1.5) * sqrt(4 - sin(1.5))
+    end
+
     # The factor substitution declines these; the Euler substitution of the radicand applies.
     euler = (
         (sqrt(1 + x^2), t -> sqrt(1 + t^2)),
