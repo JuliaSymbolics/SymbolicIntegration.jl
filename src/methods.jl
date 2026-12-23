@@ -59,6 +59,8 @@ abstract type AbstractIntegrationMethod end
 
 Configure the Risch algorithm for symbolic integration of elementary functions.
 
+See [Symbolic parameters](@ref) for the supported parameterized shapes.
+
 # Keyword Arguments
 
 - `use_algebraic_closure::Bool=false`: Whether algebraic roots may be computed
