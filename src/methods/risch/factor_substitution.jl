@@ -9,6 +9,11 @@
     return op !== (*) && op !== (/)
 end
 
+@inline function excluded_cube_root_power(p::Integer, inverse::Bool)::Bool
+    # For these powers, the cube-root primitive's derivative has a removable pole at zero.
+    return inverse ? p < 0 && mod(p, 3) == 2 : p > 0 && mod(p, 3) == 1
+end
+
 function substitution_factors!(factors, f::Number, inverse::Bool = false)
     is_exact_finite_number(f) && !iszero(f) || return nothing
     scalar = Rational{BigInt}(f)
@@ -149,40 +154,85 @@ function substitution_argument(f, x)::Bool
     return false
 end
 
-function substitution_radicand(f, inverse = nothing)
+function radical_power(f)
     iscall(f) || return nothing
-    op, args = operation(f), arguments(f)
-    op === sqrt && return args[1]
-    power = if op === cbrt
-        1 // 3
+    op = operation(f)
+    if op === sqrt
+        return arguments(f)[1], 1 // 2
+    elseif op === cbrt
+        return arguments(f)[1], 1 // 3
     elseif op === (^)
-        SymbolicUtils.isconst(args[2]) || return nothing
-        unwrap_const(args[2])
-    else
-        return nothing
-    end
-    power isa Rational && denominator(power) in (2, 3) || return nothing
-    if inverse !== nothing && denominator(power) == 3
-        p = numerator(power)
-        # For these positive powers, the cube-root primitive's derivative has a removable pole at zero.
-        if inverse ? p < 0 && mod(p, 3) == 2 : p > 0 && mod(p, 3) == 1
-            return nothing
+        args = arguments(f)
+        exponent = args[2]
+        SymbolicUtils.isconst(exponent) || return nothing
+        power = unwrap_const(exponent)
+        if power isa Rational && denominator(power) in (2, 3)
+            return args[1], power
+        end
+        n = exact_integer_value(power)
+        if n !== nothing && !iszero(n)
+            inner = radical_power(args[1])
+            if inner !== nothing
+                combined = big(inner[2]) * n
+                denominator(combined) in (2, 3) && return inner[1], combined
+            end
         end
     end
-    return args[1]
+    return nothing
 end
 
-function has_substitution_radicand(f, x, inverse = false)
-    iscall(f) || return false
-    op, args = operation(f), arguments(f)
-    if op === (*)
-        return any(a -> has_substitution_radicand(a, x, inverse), args)
-    elseif op === (/)
-        return has_substitution_radicand(args[1], x, inverse) ||
-            has_substitution_radicand(args[2], x, !inverse)
+function substitution_radicand(f, inverse::Bool)
+    iscall(f) || return nothing
+    op = operation(f)
+    if op === sqrt
+        return arguments(f)[1]
+    elseif op === cbrt
+        return inverse ? arguments(f)[1] : nothing
+    elseif op === (^)
+        args = arguments(f)
+        exponent = args[2]
+        SymbolicUtils.isconst(exponent) || return nothing
+        power = unwrap_const(exponent)
+        power isa Rational || return nothing
+        den = denominator(power)
+        if den == 2
+            return args[1]
+        elseif den == 3
+            excluded_cube_root_power(numerator(power), inverse) && return nothing
+            return args[1]
+        end
     end
-    radicand = substitution_radicand(f, inverse)
-    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x)
+    return nothing
+end
+
+function has_rational_radicand(f, x, inverse::Bool)::Bool
+    iscall(f) || return false
+    info = radical_power(f)
+    if info !== nothing
+        radicand, power = info
+        if denominator(power) == 3 && excluded_cube_root_power(numerator(power), inverse)
+            return false
+        end
+        return iscall(radicand) && substitution_argument(radicand, x)
+    end
+    op = operation(f)
+    if op === (+) || op === (*)
+        for arg in arguments(f)
+            has_rational_radicand(arg, x, inverse) && return true
+        end
+        return false
+    elseif op === (/)
+        args = arguments(f)
+        return has_rational_radicand(args[1], x, inverse) ||
+            has_rational_radicand(args[2], x, !inverse)
+    elseif op === (^)
+        args = arguments(f)
+        SymbolicUtils.isconst(args[2]) || return false
+        n = exact_integer_value(unwrap_const(args[2]))
+        n === nothing && return false
+        return has_rational_radicand(args[1], x, n < 0 ? !inverse : inverse)
+    end
+    return false
 end
 
 function scan_substitution_structure(f, x, inverse::Bool = false, found::Bool = false)::Int
@@ -208,8 +258,7 @@ function scan_substitution_structure(f, x, inverse::Bool = false, found::Bool = 
         return s2
     end
     found && return 1
-    radicand = substitution_radicand(f, inverse)
-    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x) ? 1 : 0
+    return has_rational_radicand(f, x, inverse) ? 1 : 0
 end
 
 function match_substitution_factors!(remaining, derivative_factors, x; allow_affine = false)
@@ -248,6 +297,21 @@ function substitution_derivative_factors!(factors, radicand, x)
     return substitution_factors!(factors, Symbolics.unwrap(d))
 end
 
+function has_cube_root_removable_pole(f)::Bool
+    iscall(f) || return false
+    op, args = operation(f), arguments(f)
+    if op === (^)
+        base, exponent = args
+        if SymbolicUtils.isconst(exponent)
+            n = exact_integer_value(unwrap_const(exponent))
+            if n !== nothing && n >= 4 && mod(n, 3) == 1 && iscall(base) && operation(base) === cbrt
+                return true
+            end
+        end
+    end
+    return any(has_cube_root_removable_pole, args)
+end
+
 function format_substitution_primitive(f)
     c = unwrap_const(f)
     if c isa BigInt && typemin(Int) < c <= typemax(Int)
@@ -280,7 +344,16 @@ function substitution_primitive(transformed, t, radicand; max_residue_degree, ra
     end
     result === nothing && return nothing
     result = SymbolicUtils.Rewriters.Postwalk(format_substitution_primitive)(result)
+    if rational && !quadratic_scope && has_cube_root_removable_pole(result)
+        return nothing
+    end
     return substitute(result, Dict(t => radicand); fold = Val(true))
+end
+
+function integrate_substituted_radical(radical, radicand, inverse::Bool, coefficient, x; max_residue_degree)
+    t = substitute(radical, Dict(radicand => x); fold = Val(true))
+    transformed = inverse ? coefficient / t : coefficient * t
+    return substitution_primitive(transformed, x, radicand; max_residue_degree)
 end
 
 function integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
@@ -310,10 +383,9 @@ function integrate_single_radical_substitution(factors, scalar, x; max_residue_d
             scale === nothing && continue
         end
 
-        t = substitute(radical, Dict(radicand => x); fold = Val(true))
-        c = scalar * scale / derivative_scalar
-        transformed = inverse ? c / t : c * t
-        result = substitution_primitive(transformed, x, radicand; max_residue_degree)
+        result = integrate_substituted_radical(
+            radical, radicand, inverse, scalar * scale / derivative_scalar, x; max_residue_degree
+        )
         result === nothing || return result
     end
     return nothing
@@ -370,76 +442,67 @@ function split_substitution_radicand(radicand)
     return stem, coefficient, offset
 end
 
-function direct_radical_radicand(term)
-    radicand = substitution_radicand(term)
-    radicand === nothing || return radicand
-    iscall(term) || return nothing
-    op, args = operation(term), arguments(term)
-    if op === (*) && length(args) == 2
-        c1 = unwrap_const(args[1])
-        if c1 isa Union{Integer, Rational} && isfinite(c1) && !iszero(c1)
-            return substitution_radicand(args[2])
-        end
-        c2 = unwrap_const(args[2])
-        if c2 isa Union{Integer, Rational} && isfinite(c2) && !iszero(c2)
-            return substitution_radicand(args[1])
-        end
-    elseif op === (/)
-        c1 = unwrap_const(args[1])
-        if c1 isa Union{Integer, Rational} && isfinite(c1) && !iszero(c1)
-            return substitution_radicand(args[2])
-        end
+function record_stem_signature!(stem_signatures, incompatible_stems, radicand)::Bool
+    parts = split_substitution_radicand(radicand)
+    parts === nothing && return true
+    stem, coefficient, offset = parts
+    stem in incompatible_stems && return false
+    previous = get(stem_signatures, stem, nothing)
+    if previous === nothing
+        stem_signatures[stem] = (coefficient, offset)
+        return true
+    elseif previous[1] != coefficient || previous[2] != offset
+        push!(incompatible_stems, stem)
+        return false
     end
-    return nothing
+    return true
 end
 
-function collect_incompatible_stems!(stem_signatures, incompatible_stems, f, x)
-    function record!(rad)
-        rad !== nothing && iscall(rad) && substitution_argument(rad, x) || return
-        parts = split_substitution_radicand(rad)
-        parts === nothing && return
-        stem, coefficient, offset = parts
-        stem in incompatible_stems && return
-        previous = get(stem_signatures, stem, nothing)
-        if previous === nothing
-            stem_signatures[stem] = (coefficient, offset)
-        elseif previous[1] != coefficient || previous[2] != offset
-            push!(incompatible_stems, stem)
-        end
-        return
-    end
-
-    direct = direct_radical_radicand(f)
-    if direct !== nothing
-        record!(direct)
-    elseif iscall(f) && operation(f) === (+)
-        for arg in arguments(f)
-            record!(direct_radical_radicand(arg))
-        end
-    end
-    return
-end
-
-function collect_substitution_radicands!(radicands, f, x, incompatible_stems = nothing)
+function collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, f, x, inverse::Bool, seen::IdDict{Any, UInt8})
     iscall(f) || return true
-    op, args = operation(f), arguments(f)
-    radicand = substitution_radicand(f)
-    if radicand !== nothing
+    bit = inverse ? 0x02 : 0x01
+    prev = get(seen, f, 0x00)
+    (prev & bit) != 0x00 && return true
+    seen[f] = prev | bit
+
+    info = radical_power(f)
+    if info !== nothing
+        radicand, power = info
         iscall(radicand) && substitution_argument(radicand, x) || return true
-        if op === sqrt || (op === (^) && denominator(unwrap_const(args[2])) == 2)
+        den = denominator(power)
+        if den == 2
             monomial = substitution_monomial_slope(radicand, x)
             if monomial !== nothing
                 coefficient, degree = monomial
-                coefficient < 0 && iseven(degree) && substitution_offset(radicand) <= 0 && return false
+                if iseven(degree) && !(coefficient > 0 && substitution_offset(radicand) > 0)
+                    return false
+                end
+            end
+        elseif den == 3 && excluded_cube_root_power(numerator(power), inverse)
+            return false
+        end
+        record_stem_signature!(stem_signatures, incompatible_stems, radicand) && push!(radicands, radicand)
+        return true
+    end
+
+    op, args = operation(f), arguments(f)
+    if op === (+) || op === (*)
+        for arg in args
+            collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, arg, x, inverse, seen) || return false
+        end
+    elseif op === (/)
+        collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, args[1], x, inverse, seen) || return false
+        collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, args[2], x, !inverse, seen) || return false
+    elseif op === (^)
+        if SymbolicUtils.isconst(args[2])
+            n = exact_integer_value(unwrap_const(args[2]))
+            if n !== nothing
+                return collect_substitution_radicands!(
+                    radicands, stem_signatures, incompatible_stems, args[1], x, n < 0 ? !inverse : inverse, seen
+                )
             end
         end
-        if incompatible_stems !== nothing && !isempty(incompatible_stems)
-            parts = split_substitution_radicand(radicand)
-            parts !== nothing && parts[1] in incompatible_stems && return true
-        end
-        push!(radicands, radicand)
-    elseif op in (+, *, /, ^)
-        return all(arg -> collect_substitution_radicands!(radicands, arg, x, incompatible_stems), args)
+        return collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, args[1], x, inverse, seen)
     end
     return true
 end
@@ -447,20 +510,26 @@ end
 function rational_substitution_candidates(factors, x)
     stem_signatures = Dict{typeof(x), Tuple{Any, Any}}()
     incompatible_stems = Set{typeof(x)}()
-    for (factor, _) in factors
-        collect_incompatible_stems!(stem_signatures, incompatible_stems, factor, x)
-    end
     radicands = typeof(x)[]
-    for (factor, _) in factors
-        collect_substitution_radicands!(radicands, factor, x, incompatible_stems) || return nothing
+    seen = IdDict{Any, UInt8}()
+    for (factor, inverse) in factors
+        collect_substitution_radicands!(radicands, stem_signatures, incompatible_stems, factor, x, inverse, seen) || return nothing
+    end
+    if !isempty(incompatible_stems)
+        filter!(radicands) do r
+            parts = split_substitution_radicand(r)
+            return parts === nothing || !(parts[1] in incompatible_stems)
+        end
     end
     return unique!(radicands)
 end
 
-function integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree, quadratic_scope = false)
+function integrate_rational_factor_substitution(f, factors, scalar, x; max_residue_degree)
     candidates = rational_substitution_candidates(factors, x)
     (candidates === nothing || isempty(candidates)) && return nothing
     derivative_factors = empty(factors)
+    quadratic_checked = false
+    quadratic_scope = false
     for radicand in candidates
         derivative_scalar = substitution_derivative_factors!(derivative_factors, radicand, x)
         derivative_scalar === nothing && continue
@@ -468,8 +537,18 @@ function integrate_rational_factor_substitution(factors, scalar, x; max_residue_
         match_substitution_factors!(remaining, derivative_factors, x) === nothing && continue
         isempty(remaining) && continue
         # A lone radical uses the domain checks in the single-radical substitution.
-        if length(remaining) == 1 && substitution_radicand(only(remaining)[1]) !== nothing
+        if length(remaining) == 1 && radical_power(only(remaining)[1]) !== nothing
             continue
+        end
+        if !quadratic_checked
+            quadratic_checked = true
+            scope = quadratic_radical_scope(f, x)
+            if scope !== nothing
+                # Repeated-zero quadratics fall through to SplitQuadraticEuler;
+                # distinct-zero and empty-domain quadratics decline.
+                scope.a > 0 && scope.vertex > 0 || return nothing
+                quadratic_scope = true
+            end
         end
 
         t = Symbolics.unwrap(Symbolics.variable(gensym(:u)))
@@ -498,16 +577,54 @@ end
 
 function integrate_factor_substitution(f, x; max_residue_degree)
     SymbolicUtils.issym(x) || return nothing
+
+    if iscall(f)
+        op = operation(f)
+        if op === (*) || op === (/)
+            args = arguments(f)
+            if length(args) == 2
+                f1, f2 = args[1], args[2]
+                if is_simple_factor(f1) && is_simple_factor(f2)
+                    inv2 = op === (/)
+                    need_general = false
+                    r1 = substitution_radicand(f1, false)
+                    if r1 !== nothing && iscall(r1)
+                        m1 = match_monomial_derivative(r1, f2, inv2, x)
+                        if m1 isa Rational{BigInt}
+                            result = integrate_substituted_radical(f1, r1, false, inv(m1), x; max_residue_degree)
+                            result !== nothing && return result
+                        elseif m1 === nothing && substitution_argument(r1, x)
+                            need_general = true
+                        end
+                    elseif r1 === nothing && has_rational_radicand(f1, x, false)
+                        need_general = true
+                    end
+                    if !need_general
+                        r2 = substitution_radicand(f2, inv2)
+                        if r2 !== nothing && iscall(r2)
+                            m2 = match_monomial_derivative(r2, f1, false, x)
+                            if m2 isa Rational{BigInt}
+                                result = integrate_substituted_radical(f2, r2, inv2, inv(m2), x; max_residue_degree)
+                                result !== nothing && return result
+                            elseif m2 === nothing && substitution_argument(r2, x)
+                                need_general = true
+                            end
+                        elseif r2 === nothing && has_rational_radicand(f2, x, inv2)
+                            need_general = true
+                        end
+                    end
+                    need_general || return nothing
+                end
+            end
+        end
+    end
+
+    scan_substitution_structure(f, x) > 0 || return nothing
     factors = Tuple{typeof(x), Bool}[]
     scalar = substitution_factors!(factors, f)
     (scalar === nothing || length(factors) < 2) && return nothing
 
-    if has_substitution_radicand(f, x)
-        result = integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
-        result === nothing || return result
-    end
-    # The quadratic Euler primitive keeps its centered factors and pole guards for clustered poles,
-    # so a quadratic radical integrand is substituted only when every pole is real and negative.
-    quadratic_scope = quadratic_radical_scope(f, x) !== nothing
-    return integrate_rational_factor_substitution(factors, scalar, x; max_residue_degree, quadratic_scope)
+    result = integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
+    result === nothing || return result
+    return integrate_rational_factor_substitution(f, factors, scalar, x; max_residue_degree)
 end

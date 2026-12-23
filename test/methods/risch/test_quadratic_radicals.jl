@@ -573,6 +573,7 @@ end
             integrate(f, x, RischMethod(catch_errors = false))
         catch e
             e isa SymbolicIntegration.NotImplementedError || rethrow()
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(f, x, RischMethod())))
             return false
         end
         reference = setprecision(256) do
@@ -589,11 +590,16 @@ end
         return true
     end
     @testset "negative clustered poles of sqrt(1 + x^2), k=$k, w=$w" for k in (1, 2, 3), w in (1 // 10^6, 1 // 10^3)
-        accurate_rational_in_radical(x / ((1 + u)^k * (1 + w + u)^k), 0.5, 0.75)
+        f = x / ((1 + u)^k * (1 + w + u)^k)
+        @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), Symbolics.unwrap(x); max_residue_degree = 4) === nothing
+        accepted = accurate_rational_in_radical(f, 0.5, 0.75)
+        k == 3 && w == 1 // 10^6 ? (@test !accepted) : (@test accepted)
     end
     # A single negative pole keeps the exact rational primitive.
-    @test accurate_rational_in_radical(x / (1 + u)^3, 0.5, 0.75)
-    @test accurate_rational_in_radical(x / (1 + u), 0.5, 0.75)
+    for f in (x / (1 + u)^3, x / (1 + u))
+        @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), Symbolics.unwrap(x); max_residue_degree = 4) !== nothing
+        @test accurate_rational_in_radical(f, 0.5, 0.75)
+    end
 end
 
 @testset "Clustered poles, repeated numerator factors and high-degree denominators" begin

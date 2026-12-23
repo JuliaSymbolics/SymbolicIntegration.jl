@@ -2282,8 +2282,6 @@ function quadratic_radical_scope(f, x)
     c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
     center = -b / (2a)
     vertex = c + b * center / 2
-    # Radicands with two distinct real zeros or without a real domain are not supported.
-    a > 0 && vertex >= 0 || return nothing
     return (; f, radicals, a, center, vertex)
 end
 
@@ -2291,6 +2289,8 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     scope = quadratic_radical_scope(f, x)
     scope === nothing && return nothing
     (; f, radicals, a, center, vertex) = scope
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
 
     y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
     replacements = Dict{typeof(x), typeof(x)}()

@@ -344,6 +344,31 @@ end
             @test bytes128 < 8 * bytes32
         end
 
+        wrapped_cases = (
+            (x / sum((1 + x) * sqrt(i + x^2) for i in 1:n) for n in (32, 128, 256))...,
+            x / sum((1 + x) / sqrt(i + x^2) for i in 1:32),
+            x / sum(1 / (1 + sqrt(i + x^2)) for i in 1:32),
+        )
+        for f in wrapped_cases
+            factors = Tuple{typeof(ux), Bool}[]
+            @test SymbolicIntegration.substitution_factors!(factors, Symbolics.unwrap(f)) !== nothing
+            @test isempty(SymbolicIntegration.rational_substitution_candidates(factors, ux))
+            result = integrate(f, x, RischMethod())
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+
+        for method in (RischMethod(), RischMethod(catch_errors = false))
+            bytes32 = warmed_bytes(x / sum((1 + x) * sqrt(i + x^2) for i in 1:32), method)
+            bytes128 = warmed_bytes(x / sum((1 + x) * sqrt(i + x^2) for i in 1:128), method)
+            bytes256 = warmed_bytes(x / sum((1 + x) * sqrt(i + x^2) for i in 1:256), method)
+            @test bytes32 < 600_000
+            @test bytes128 < 2_500_000
+            @test bytes256 < 5_000_000
+            @test bytes128 < 8 * bytes32
+            @test bytes256 < 4 * bytes128
+        end
+
         compatible_cases = (
             (
                 "same radicand sum", x / (sqrt(1 + x^2) + cbrt(1 + x^2)),
@@ -374,6 +399,97 @@ end
                     @test value isa T && isfinite(value)
                     @test slope isa T && isapprox(slope, expected(t); rtol = 32eps(T), atol = 0)
                 end
+            end
+        end
+    end
+
+    @testset "Real-zero radicand and cube-root removable-pole guards" begin
+        ux = Symbolics.unwrap(x)
+        value_at(g, t) = Symbolics.value(substitute(g, Dict(x => t); fold = Val(true)))
+
+        repeated_zero_cases = (
+            (x / (1 + sqrt(x^2)), 0, t -> t / (1 + abs(t)), (RischMethod(), RischMethod(catch_errors = false))),
+            (
+                (x - 1) / (1 + sqrt(x^2 - 2x + 1)), 1, t -> (t - 1) / (1 + abs(t - 1)),
+                (nothing, RischMethod(), RischMethod(catch_errors = false)),
+            ),
+        )
+        for (f, x0, expected, case_methods) in repeated_zero_cases
+            @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
+            for m in case_methods
+                F = m === nothing ? integrate(f, x) : integrate(f, x, m)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                dF = Symbolics.derivative(F, x)
+                v0 = value_at(F, x0)
+                @test v0 isa Real && isfinite(v0)
+                @test value_at(dF, x0) == 0
+                for pt in (x0 - 1.5, x0 + 1.5)
+                    @test isapprox(value_at(dF, pt), expected(pt); rtol = 32eps(Float64), atol = 0)
+                end
+            end
+        end
+
+        declined_real_zeros = (
+            x / (1 + sqrt(x^2 - 1)),
+            x / (1 + sqrt(1 - x^2)),
+            (x - 1) / (1 + sqrt(x^2 - 2x - 3)),
+            x^3 / (1 + sqrt(x^4)),
+            x^3 / (1 + sqrt(1 - x^4)),
+        )
+        for f in declined_real_zeros
+            @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
+            result = integrate(f, x, RischMethod())
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+
+        declined_cube_roots = (
+            x^2 * cbrt(1 + x^3) * (1 + cbrt(1 + x^3)),
+            x^2 * (1 + cbrt(1 + x^3)),
+            x^2 * cbrt(1 + x^3)^2 * (1 + cbrt(1 + x^3)^2),
+            x^2 / (cbrt(1 + x^3)^(-1) * (1 + cbrt(1 + x^3)^(-1))),
+        )
+        for f in declined_cube_roots
+            @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
+            for m in (nothing, RischMethod())
+                result = m === nothing ? integrate(f, x) : integrate(f, x, m)
+                @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            end
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+
+        fractional_cube_root = x^2 * (1 + x^3)^(4 // 3) * (1 + (1 + x^3)^(2 // 3))
+        @test SymbolicIntegration.integrate_factor_substitution(
+            Symbolics.unwrap(fractional_cube_root), ux; max_residue_degree = 4
+        ) === nothing
+        @test isequal(
+            Symbolics.unwrap(integrate(fractional_cube_root, x, RischMethod())),
+            SymbolicIntegration.∫(Symbolics.unwrap(fractional_cube_root), ux),
+        )
+        @test_throws SymbolicIntegration.NotImplementedError integrate(
+            fractional_cube_root, x, RischMethod(catch_errors = false)
+        )
+        default_result = integrate(fractional_cube_root, x)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(default_result))
+        default_value = value_at(default_result, -1)
+        @test default_value isa Real && isfinite(default_value)
+        @test value_at(Symbolics.expand_derivatives(Differential(x)(default_result)), -1) == 0
+
+        safe_cube_root = x^2 * (1 + x^3)^(2 // 3) * (2 + x^3)
+        expected_cube_root(t) = t^2 * cbrt(1 + t^3)^2 * (2 + t^3)
+        for m in (RischMethod(), RischMethod(catch_errors = false))
+            F = integrate(safe_cube_root, x, m)
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+            dF = Symbolics.expand_derivatives(Differential(x)(F))
+            v_zero = value_at(F, -1)
+            @test v_zero isa Real && isfinite(v_zero)
+            @test value_at(dF, -1) == 0
+            for T in (Float64, BigFloat), point in (-2.0, -1.0, -0.5, 0.0, 1.0)
+                t = T(point)
+                value = value_at(F, t)
+                slope = value_at(dF, t)
+                @test value isa T && isfinite(value)
+                @test slope isa T && isapprox(slope, expected_cube_root(t); rtol = 32eps(T), atol = 0)
             end
         end
     end
