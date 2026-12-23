@@ -1,3 +1,22 @@
+struct FactorScanCountedLeaf <: Integer
+    visits::Base.RefValue{Int}
+    value::Int
+end
+Base.isfinite(c::FactorScanCountedLeaf) = (c.visits[] += 1; isfinite(c.value))
+Base.iszero(c::FactorScanCountedLeaf) = iszero(c.value)
+Base.hash(c::FactorScanCountedLeaf, h::UInt) = hash(c.visits, hash(c.value, hash(:FactorScanCountedLeaf, h)))
+Base.:(==)(a::FactorScanCountedLeaf, b::FactorScanCountedLeaf) = a.visits === b.visits && a.value == b.value
+Base.:(==)(::FactorScanCountedLeaf, ::Integer) = false
+Base.:(==)(::Integer, ::FactorScanCountedLeaf) = false
+Base.show(io::IO, c::FactorScanCountedLeaf) = print(io, c.value)
+Base.signbit(c::FactorScanCountedLeaf) = signbit(c.value)
+Base.isless(a::FactorScanCountedLeaf, b::FactorScanCountedLeaf) = a.value < b.value
+Base.isless(::FactorScanCountedLeaf, ::Integer) = false
+Base.isless(::Integer, ::FactorScanCountedLeaf) = true
+Base.convert(::Type{BigInt}, c::FactorScanCountedLeaf) = BigInt(c.value)
+Base.promote_rule(::Type{FactorScanCountedLeaf}, ::Type{Int}) = Int
+Base.Int(c::FactorScanCountedLeaf) = c.value
+
 @testset "Risch derivative-factor substitutions" begin
     @variables x y
     small, large = 2.0^-40, 2.0^40
@@ -34,6 +53,14 @@
         (
             "zero of the square-root radicand", x * sqrt(x^2),
             t -> t * abs(t), (-large, -small, 0.0, small, large),
+        ),
+        (
+            "radical numerator with reciprocal log derivative", sqrt(1 + log(x)) / x,
+            t -> sqrt(1 + log(t)) / t, (0.368, 0.5, 1.0, 2.0, large),
+        ),
+        (
+            "scaled monomial quotient", 3x^5 / (2 * sqrt(1 - x^6)),
+            t -> 3t^5 / (2 * sqrt(1 - t^6)), (-0.99, -0.5, -small, 0.0, small, 0.5, 0.99),
         ),
         (
             "log-exp composition in a radical product", 2x * (1 + log(exp(x^2)))^(1 // 2),
@@ -87,6 +114,30 @@
         @test slope(selected) ≈ cos(1.5) * sqrt(4 - sin(1.5))
     end
 
+    @testset "Exponents wider than Int" begin
+        wide = big(2)^64
+        small = big(8)
+        cases = (
+            ("monomial radicand", n -> x^(n - 1) * sqrt(1 + x^n), n -> sqrt(big(2.0))),
+            ("derivative-factor radicand", n -> (2 + n * x^(n - 1)) * sqrt(2x + x^n), n -> (2 + n) * sqrt(big(3.0))),
+        )
+        for (name, build, expected) in cases, n in (small, wide)
+            for (label, exponent) in (("integer", n), ("denominator-one rational", n // 1))
+                integrand = build(exponent)
+                label == "denominator-one rational" && @test occursin("//1", string(integrand))
+                for catch_errors in (false, true)
+                    @testset "$name, n = $n, $label, catch_errors=$catch_errors" begin
+                        result = integrate(integrand, x, RischMethod(; catch_errors))
+                        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+                        slope = Symbolics.value(substitute(derivative, Dict(x => big(1)); fold = Val(true)))
+                        @test slope ≈ expected(n)
+                    end
+                end
+            end
+        end
+    end
+
     # The factor substitution declines these; the Euler substitution of the radicand applies.
     euler = (
         (sqrt(1 + x^2), t -> sqrt(1 + t^2)),
@@ -122,11 +173,58 @@
         0.5x / sqrt(1 - x^2),
         x^2 * cbrt(1 + x^3),
         x^2 * (1 + x^3)^(4 // 3),
+        sqrt(1 - x^6) / x^5,
+        3x^2 / (2 * sqrt(1 - x^6)),
+        x / sqrt(y + x^2),
     )
     for f in declined
         result = integrate(f, x, RischMethod())
         @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
         @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+    end
+
+    @testset "ineligible radicand does not collect factors" begin
+        f = prod(x + i for i in 1:40) * sqrt(1 + y + x^2)
+        unwrapped, coordinate = Symbolics.unwrap(f), Symbolics.unwrap(x)
+        substitute_factors() = SymbolicIntegration.integrate_factor_substitution(unwrapped, coordinate; max_residue_degree = 4)
+        @test substitute_factors() === nothing
+        @test isequal(Symbolics.unwrap(integrate(f, x, RischMethod())), SymbolicIntegration.∫(unwrapped, coordinate))
+        @test (@allocated substitute_factors()) <= 1024
+    end
+
+    @testset "later shared radicand is not scanned after first hit" begin
+        SU = Symbolics.SymbolicUtils
+        ux = Symbolics.unwrap(x)
+        r1 = SU.term(sqrt, Symbolics.unwrap(1 - x^6); type = Real)
+        x5 = Symbolics.unwrap(x^5)
+        for depth in (2, 6)
+            visits = Ref(0)
+            leaf = FactorScanCountedLeaf(visits, 1)
+            g = SU.term(+, ux, leaf; type = Real)
+            for _ in 1:depth
+                g = SU.term(+, SU.term(sin, g; type = Real), SU.term(cos, g; type = Real); type = Real)
+            end
+            r2 = SU.term(sqrt, g; type = Real)
+            for f in (
+                    SU.term(*, r1, r2, 0.5, x5; type = Real),
+                    SU.term(/, r1, SU.term(*, r2, 0.5; type = Real); type = Real),
+                )
+                visits[] = 0
+                @test SymbolicIntegration.integrate_factor_substitution(f, ux; max_residue_degree = 4) === nothing
+                @test visits[] == 0
+                visits[] = 0
+                @test isequal(Symbolics.unwrap(integrate(Num(f), x, RischMethod())), SymbolicIntegration.∫(f, ux))
+            end
+        end
+    end
+
+    @testset "unit factors do not widen on unmatched large product" begin
+        f = prod(x + i for i in 1:1000) * sqrt(4 - sin(2x))
+        unwrapped, coordinate = Symbolics.unwrap(f), Symbolics.unwrap(x)
+        match_large() = SymbolicIntegration.integrate_factor_substitution(unwrapped, coordinate; max_residue_degree = 4)
+        @test match_large() === nothing
+        match_large()
+        @test (@allocated match_large()) <= 300_000
     end
 end
 

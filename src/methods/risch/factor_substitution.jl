@@ -1,24 +1,43 @@
-function substitution_factors!(factors, f, inverse = false)
-    f = unwrap_const(f)
-    if f isa Number
-        f isa Union{Integer, Rational} && isfinite(f) && !iszero(f) || return nothing
-        scalar = Rational{BigInt}(f)
+@inline is_exact_finite_number(c)::Bool = (c isa Integer || c isa Rational) && isfinite(c)
+
+@inline is_same_symbol(f, x)::Bool = f === x || (hash(f) == hash(x) && isequal(f, x))
+
+@inline function is_simple_factor(f)::Bool
+    SymbolicUtils.isconst(f) && return false
+    iscall(f) || return true
+    op = operation(f)
+    return op !== (*) && op !== (/)
+end
+
+function substitution_factors!(factors, f::Number, inverse::Bool = false)
+    is_exact_finite_number(f) && !iszero(f) || return nothing
+    scalar = Rational{BigInt}(f)
+    return inverse ? inv(scalar) : scalar
+end
+
+function substitution_factors!(factors, f, inverse::Bool = false)
+    if SymbolicUtils.isconst(f)
+        c = unwrap_const(f)
+        is_exact_finite_number(c) && !iszero(c) || return nothing
+        scalar = Rational{BigInt}(c)
         return inverse ? inv(scalar) : scalar
     end
     if iscall(f)
-        op, args = operation(f), arguments(f)
+        op = operation(f)
         if op === (*)
             scalar = 1 // 1
-            for arg in args
+            for arg in arguments(f)
                 c = substitution_factors!(factors, arg, inverse)
                 c === nothing && return nothing
                 scalar *= c
             end
             return scalar
         elseif op === (/)
+            args = arguments(f)
             a = substitution_factors!(factors, args[1], inverse)
+            a === nothing && return nothing
             b = substitution_factors!(factors, args[2], !inverse)
-            (a === nothing || b === nothing) && return nothing
+            b === nothing && return nothing
             return a * b
         end
     end
@@ -41,48 +60,93 @@ function substitution_factor_ratio(f, d, x)
 end
 
 function substitution_monomial_degree(f, x)
-    isequal(f, x) && return 1
+    if SymbolicUtils.issym(f)
+        return is_same_symbol(f, x) ? 1 : nothing
+    end
     iscall(f) && operation(f) === (^) || return nothing
-    base, exponent = arguments(f)
-    n = unwrap_const(exponent)
-    return isequal(base, x) && n isa Integer && n > 0 ? n : nothing
+    args = arguments(f)
+    base = args[1]
+    SymbolicUtils.issym(base) && is_same_symbol(base, x) || return nothing
+    exponent = args[2]
+    SymbolicUtils.isconst(exponent) || return nothing
+    n = exact_integer_value(unwrap_const(exponent))
+    return n !== nothing && n > 0 ? n : nothing
 end
 
 function substitution_monomial_slope(f, x)
     if operation(f) === (+)
         terms = arguments(f)
         length(terms) == 2 || return nothing
-        a, b = terms
-        constant = unwrap_const(a)
-        if constant isa Union{Integer, Rational}
+        a, b = terms[1], terms[2]
+        if SymbolicUtils.isconst(a)
+            is_exact_finite_number(unwrap_const(a)) || return nothing
             f = b
+        elseif SymbolicUtils.isconst(b)
+            is_exact_finite_number(unwrap_const(b)) || return nothing
+            f = a
         else
-            constant, f = unwrap_const(b), a
+            return nothing
         end
-        constant isa Union{Integer, Rational} && isfinite(constant) || return nothing
     end
     coefficient = 1
     if iscall(f) && operation(f) === (*)
         args = arguments(f)
         length(args) == 2 || return nothing
-        a, f = args
-        coefficient = unwrap_const(a)
-        coefficient isa Union{Integer, Rational} && isfinite(coefficient) && !iszero(coefficient) || return nothing
+        a = args[1]
+        if SymbolicUtils.isconst(a)
+            c = unwrap_const(a)
+            is_exact_finite_number(c) && !iszero(c) || return nothing
+            coefficient = c
+            f = args[2]
+        else
+            return nothing
+        end
     end
     degree = substitution_monomial_degree(f, x)
     degree === nothing && return nothing
     return coefficient, degree
 end
 
-function substitution_argument(f, x)
-    f = unwrap_const(f)
-    f isa Union{Integer, Rational} && return isfinite(f)
-    isequal(f, x) && return true
+function match_monomial_derivative(radicand, factor, inverted::Bool, x)
+    monomial = substitution_monomial_slope(radicand, x)
+    monomial === nothing && return nothing
+    if inverted || factor === nothing
+        return false
+    end
+    coefficient, degree = monomial
+    factor_degree = substitution_monomial_degree(factor, x)
+    factor_degree === nothing || factor_degree != degree - 1 ? (return false) : nothing
+    return Rational{BigInt}(coefficient) * degree
+end
+
+function substitution_argument(f::Number, x)::Bool
+    return is_exact_finite_number(f)
+end
+
+function substitution_argument(f, x)::Bool
+    if SymbolicUtils.isconst(f)
+        return is_exact_finite_number(unwrap_const(f))
+    end
+    if SymbolicUtils.issym(f)
+        return is_same_symbol(f, x)
+    end
     iscall(f) || return false
-    op, args = operation(f), arguments(f)
-    op === (^) && !(unwrap_const(args[2]) isa Integer) && return false
-    op in (+, *, /, ^, sqrt, cbrt, sin, cos, exp, log) || return false
-    return all(a -> substitution_argument(a, x), args)
+    op = operation(f)
+    if op === (^)
+        args = arguments(f)
+        exponent = args[2]
+        SymbolicUtils.isconst(exponent) && exact_integer_value(unwrap_const(exponent)) !== nothing || return false
+        return substitution_argument(args[1], x)
+    end
+    if op === (+) || op === (*) || op === (/) ||
+            op === sqrt || op === cbrt || op === sin || op === cos ||
+            op === exp || op === log
+        for arg in arguments(f)
+            substitution_argument(arg, x) || return false
+        end
+        return true
+    end
+    return false
 end
 
 function substitution_radicand(f, inverse = nothing)
@@ -92,6 +156,7 @@ function substitution_radicand(f, inverse = nothing)
     power = if op === cbrt
         1 // 3
     elseif op === (^)
+        SymbolicUtils.isconst(args[2]) || return nothing
         unwrap_const(args[2])
     else
         return nothing
@@ -118,6 +183,33 @@ function has_substitution_radicand(f, x, inverse = false)
     end
     radicand = substitution_radicand(f, inverse)
     return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x)
+end
+
+function scan_substitution_structure(f, x, inverse::Bool = false, found::Bool = false)::Int
+    if SymbolicUtils.isconst(f)
+        c = unwrap_const(f)
+        return is_exact_finite_number(c) && !iszero(c) ? Int(found) : -1
+    end
+    iscall(f) || return Int(found)
+    op = operation(f)
+    if op === (*)
+        for arg in arguments(f)
+            status = scan_substitution_structure(arg, x, inverse, found)
+            status < 0 && return -1
+            status > 0 && (found = true)
+        end
+        return Int(found)
+    elseif op === (/)
+        args = arguments(f)
+        s1 = scan_substitution_structure(args[1], x, inverse, found)
+        s1 < 0 && return -1
+        s2 = scan_substitution_structure(args[2], x, !inverse, s1 > 0)
+        s2 < 0 && return -1
+        return s2
+    end
+    found && return 1
+    radicand = substitution_radicand(f, inverse)
+    return radicand !== nothing && iscall(radicand) && substitution_argument(radicand, x) ? 1 : 0
 end
 
 function match_substitution_factors!(remaining, derivative_factors, x; allow_affine = false)
@@ -192,28 +284,30 @@ function substitution_primitive(transformed, t, radicand; max_residue_degree, ra
 end
 
 function integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
-    derivative_factors = empty(factors)
+    derivative_factors = nothing
     for (i, (radical, inverse)) in pairs(factors)
         radicand = substitution_radicand(radical, inverse)
         radicand === nothing && continue
         iscall(radicand) || continue
 
-        monomial = substitution_monomial_slope(radicand, x)
-        if monomial === nothing
+        other_factor, other_inverted = length(factors) == 2 ? factors[3 - i] : (nothing, false)
+        monomial = match_monomial_derivative(radicand, other_factor, other_inverted, x)
+        if monomial === false
+            continue
+        elseif monomial isa Rational{BigInt}
+            derivative_scalar = monomial
+            scale = Rational{BigInt}(1)
+        else
             substitution_argument(radicand, x) || continue
+            if derivative_factors === nothing
+                derivative_factors = empty(factors)
+            end
             derivative_scalar = substitution_derivative_factors!(derivative_factors, radicand, x)
             derivative_scalar === nothing && continue
             prefactor = [factors[j] for j in eachindex(factors) if j != i]
             length(prefactor) == length(derivative_factors) || continue
             scale = match_substitution_factors!(prefactor, derivative_factors, x; allow_affine = true)
             scale === nothing && continue
-        else
-            coefficient, degree = monomial
-            length(factors) == 2 || continue
-            factor, inverted = factors[3 - i]
-            !inverted && substitution_monomial_degree(factor, x) == degree - 1 || continue
-            derivative_scalar = Rational{BigInt}(coefficient) * degree
-            scale = 1
         end
 
         t = substitute(radical, Dict(radicand => x); fold = Val(true))
