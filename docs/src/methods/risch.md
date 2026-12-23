@@ -158,6 +158,84 @@ integrate(1/(x^2 + 1), x)       # atan(x)
 integrate((x+1)/(x+2), x)       # x - log(2 + x)
 ```
 
+#### Symbolic parameters
+
+Symbols other than the integration variable are real constants, and Risch
+computes with exact rational functions of them as coefficients. This is limited
+to the shapes below, where `u` is `s*x` or `s*x + o`, and `c`, `s`, `o`, `b` and
+`d` are *monomials*: products, quotients and integer powers of parameters and
+numeric literals. A sum or difference involving a parameter, such as `a + 1` or
+`(a - b)^2`, is not a monomial.
+
+| Shape | Notes |
+| --- | --- |
+| Sums of `c*x^n` and `c/u^n` | `n <= 4` for monomials; pole orders add up to at most 2; each power or pole appears once |
+| `c*exp(u)` | |
+| `c*tan(u)` | |
+| `c*atan(u)/(1 + u^2)` | |
+| `c*exp(u)/(b + d*exp(u))` | |
+
+In addition:
+
+- at most three parameters, each a real scalar symbol, and neither they nor `x`
+  named like `t1`;
+- literals are integers or rationals within the `Int32` range, or finite
+  `Float16`, `Float32` or `Float64` numbers;
+- integer powers lie between `-4` and `4`;
+- the expression has at most 64 nodes, counting a power as repeated
+  multiplication.
+
+A whole shape may be multiplied or divided by monomials, as in
+`a*(x + 1/(x + b))`. A term of a sum may not itself be a multiplied or divided
+sum, as in `x^3 + a*(x + 1/(x + b))`, and the shapes after the first row cannot
+be terms of a sum.
+
+The shape is read from the expression tree as written, after the automatic
+simplification of Symbolics.
+
+The primitive uses the integrand's written denominators or powers of them, up to
+numeric factors. Each summand keeps its own divisor and scale. A divisor of a
+whole sum is kept outside the primitive when a term would cancel part of it, as
+in `(1 + a*x)/(a*b)`. For example, `x/(a/b)^2` integrates to `x^2/(2*(a/b)^2)`
+and `1/(a*(x+b)^2)` integrates to `-1/(a*(x+b))`. A term that needs a new
+denominator, such as the double pole in `x^3 + 1/(a*(x+b)^2)`, is unsupported.
+
+Two simple poles use one scaled pair of logarithms, `scaled_pole_logs(n1, d1,
+u1, n2, d2, u2)`, for `n1/d1*log(abs(u1)) + n2/d2*log(abs(u2))`. The returned
+symbolic expression stores the written numerators, divisors and pole arguments
+unevaluated in a `ScaledPoleLogs` evaluator. For `Float16` and `Float32` calls
+with finite rational or floating-point arguments, it evaluates those written
+trees with exact rational arithmetic and adaptive ball arithmetic (without
+changing global precision), keeping results that are representable in the
+working type finite even when intermediate sums, products, powers or residues
+overflow, underflow or cancel—for example,
+`512/(a*(x/16 + b)) + 512/(a*(x/16 + c))` at `a = 1/16`, `b = 2`, `c = 1/2`,
+`1/(a*(x+b)) - 1/(a*(x+c))` at `(65504, 1/16, 32752, 16376)`, and
+`1/(a^2*(x+b)) - 1/(a^2*(x+c))` at `(0, 256, 2, 0.5)`. `Float64`, `BigFloat`,
+complex and generic scalar or automatic-differentiation calls evaluate the
+written trees in their own working type. Differentiation uses each pole's
+written divisor. Rational pole and exponential quotient logarithms retain the
+written denominator. Tangent primitives can contain trigonometric logarithms.
+
+```julia
+@variables x a b
+integrate(1 / (x + a), x, RischMethod())                  # log(abs(a + x))
+integrate(1 / (x + a) + 1 / (x + b), x, RischMethod())    # ScaledPoleLogs(1, 1, a + x, 1, 1, b + x)(a, b, x)
+integrate(1 / (x + a / b), x, RischMethod())              # log(abs(x + a / b))
+integrate(1 / (x + a / b)^2, x, RischMethod())            # -1 / (x + a / b)
+integrate(a * exp(a * x), x, RischMethod())               # exp(a*x), valid also at a = 0
+```
+
+A shape on the list can still have no answer. The method checks that the
+antiderivative introduces no new singularities on the integrand's real domain:
+it leaves `1 / (1 + a*x)^2` and `exp(a*x)` unevaluated when the generic formula
+divides by a parameter that may vanish while the integrand stays defined.
+Substituting a known parameter value before integration allows Risch to work
+with that particular integrand.
+
+Every other input with parameters is unsupported, and `RischMethod` treats it as
+it would without parameter support.
+
 ### Radicals of One Linear Radicand
 
 `RischMethod` integrates rational expressions in `x` and radicals of one
