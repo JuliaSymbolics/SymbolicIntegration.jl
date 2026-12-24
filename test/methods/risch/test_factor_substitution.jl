@@ -435,6 +435,12 @@ end
             (x - 1) / (1 + sqrt(x^2 - 2x - 3)),
             x^3 / (1 + sqrt(x^4)),
             x^3 / (1 + sqrt(1 - x^4)),
+            (x - 1)^3 / (1 + sqrt((x - 1)^4)),
+            (x - 1)^5 / (1 + sqrt((x - 1)^6)),
+            (x - 1)^3 / (1 + sqrt(1 - (x - 1)^4)),
+            (x^3 - x) / (1 + sqrt((x^2 - 1)^2)),
+            (3x^2 - 1) / (1 + sqrt(x^3 - x)),
+            1 / (x * (1 + sqrt(1 + log(x)))),
         )
         for f in declined_real_zeros
             @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
@@ -456,6 +462,57 @@ end
                 @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
             end
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+        end
+
+        declined_cube_root_denominators = (
+            (x^2 / (1 + cbrt(x^3)), 0),
+            (x^2 / (1 + cbrt(x^3)^2), 0),
+            (x^2 / (1 + cbrt(1 + x^3)), -1),
+            ((x - 1)^2 / (1 + cbrt((x - 1)^3)), 1),
+            ((x - 1)^3 / (1 + cbrt((x - 1)^4)), 1),
+        )
+        for (f, x0) in declined_cube_root_denominators
+            @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
+            result = integrate(f, x, RischMethod())
+            @test isequal(Symbolics.unwrap(result), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
+            default_res = integrate(f, x)
+            if SymbolicIntegration.contains_int(Symbolics.unwrap(default_res))
+                @test isequal(Symbolics.unwrap(default_res), SymbolicIntegration.∫(Symbolics.unwrap(f), ux))
+            else
+                default_val = value_at(default_res, x0)
+                @test default_val isa Real && isfinite(default_val)
+                @test value_at(Symbolics.derivative(default_res, x), x0) == value_at(f, x0)
+            end
+        end
+
+        positive_shifted_cases = (
+            (
+                "shifted quartic sqrt", (x - 1)^3 / (1 + sqrt(1 + (x - 1)^4)),
+                t -> (t - 1)^3 / (1 + sqrt(1 + (t - 1)^4)),
+                (-1.0, 0.0, 1.0, 2.0, 3.0),
+            ),
+            (
+                "quartic cbrt", x^3 / (1 + cbrt(1 + x^4)),
+                t -> t^3 / (1 + cbrt(1 + t^4)),
+                (-2.0, -0.5, 0.0, 0.5, 2.0),
+            ),
+        )
+        for (name, integrand, expected, points) in positive_shifted_cases
+            @testset "$name" begin
+                for m in (RischMethod(), RischMethod(catch_errors = false))
+                    F = integrate(integrand, x, m)
+                    @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                    dF = Symbolics.expand_derivatives(Differential(x)(F))
+                    for T in (Float64, BigFloat), point in points
+                        t = T(point)
+                        val = value_at(F, t)
+                        slope = value_at(dF, t)
+                        @test val isa T && isfinite(val)
+                        @test slope isa T && isapprox(slope, expected(t); rtol = 32eps(T), atol = 0)
+                    end
+                end
+            end
         end
 
         fractional_cube_root = x^2 * (1 + x^3)^(4 // 3) * (1 + (1 + x^3)^(2 // 3))

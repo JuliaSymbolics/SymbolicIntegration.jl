@@ -297,19 +297,308 @@ function substitution_derivative_factors!(factors, radicand, x)
     return substitution_factors!(factors, Symbolics.unwrap(d))
 end
 
-function has_cube_root_removable_pole(f)::Bool
-    iscall(f) || return false
-    op, args = operation(f), arguments(f)
-    if op === (^)
-        base, exponent = args
-        if SymbolicUtils.isconst(exponent)
-            n = exact_integer_value(unwrap_const(exponent))
-            if n !== nothing && n >= 4 && mod(n, 3) == 1 && iscall(base) && operation(base) === cbrt
-                return true
+function to_univariate_qq_poly(expr::Number, x, z; max_degree::Int = 64)
+    return is_exact_finite_number(expr) ? parent(z)(Nemo.QQ(Rational{BigInt}(expr))) : nothing
+end
+
+function to_univariate_qq_poly(expr, x, z; max_degree::Int = 64)
+    if SymbolicUtils.isconst(expr)
+        c = unwrap_const(expr)
+        return is_exact_finite_number(c) ? parent(z)(Nemo.QQ(Rational{BigInt}(c))) : nothing
+    end
+    if SymbolicUtils.issym(expr)
+        return is_same_symbol(expr, x) ? z : nothing
+    end
+    iscall(expr) || return nothing
+    op, args = operation(expr), arguments(expr)
+    if op === (+)
+        acc = zero(z)
+        for arg in args
+            q = to_univariate_qq_poly(arg, x, z; max_degree)
+            q === nothing && return nothing
+            acc += q
+        end
+        return acc
+    elseif op === (*)
+        acc = one(z)
+        for arg in args
+            q = to_univariate_qq_poly(arg, x, z; max_degree)
+            q === nothing && return nothing
+            if !iszero(acc) && !iszero(q) && degree(acc) + degree(q) > max_degree
+                return nothing
+            end
+            acc *= q
+        end
+        return acc
+    elseif op === (/)
+        length(args) == 2 || return nothing
+        den = args[2]
+        SymbolicUtils.isconst(den) || return nothing
+        c = unwrap_const(den)
+        is_exact_finite_number(c) && !iszero(c) || return nothing
+        num = to_univariate_qq_poly(args[1], x, z; max_degree)
+        num === nothing && return nothing
+        return num * inv(Nemo.QQ(Rational{BigInt}(c)))
+    elseif op === (^)
+        length(args) == 2 || return nothing
+        SymbolicUtils.isconst(args[2]) || return nothing
+        n = exact_integer_value(unwrap_const(args[2]))
+        (n === nothing || n < 0 || n > max_degree) && return nothing
+        base = to_univariate_qq_poly(args[1], x, z; max_degree)
+        base === nothing && return nothing
+        if degree(base) > 0 && big(n) * degree(base) > max_degree
+            return nothing
+        end
+        return base^Int(n)
+    end
+    return nothing
+end
+
+function normalize_sturm_poly(q)
+    iszero(q) && return q
+    lc = leading_coefficient(q)
+    return q * inv(lc > 0 ? lc : -lc)
+end
+
+function polynomial_has_no_real_zeros(p)::Bool
+    iszero(p) && return false
+    degree(p) == 0 && return true
+    isodd(degree(p)) && return false
+    sf = divexact(p, gcd(p, derivative(p)))
+    isodd(degree(sf)) && return false
+    degree(sf) == 0 && return true
+    p0 = normalize_sturm_poly(sf)
+    p1 = normalize_sturm_poly(derivative(p0))
+    seq = [p0, p1]
+    while degree(seq[end]) > 0
+        r = -rem(seq[end - 1], seq[end])
+        iszero(r) && break
+        push!(seq, normalize_sturm_poly(r))
+    end
+    neg_changes = 0
+    pos_changes = 0
+    prev_neg = 0
+    prev_pos = 0
+    for q in seq
+        s_pos = leading_coefficient(q) > 0 ? 1 : -1
+        s_neg = iseven(degree(q)) ? s_pos : -s_pos
+        prev_pos != 0 && s_pos != prev_pos && (pos_changes += 1)
+        prev_neg != 0 && s_neg != prev_neg && (neg_changes += 1)
+        prev_pos = s_pos
+        prev_neg = s_neg
+    end
+    return neg_changes == pos_changes
+end
+
+function polynomial_is_empty_real_domain(p)::Bool
+    return !iszero(p) && iseven(degree(p)) && leading_coefficient(p) < 0 && polynomial_has_no_real_zeros(p)
+end
+
+function is_nonnegative_radicand(expr::Number, x, z)::Bool
+    return is_exact_finite_number(expr) && expr >= 0
+end
+
+function is_nonnegative_radicand(expr, x, z)::Bool
+    if SymbolicUtils.isconst(expr)
+        c = unwrap_const(expr)
+        return is_exact_finite_number(c) && c >= 0
+    end
+    if iscall(expr)
+        op, args = operation(expr), arguments(expr)
+        if op === sqrt
+            return is_nonnegative_radicand(args[1], x, z)
+        elseif op === exp
+            return true
+        elseif op === (^)
+            if length(args) == 2 && SymbolicUtils.isconst(args[2])
+                n = exact_integer_value(unwrap_const(args[2]))
+                if n !== nothing
+                    n > 0 && iseven(n) && return true
+                    n >= 0 && is_nonnegative_radicand(args[1], x, z) && return true
+                    n < 0 && is_strictly_positive_radicand(args[1], x, z) && return true
+                end
+            end
+        elseif op === (+) || op === (*)
+            all(a -> is_nonnegative_radicand(a, x, z), args) && return true
+        elseif op === (/)
+            length(args) == 2 && is_nonnegative_radicand(args[1], x, z) &&
+                is_strictly_positive_radicand(args[2], x, z) && return true
+        end
+    end
+    p = to_univariate_qq_poly(expr, x, z)
+    return p !== nothing && (iszero(p) || (leading_coefficient(p) > 0 && polynomial_has_no_real_zeros(p)))
+end
+
+function is_strictly_positive_radicand(expr::Number, x, z)::Bool
+    return is_exact_finite_number(expr) && expr > 0
+end
+
+function is_strictly_positive_radicand(expr, x, z)::Bool
+    if SymbolicUtils.isconst(expr)
+        c = unwrap_const(expr)
+        return is_exact_finite_number(c) && c > 0
+    end
+    p = to_univariate_qq_poly(expr, x, z)
+    if p !== nothing
+        return !iszero(p) && leading_coefficient(p) > 0 && polynomial_has_no_real_zeros(p)
+    end
+    if iscall(expr)
+        op, args = operation(expr), arguments(expr)
+        if op === exp
+            return true
+        elseif op === sqrt
+            return is_strictly_positive_radicand(args[1], x, z)
+        elseif op === (+)
+            return all(a -> is_nonnegative_radicand(a, x, z), args) &&
+                any(a -> is_strictly_positive_radicand(a, x, z), args)
+        elseif op === (*) || op === (/)
+            return all(a -> is_strictly_positive_radicand(a, x, z), args)
+        elseif op === (^)
+            if length(args) == 2 && SymbolicUtils.isconst(args[2])
+                exact_integer_value(unwrap_const(args[2])) !== nothing &&
+                    return is_strictly_positive_radicand(args[1], x, z)
             end
         end
     end
-    return any(has_cube_root_removable_pole, args)
+    return false
+end
+
+function radicand_has_no_real_zeros(radicand, x, z)::Bool
+    p = to_univariate_qq_poly(radicand, x, z)
+    return p !== nothing ? polynomial_has_no_real_zeros(p) : is_strictly_positive_radicand(radicand, x, z)
+end
+
+function radicand_has_simple_zeros(radicand, x, z)::Bool
+    if iscall(radicand) && operation(radicand) === (^)
+        args = arguments(radicand)
+        if length(args) == 2 && SymbolicUtils.isconst(args[2])
+            n = exact_integer_value(unwrap_const(args[2]))
+            n !== nothing && n >= 2 && return false
+        end
+    end
+    p = to_univariate_qq_poly(radicand, x, z)
+    p === nothing && return true
+    return !iszero(p) && !polynomial_is_empty_real_domain(p) && degree(gcd(p, derivative(p))) == 0
+end
+
+@inline is_sqrt_of_t(f, t)::Bool = iscall(f) && operation(f) === sqrt && isequal(only(arguments(f)), t)
+
+function has_zero_derivative_singularity(expr, t)::Bool
+    iscall(expr) || return false
+    op, args = operation(expr), arguments(expr)
+    if op === sqrt
+        return isequal(only(args), t) || has_zero_derivative_singularity(only(args), t)
+    elseif op === cbrt
+        return isequal(only(args), t) || has_zero_derivative_singularity(only(args), t)
+    elseif op === (^)
+        base, exponent = args
+        if iscall(base) && operation(base) === cbrt && isequal(only(arguments(base)), t)
+            if SymbolicUtils.isconst(exponent)
+                n = exact_integer_value(unwrap_const(exponent))
+                return !(n !== nothing && n >= 5 && mod(n, 3) == 2)
+            end
+            return true
+        elseif iscall(base) && operation(base) === sqrt && isequal(only(arguments(base)), t)
+            if SymbolicUtils.isconst(exponent)
+                n = exact_integer_value(unwrap_const(exponent))
+                return !(n !== nothing && n >= 2 && iseven(n))
+            end
+            return true
+        elseif isequal(base, t) && SymbolicUtils.isconst(exponent)
+            p = unwrap_const(exponent)
+            if p isa Rational && !isone(denominator(p))
+                return !(p > 1)
+            end
+        end
+    end
+    return any(a -> has_zero_derivative_singularity(a, t), args)
+end
+
+function has_even_root_in_t(expr, t)::Bool
+    iscall(expr) || return false
+    op, args = operation(expr), arguments(expr)
+    if op === sqrt && isequal(only(args), t)
+        return true
+    elseif op === (^)
+        base, exponent = args
+        if iscall(base) && operation(base) === sqrt && isequal(only(arguments(base)), t)
+            return true
+        elseif isequal(base, t) && SymbolicUtils.isconst(exponent)
+            p = unwrap_const(exponent)
+            p isa Rational && iseven(denominator(p)) && return true
+        end
+    end
+    return any(a -> has_even_root_in_t(a, t), args)
+end
+
+function is_linear_sqrt_term(term, t)::Bool
+    is_sqrt_of_t(term, t) && return true
+    iscall(term) || return false
+    op, args = operation(term), arguments(term)
+    if op === (*)
+        sqrt_count = 0
+        for arg in args
+            if is_sqrt_of_t(arg, t)
+                sqrt_count += 1
+            elseif !(SymbolicUtils.isconst(arg) && is_exact_finite_number(unwrap_const(arg)))
+                return false
+            end
+        end
+        return sqrt_count == 1
+    elseif op === (/)
+        length(args) == 2 || return false
+        den = args[2]
+        return is_linear_sqrt_term(args[1], t) && SymbolicUtils.isconst(den) &&
+            is_exact_finite_number(unwrap_const(den)) && !iszero(unwrap_const(den))
+    end
+    return false
+end
+
+function has_only_linear_sqrt_singularity(result, t)::Bool
+    if iscall(result) && operation(result) === (+)
+        return all(term -> !has_zero_derivative_singularity(term, t) || is_linear_sqrt_term(term, t), arguments(result))
+    end
+    return is_linear_sqrt_term(result, t)
+end
+
+function has_denominator_sqrt_factor(transformed, t, inverse::Bool = false)::Bool
+    iscall(transformed) || return false
+    op, args = operation(transformed), arguments(transformed)
+    if op === (*)
+        return any(a -> has_denominator_sqrt_factor(a, t, inverse), args)
+    elseif op === (/)
+        length(args) == 2 || return false
+        return has_denominator_sqrt_factor(args[1], t, inverse) ||
+            has_denominator_sqrt_factor(args[2], t, !inverse)
+    elseif op === sqrt
+        return inverse && isequal(only(args), t)
+    elseif op === (^)
+        base, exponent = args
+        if isequal(base, t) && SymbolicUtils.isconst(exponent)
+            p = unwrap_const(exponent)
+            if p isa Rational
+                return (inverse && p == 1 // 2) || (!inverse && p == -1 // 2)
+            end
+        end
+    end
+    return false
+end
+
+function is_derivative_safe_substitution(result, transformed, t, radicand, var)::Bool
+    _, z = polynomial_ring(Nemo.QQ, :z)
+    even_root = has_even_root_in_t(result, t)
+    if even_root
+        p = to_univariate_qq_poly(radicand, var, z)
+        p !== nothing && polynomial_is_empty_real_domain(p) && return false
+    end
+    has_zero_derivative_singularity(result, t) || return true
+    if even_root
+        is_strictly_positive_radicand(radicand, var, z) && return true
+        return has_only_linear_sqrt_singularity(result, t) &&
+            has_denominator_sqrt_factor(transformed, t) &&
+            radicand_has_simple_zeros(radicand, var, z)
+    end
+    return radicand_has_no_real_zeros(radicand, var, z)
 end
 
 function format_substitution_primitive(f)
@@ -333,7 +622,7 @@ function format_substitution_primitive(f)
     return nothing
 end
 
-function substitution_primitive(transformed, t, radicand; max_residue_degree, rational = false, quadratic_scope = false)
+function substitution_primitive(transformed, t, radicand; max_residue_degree, rational = false, quadratic_scope = false, var = t)
     result = try
         integrate_linear_radicals(
             transformed, t; max_residue_degree, decline_zero_denominator = rational, decline_nonnegative_poles = quadratic_scope
@@ -344,7 +633,7 @@ function substitution_primitive(transformed, t, radicand; max_residue_degree, ra
     end
     result === nothing && return nothing
     result = SymbolicUtils.Rewriters.Postwalk(format_substitution_primitive)(result)
-    if rational && !quadratic_scope && has_cube_root_removable_pole(result)
+    if rational && !quadratic_scope && !is_derivative_safe_substitution(result, transformed, t, radicand, var)
         return nothing
     end
     return substitute(result, Dict(t => radicand); fold = Val(true))
@@ -569,7 +858,7 @@ function integrate_rational_factor_substitution(f, factors, scalar, x; max_resid
             g = substitute(factor, replacements; fold = Val(true))
             transformed = inverse ? transformed / g : transformed * g
         end
-        result = substitution_primitive(transformed, t, radicand; max_residue_degree, rational = true, quadratic_scope)
+        result = substitution_primitive(transformed, t, radicand; max_residue_degree, rational = true, quadratic_scope, var = x)
         result === nothing || return result
     end
     return nothing
