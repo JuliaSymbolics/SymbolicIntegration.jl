@@ -65,7 +65,12 @@ end
         @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
         @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
         @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
-        for f in (1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2))
+        for f in (
+                1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2),
+                exp(x) * sin(x), cos(x) * exp(x) * x, cos(x) * log(sin(x)),
+                log(x) + log(1 + x) + log(2 + x), exp(exp(x) + x),
+                acot(cosh(x)) * cosh(x) / sinh(x)^4,
+            )
             result = integrate(f, x, RischMethod())
             residual = Symbolics.derivative(result, x) - f
             evaluate = Symbolics.build_function(residual, x; expression = Val(false))
