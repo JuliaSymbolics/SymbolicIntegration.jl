@@ -2506,6 +2506,11 @@ function integrate_risch(
             if result === nothing && !non_symbol_coordinate
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
+            if result === nothing && !non_symbol_coordinate
+                result = integrate_linear_fractional_radicals(
+                    fallback, x; useQQBar, max_residue_degree = max_radical_residue_degree
+                )
+            end
             if result === nothing
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
