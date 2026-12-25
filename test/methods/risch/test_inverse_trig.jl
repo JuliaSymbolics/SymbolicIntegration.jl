@@ -72,13 +72,13 @@
         @test SymbolicIntegration.radical_power(Symbolics.unwrap(cbrt(radicand))) == (unwrapped, 1 // 3)
         @test SymbolicIntegration.radical_power(Symbolics.unwrap(radicand^(2 // 3))) == (unwrapped, 2 // 3)
         @test SymbolicIntegration.half_radical_power(Symbolics.unwrap(sqrt(radicand))) == (unwrapped, 1)
-        @test SymbolicIntegration.half_radical_power(Symbolics.unwrap(radicand^(-3 // 2))) == (unwrapped, -3)
+        @test SymbolicIntegration.half_radical_power(Symbolics.unwrap(radicand^(3 // 2))) == (unwrapped, 3)
         @test SymbolicIntegration.half_radical_power(Symbolics.unwrap(cbrt(radicand))) === nothing
 
-        cube_root_integrand = x^2 * cbrt(1 + x^3)
+        cube_root_integrand = 1 / (1 + cbrt(1 - 2x))
         result = integrate(cube_root_integrand, x, RischMethod(catch_errors = false))
         derivative = Symbolics.expand_derivatives(Differential(x)(result))
-        for point in (1 // 2, 1, 2)
+        for point in (-1, 0, 1 // 4)
             @test isapprox(evaluate(derivative, point), evaluate(cube_root_integrand, point); rtol = 1.0e-8)
         end
     end
