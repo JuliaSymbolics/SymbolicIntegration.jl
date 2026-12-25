@@ -138,6 +138,15 @@ elliptic_pi(nu, m) = Elliptic.Pi(nu, π / 2, m)
 
 using HypergeometricFunctions: HypergeometricFunctions
 """
+Calculates the real-valued 1F1 confluent hypergeometric function using
+`HypergeometricFunctions._₁F₁`, preserving real evaluation across zero and
+negative arguments for exponential power primitives such as `exp(-x^3)`.
+"""
+hypergeometric1f1(a, b, z) = HypergeometricFunctions._₁F₁(a, b, z)
+@register_symbolic hypergeometric1f1(a, b, z)
+@register_derivative hypergeometric1f1(a, b, z) 3 (a / b) * hypergeometric1f1(a + 1, b + 1, z)
+
+"""
 Calculates the 2F1 Hypergeometric function using the HypergeometricFunctions.jl package,
 but also wraps the inputs in Complex numbers. so:
 hypergeometric2f1(a, b, c, z) = HypergeometricFunctions._₂F₁(Complex(a), Complex(b), Complex(c), Complex(z))
