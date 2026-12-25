@@ -443,16 +443,43 @@ end
             end
         end
 
+        function check_higher_closed(f, points; root = nothing)
+            @test SymbolicIntegration.integrate_factor_substitution(
+                Symbolics.unwrap(f), ux; max_residue_degree = 4
+            ) === nothing
+            for m in (RischMethod(), RischMethod(catch_errors = false))
+                F = integrate(f, x, m)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+                dF = Symbolics.expand_derivatives(Differential(x)(F))
+                if root !== nothing
+                    v0 = value_at(F, root)
+                    @test v0 isa Real && isfinite(v0)
+                    slope0 = value_at(dF, root)
+                    if slope0 isa Real && isfinite(slope0)
+                        @test isapprox(slope0, value_at(f, root); rtol = 1.0e-10, atol = 1.0e-12)
+                    else
+                        nearby = root + 1.0e-4
+                        @test isapprox(
+                            value_at(dF, nearby), value_at(f, nearby); rtol = 1.0e-8, atol = 1.0e-10
+                        )
+                    end
+                end
+                for point in points
+                    slope = value_at(dF, point)
+                    expected = value_at(f, point)
+                    @test slope isa Number && expected isa Number
+                    @test isapprox(slope, expected; rtol = 1.0e-10, atol = 1.0e-12)
+                end
+            end
+            return nothing
+        end
+
         declined_real_zeros = (
             x / (1 + sqrt(x^2 - 1)),
             x / (1 + sqrt(1 - x^2)),
             (x - 1) / (1 + sqrt(x^2 - 2x - 3)),
-            x^3 / (1 + sqrt(x^4)),
             x^3 / (1 + sqrt(1 - x^4)),
-            (x - 1)^3 / (1 + sqrt((x - 1)^4)),
-            (x - 1)^5 / (1 + sqrt((x - 1)^6)),
             (x - 1)^3 / (1 + sqrt(1 - (x - 1)^4)),
-            (x^3 - x) / (1 + sqrt((x^2 - 1)^2)),
             (3x^2 - 1) / (1 + sqrt(x^3 - x)),
             1 / (x * (1 + sqrt(1 + log(x)))),
         )
@@ -463,12 +490,17 @@ end
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
         end
 
-        declined_cube_roots = (
-            x^2 * cbrt(1 + x^3) * (1 + cbrt(1 + x^3)),
-            x^2 * (1 + cbrt(1 + x^3)),
-            x^2 * cbrt(1 + x^3)^2 * (1 + cbrt(1 + x^3)^2),
-            x^2 / (cbrt(1 + x^3)^(-1) * (1 + cbrt(1 + x^3)^(-1))),
+        closed_real_zeros = (
+            (x^3 / (1 + sqrt(x^4)), (-1.5, -0.4, 0.4, 1.5), 0),
+            ((x - 1)^3 / (1 + sqrt((x - 1)^4)), (-0.5, 0.4, 1.6, 2.5), 1),
+            ((x - 1)^5 / (1 + sqrt((x - 1)^6)), (-0.5, 0.4, 1.6, 2.5), 1),
+            ((x^3 - x) / (1 + sqrt((x^2 - 1)^2)), (-1.5, -0.4, 0.4, 1.5), 1),
         )
+        for (f, points, root) in closed_real_zeros
+            check_higher_closed(f, points; root)
+        end
+
+        declined_cube_roots = (x^2 * (1 + cbrt(1 + x^3)),)
         for f in declined_cube_roots
             @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
             for m in (nothing, RischMethod())
@@ -478,13 +510,16 @@ end
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
         end
 
-        declined_cube_root_denominators = (
-            (x^2 / (1 + cbrt(x^3)), 0),
-            (x^2 / (1 + cbrt(x^3)^2), 0),
-            (x^2 / (1 + cbrt(1 + x^3)), -1),
-            ((x - 1)^2 / (1 + cbrt((x - 1)^3)), 1),
-            ((x - 1)^3 / (1 + cbrt((x - 1)^4)), 1),
+        closed_cube_roots = (
+            (x^2 * cbrt(1 + x^3) * (1 + cbrt(1 + x^3)), (-0.6, 0.3, 0.7, 1.1)),
+            (x^2 * cbrt(1 + x^3)^2 * (1 + cbrt(1 + x^3)^2), (-0.6, 0.3, 0.7, 1.1)),
+            (x^2 / (cbrt(1 + x^3)^(-1) * (1 + cbrt(1 + x^3)^(-1))), (-0.6, 0.3, 0.7, 1.1)),
         )
+        for (f, points) in closed_cube_roots
+            check_higher_closed(f, points)
+        end
+
+        declined_cube_root_denominators = ((x^2 / (1 + cbrt(1 + x^3)), -1),)
         for (f, x0) in declined_cube_root_denominators
             @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), ux; max_residue_degree = 4) === nothing
             result = integrate(f, x, RischMethod())
@@ -498,6 +533,16 @@ end
                 @test default_val isa Real && isfinite(default_val)
                 @test value_at(Symbolics.derivative(default_res, x), x0) == value_at(f, x0)
             end
+        end
+
+        closed_cube_root_denominators = (
+            (x^2 / (1 + cbrt(x^3)), (-0.5, 0.4, 1.2), 0),
+            (x^2 / (1 + cbrt(x^3)^2), (-1.2, -0.4, 0.4, 1.2), 0),
+            ((x - 1)^2 / (1 + cbrt((x - 1)^3)), (-0.5, 0.4, 1.6), 1),
+            ((x - 1)^3 / (1 + cbrt((x - 1)^4)), (-0.5, 0.4, 1.6, 2.5), 1),
+        )
+        for (f, points, root) in closed_cube_root_denominators
+            check_higher_closed(f, points; root)
         end
 
         positive_shifted_cases = (
@@ -530,21 +575,11 @@ end
         end
 
         fractional_cube_root = x^2 * (1 + x^3)^(4 // 3) * (1 + (1 + x^3)^(2 // 3))
-        @test SymbolicIntegration.integrate_factor_substitution(
-            Symbolics.unwrap(fractional_cube_root), ux; max_residue_degree = 4
-        ) === nothing
-        @test isequal(
-            Symbolics.unwrap(integrate(fractional_cube_root, x, RischMethod())),
-            SymbolicIntegration.∫(Symbolics.unwrap(fractional_cube_root), ux),
-        )
-        @test_throws SymbolicIntegration.NotImplementedError integrate(
-            fractional_cube_root, x, RischMethod(catch_errors = false)
-        )
+        check_higher_closed(fractional_cube_root, (-0.6, 0.3, 0.7, 1.1); root = -1)
         default_result = integrate(fractional_cube_root, x)
         @test !SymbolicIntegration.contains_int(Symbolics.unwrap(default_result))
         default_value = value_at(default_result, -1)
         @test default_value isa Real && isfinite(default_value)
-        @test value_at(Symbolics.expand_derivatives(Differential(x)(default_result)), -1) == 0
 
         safe_cube_root = x^2 * (1 + x^3)^(2 // 3) * (2 + x^3)
         expected_cube_root(t) = t^2 * cbrt(1 + t^3)^2 * (2 + t^3)
