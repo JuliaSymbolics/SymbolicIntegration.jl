@@ -226,4 +226,30 @@ Base.Int(c::FactorScanCountedLeaf) = c.value
         match_large()
         @test (@allocated match_large()) <= 300_000
     end
+
+    @testset "even-power half-integer folding control and signed derivative" begin
+        SU = Symbolics.SymbolicUtils
+        ux = Symbolics.unwrap(x)
+        direct_expr = (ux^2)^(3 // 2)
+        unfolded_expr = SU.term(^, ux^2, 3 // 2; type = Real)
+        @test isequal(direct_expr, unfolded_expr)
+        direct_fn = build_function(Num(direct_expr), x; expression = Val(false))
+        @test direct_fn(-0.5) == 0.125
+        @test direct_fn(0.5) == 0.125
+        unfolded_slope = Symbolics.expand_derivatives(Differential(x)(Num(unfolded_expr)))
+        unfolded_slope_fn = build_function(unfolded_slope, x; expression = Val(false))
+        @test unfolded_slope_fn(-0.5) == -0.75
+        @test unfolded_slope_fn(0.0) == 0.0
+        @test unfolded_slope_fn(0.5) == 0.75
+
+        result = integrate(x * sqrt(x^2), x, RischMethod())
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        result_fn = build_function(result, x; expression = Val(false))
+        slope_fn = build_function(derivative, x; expression = Val(false))
+        for t in (-0.5, 0.0, 0.5)
+            @test result_fn(t) ≈ abs(t)^3 / 3
+            @test slope_fn(t) ≈ t * abs(t)
+        end
+    end
 end
