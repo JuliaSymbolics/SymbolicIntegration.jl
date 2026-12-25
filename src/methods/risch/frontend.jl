@@ -75,7 +75,17 @@ function transform_mpoly_to_tower(f::F, gs::Vector) where
     return numerator(f)(gs...) // denominator(f)(gs...)
 end
 
-@syms Root(x::QQBarFieldElem)
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+@syms Root(x::AlgebraicRoot)
 
 to_symb(t::Number) = t
 
@@ -127,7 +137,7 @@ function to_symb(t::QQBarFieldElem)
         s = coeff(f, 1) // (2 * coeff(f, 2))
         return to_symb(t + s) - to_symb(s)
     else
-        return Root(t)
+        return Root(AlgebraicRoot(t))
     end
 end
 
@@ -277,16 +287,6 @@ end
 function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
-
-# Symbolic expressions sort constant arguments, including nonreal roots.
-struct AlgebraicRoot
-    value::QQBarFieldElem
-end
-
-Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
-Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
-Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
-Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
 
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
