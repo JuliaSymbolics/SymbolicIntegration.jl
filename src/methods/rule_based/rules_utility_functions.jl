@@ -58,11 +58,490 @@ end
 # to distinguish between symbolic expressions and numbers
 s(u) = isa(SymbolicUtils.unwrap(u), SymbolicUtils.BasicSymbolic)
 
+# Logarithm in the antiderivative of `1 / u` for `u` affine in the integration variable.
+# `log(abs(u))` is real on both sides of the pole but is not an antiderivative for complex
+# `u`, so it requires `u` and its substitutions to be real.
+# The rule engine uses real-only functions, so mark the placeholder's eventual
+# domain without changing its type during recursive integration.
+struct ComplexSubstitution end
+
+function complex_substitution_marker(u)
+    u = SymbolicUtils.unwrap(u)
+    u isa SymbolicUtils.BasicSymbolic || return nothing
+    context = SymbolicUtils.getmetadata(u, ComplexSubstitution, nothing)
+    context === nothing || return (u, context)
+    if iscall(u)
+        for arg in arguments(u)
+            marker = complex_substitution_marker(arg)
+            marker === nothing || return marker
+        end
+    end
+    return nothing
+end
+
+function provably_real_substitution(u)
+    SymbolicUtils.symtype(u) <: Real && return true
+    u = SymbolicUtils.unwrap(u)
+    u isa SymbolicUtils.BasicSymbolic && iscall(u) || return false
+    operation(u) === abs && return true
+    return operation(u) in (+, -, *, /) && all(provably_real_substitution, arguments(u))
+end
+
+function real_after_substitution(u)
+    marker = complex_substitution_marker(u)
+    marker === nothing && return provably_real_substitution(u)
+    variable, (original, from, to) = marker
+    restored = substitute(u, variable => original)
+    return real_after_substitution(substitute(restored, from => to))
+end
+
+reciprocal_log(u) = real_after_substitution(u) ? log(abs(u)) : log(u)
+# Symbolics stores an irrational coefficient such as `π` as `identity(π)`.
+const CONSTANT_OPERATIONS = (+, -, *, /, ^, sqrt, exp, log, identity)
+
+function is_constant(u)
+    return !SymbolicUtils.query(SymbolicUtils.unwrap(u)) do v
+        v = SymbolicUtils.unwrap_const(v)
+        v isa Number && return v isa Complex{Num}
+        return !SymbolicUtils.iscall(v) || all(f -> f !== SymbolicUtils.operation(v), CONSTANT_OPERATIONS)
+    end
+end
+
+# Evaluate `u` bottom up, visiting a shared subexpression once. `leaf` converts a number
+# and `call(op, args, vals)` combines the values of the arguments of a call.
+function evaluate_constant(leaf, call, u, cache = IdDict{Any, Any}())
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    u isa Number && return leaf(u)
+    SymbolicUtils.iscall(u) || return nothing
+    return get!(cache, u) do
+        args = SymbolicUtils.arguments(u)
+        call(SymbolicUtils.operation(u), args, map(arg -> evaluate_constant(leaf, call, arg, cache), args))
+    end
+end
+
+# The cost of exact arithmetic grows with the degree and the coefficient size of the
+# minimal polynomial. A sum of `k` independent square roots has degree `2^k`, and a power
+# multiplies the coefficient size. Constants above these limits are not evaluated exactly.
+const MAX_ALGEBRAIC_DEGREE = 32
+const MAX_ALGEBRAIC_BITS = 4096
+
+function bounded_algebraic(op, a, b)
+    (a === nothing || b === nothing) && return nothing
+    return Nemo.degree(a) * Nemo.degree(b) > MAX_ALGEBRAIC_DEGREE ? nothing : op(a, b)
+end
+
+# Only evaluate arithmetic calls, even when a registered function has no variables.
+algebraic_constant_value(u) = evaluate_constant(algebraic_number, algebraic_call, u)
+
+function algebraic_number(u)
+    u isa Union{Integer, Rational, Complex{<:Union{Integer, Rational}}} || return nothing
+    return isfinite(u) ? QQBarFieldElem(u) : NaN
+end
+
+function algebraic_call(op, args, vals)
+    any(v -> v === NaN, vals) && return NaN
+    op === (/) && vals[2] !== nothing && iszero(vals[2]) && return NaN
+    any(isnothing, vals) && return nothing
+
+    if op === (^)
+        exponent = SymbolicUtils.unwrap_const(args[2])
+        exponent isa Integer || exponent == 1 // 2 || return nothing
+        iszero(vals[1]) && exponent < 0 && return NaN
+        if exponent isa Integer
+            Nemo.height_bits(vals[1]) * abs(big(exponent)) <= MAX_ALGEBRAIC_BITS || return nothing
+        else
+            2 * Nemo.degree(vals[1]) <= MAX_ALGEBRAIC_DEGREE || return nothing
+        end
+        return vals[1]^exponent
+    end
+    op === log && iszero(vals[1]) && return NaN
+    op === sqrt && return 2 * Nemo.degree(vals[1]) > MAX_ALGEBRAIC_DEGREE ? nothing : sqrt(vals[1])
+    op === identity && return vals[1]
+    op === (-) && length(vals) == 1 && return -vals[1]
+    op in (+, *, -, /) && return reduce((a, b) -> bounded_algebraic(op, a, b), vals)
+    return nothing
+end
+
+# Only for a `u` that satisfies `is_constant`. Complex arithmetic lets the fold
+# pass through nonreal intermediate values without a `DomainError`.
+approximate_constant_value(u) = evaluate_constant(ComplexF64, (op, _, vals) -> op(vals...), u)
+
+# Certified enclosure of a `u` that satisfies `is_constant`.
+function constant_enclosure(C, u)
+    function call(op, args, vals)
+        exponent = op === (^) ? SymbolicUtils.unwrap_const(args[2]) : nothing
+        return exponent isa Integer ? vals[1]^exponent : op(vals...)
+    end
+    return evaluate_constant(v -> number_enclosure(C, v), call, u)
+end
+
+# A number type without a known enclosure becomes `NaN`, which leaves every comparison
+# undecided. The conversion of a float is exact whatever the ambient `BigFloat` precision.
+function number_enclosure(C, u)
+    u isa Complex && return number_enclosure(C, real(u)) + number_enclosure(C, imag(u)) * Nemo.onei(C)
+    u isa BigFloat && return C(u)
+    u isa AbstractFloat && return isfinite(u) ? C(Rational{BigInt}(u)) : C(NaN)
+    return u isa Union{Integer, Rational, AbstractIrrational} ? C(u) : C(NaN)
+end
+
+# Compare exactly where possible. Otherwise decide only when interval arithmetic
+# certifies the sign of the difference, and return `nothing` when it does not.
+function compare_constants(u, v)
+    (is_constant(u) && is_constant(v)) || return nothing
+    a, b = algebraic_constant_value(u), algebraic_constant_value(v)
+    (a === NaN || b === NaN) && return NaN
+    if a !== nothing && b !== nothing
+        return Nemo.is_real(a) && Nemo.is_real(b) ? cmp(a, b) : nothing
+    end
+    C = Nemo.AcbField(256; cached = false)
+    c, d = constant_enclosure(C, u), constant_enclosure(C, v)
+    all(w -> isfinite(w) && iszero(imag(w)), (c, d)) || return nothing
+    difference = real(c - d)
+    Nemo.contains_zero(difference) && return iszero(difference) ? 0 : nothing
+    return Nemo.is_positive(difference) ? 1 : -1
+end
+
+constant_sign(u) = compare_constants(u, 0)
+
+# Normalize exact zero coefficients before the rules inspect the integrand.
+function fold_zero_constants(u, cache = IdDict{Any, Any}())
+    SymbolicUtils.iscall(u) || return u
+    return get!(cache, u) do
+        if is_constant(u)
+            v = algebraic_constant_value(u)
+            return v isa QQBarFieldElem && iszero(v) ? zero(u) : u
+        end
+        op = SymbolicUtils.operation(u)
+        any(f -> f === op, (+, -, *, /, ^, sqrt)) || return u
+        args = SymbolicUtils.arguments(u)
+        folded = map(arg -> fold_zero_constants(arg, cache), args)
+        all(splat(===), zip(args, folded)) && return u
+        op === (/) && symbolic_iszero(folded[2]) && return u
+        op === (^) && symbolic_iszero(folded[1]) && return u
+        return op(folded...)
+    end
+end
+
+function unwrap_named_constant(v)
+    v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(v))
+    # SymbolicUtils can represent named irrational constants as identity calls.
+    if iscall(v) && operation(v) === identity && length(arguments(v)) == 1
+        inner = SymbolicUtils.unwrap_const(only(arguments(v)))
+        (inner === π || inner === ℯ) && return inner
+    end
+    return v
+end
+
+# Irrational constants other than `π` and `ℯ` stay undecided: `eq` also accepts a rounded
+# numerator for them, and `log(-q)` would then have the wrong slope near the vertex.
 function negative_definite_quadratic(a, b, c)
-    a, b, c = map(SymbolicUtils.unwrap_const, (a, b, c))
-    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), (a, b, c)) || return false
-    a, b, c = map(Rational{BigInt}, (a, b, c))
-    return c < 0 && b^2 < 4 * a * c
+    other_irrational(v) = v isa AbstractIrrational && v !== π && v !== ℯ
+    any((a, b, c)) do u
+        SymbolicUtils.query(v -> other_irrational(SymbolicUtils.unwrap_const(v)), SymbolicUtils.unwrap(u))
+    end && return false
+    term(op, args...) = SymbolicUtils.term(op, args...; type = Real)
+    discriminant = term(-, term(*, 4, a, c), term(^, b, 2))
+    return isequal(constant_sign(c), -1) && isequal(constant_sign(discriminant), 1)
+end
+
+# `(r, k)` with `v == r * prod(k)` exactly, `r` rational and `k` a tuple of π and ℯ.
+function rational_monomial(v)
+    v = unwrap_named_constant(v)
+    (v === π || v === ℯ) && return (one(Rational{BigInt}), (v,))
+    if iscall(v) && operation(v) === *
+        r = one(Rational{BigInt})
+        atoms = []
+        for arg in arguments(v)
+            m = rational_monomial(arg)
+            m === nothing && return nothing
+            ri, ki = m
+            r *= ri
+            append!(atoms, ki)
+        end
+        return (r, Tuple(atoms))
+    end
+    if iscall(v) && operation(v) === /
+        args = arguments(v)
+        length(args) == 2 || return nothing
+        num = rational_monomial(args[1])
+        den = rational_monomial(args[2])
+        (num === nothing || den === nothing) && return nothing
+        (rn, kn), (rd, kd) = num, den
+        isempty(kd) && isfinite(rd) && !iszero(rd) || return nothing
+        return (rn / rd, kn)
+    end
+    v isa Union{Integer, Rational, AbstractFloat} && isfinite(v) || return nothing
+    return (Rational{BigInt}(v), ())
+end
+
+"""
+    exact_quadratic_log_match(a, b, c, d, e)
+
+Whether `d + e*x` is proven exactly proportional to the derivative of
+`a + b*x + c*x^2`, i.e. `2*c*d == b*e`, when `a`, `b` or `c` is `π` or `ℯ`.
+Each coefficient must be a finite real number, a named constant, a product of
+those, or a quotient of such a coefficient by a finite, nonzero rational
+coefficient with no named constants. Quotients divide the rational multipliers
+while retaining the numerator's named constants, and terms are compared as a
+rational multiplier times named constants, so a float approximating a named
+constant never matches it. Returns `true` when `a`, `b` and `c` contain no
+named constant. Otherwise returns `true` or `false` for classified exact
+coefficients, and `nothing` when a coefficient cannot be classified.
+
+    exact_quadratic_log_match(p, q, x)
+
+The same test for polynomials `p` and `q` in `x` when `q` has degree two, on
+their exact expanded coefficients; `false` when they are not exact polynomials of
+that shape. `true` for any other degree.
+"""
+function exact_quadratic_log_match(a, b, c, d, e)
+    coeffs = map(unwrap_named_constant, (a, b, c, d, e))
+    any(v -> v === π || v === ℯ, coeffs[1:3]) || return true
+    return exact_derivative_proportion(coeffs[2:5]...)
+end
+
+function exact_quadratic_log_match(p, q, x)
+    contains_named_constant(q) && poly_degree(q, x) == 2 || return true
+    coeffs = exact_quadratic_coefficients(p, q, x)
+    return !isnothing(coeffs) && exact_derivative_proportion(coeffs[2:5]...) === true
+end
+
+# Whether `2*c*d == b*e` exactly, each a rational multiplier times named constants.
+function exact_derivative_proportion(b, c, d, e)
+    monomials = map(rational_monomial, (b, c, d, e))
+    any(isnothing, monomials) && return nothing
+    (rb, kb), (rc, kc), (rd, kd), (re, ke) = monomials
+    left, right = 2 * rc * rd, rb * re
+    iszero(left) && iszero(right) && return true
+    order(k) = sort!(collect(Int, map(v -> v === π ? 1 : 2, k)))
+    return left == right && order((kc..., kd...)) == order((kb..., ke...))
+end
+
+const ExactConstant = Dict{Tuple{Int, Int}, Rational{BigInt}}
+const ExactPolynomial = Dict{Int, ExactConstant}
+
+# Coefficients of `u` as a polynomial in `x`, each a polynomial in the formal constants
+# π and ℯ with exact rational coefficients: `r * π^i * ℯ^j` is `(i, j) => r`. Every
+# finite real literal enters as the exact rational it denotes, so nothing is rounded.
+# `nothing` for anything that is not such a polynomial of degree at most `max_degree`.
+function exact_polynomial(u, x; max_degree = 4)
+    u = unwrap_named_constant(u)
+    constant(key, r = one(Rational{BigInt})) = ExactPolynomial(0 => ExactConstant(key => r))
+    isequal(u, SymbolicUtils.unwrap(x)) && return ExactPolynomial(1 => ExactConstant((0, 0) => 1))
+    u === π && return constant((1, 0))
+    u === ℯ && return constant((0, 1))
+    if u isa Union{Integer, Rational, AbstractFloat}
+        isfinite(u) || return nothing
+        return iszero(u) ? ExactPolynomial() : constant((0, 0), Rational{BigInt}(u))
+    end
+    iscall(u) || return nothing
+    args = map(a -> exact_polynomial(a, x; max_degree), arguments(u))
+    any(isnothing, args) && return nothing
+    op = operation(u)
+    op === (+) && return reduce(add_exact, args; init = ExactPolynomial())
+    op === (*) && return product_exact(args, max_degree)
+    if op === (/) && length(args) == 2
+        divisor = get(args[2], 0, ExactConstant())
+        (length(args[2]) == 1 && length(divisor) == 1 && haskey(divisor, (0, 0))) || return nothing
+        return mul_exact(args[1], constant((0, 0), inv(divisor[(0, 0)])); max_degree)
+    end
+    if op === (^) && length(args) == 2
+        n = SymbolicUtils.unwrap_const(arguments(u)[2])
+        n isa Integer && !(n isa Bool) && 0 <= n <= max_degree || return nothing
+        return product_exact(fill(args[1], n), max_degree)
+    end
+    return nothing
+end
+
+function add_exact(l::ExactConstant, r::ExactConstant)
+    s = mergewith(+, l, r)
+    filter!(kv -> !iszero(last(kv)), s)
+    return s
+end
+
+function mul_exact(l::ExactConstant, r::ExactConstant)
+    s = ExactConstant()
+    for ((i, j), a) in l, ((k, m), b) in r
+        s[(i + k, j + m)] = get(s, (i + k, j + m), 0) + a * b
+    end
+    filter!(kv -> !iszero(last(kv)), s)
+    return s
+end
+
+function add_exact(l::ExactPolynomial, r::ExactPolynomial)
+    s = mergewith(add_exact, l, r)
+    filter!(kv -> !isempty(last(kv)), s)
+    return s
+end
+
+function mul_exact(l::ExactPolynomial, r::ExactPolynomial; max_degree)
+    s = ExactPolynomial()
+    for (i, a) in l, (k, b) in r
+        i + k > max_degree && return nothing
+        s[i + k] = add_exact(get(s, i + k, ExactConstant()), mul_exact(a, b))
+    end
+    filter!(kv -> !isempty(last(kv)), s)
+    return s
+end
+
+function product_exact(factors, max_degree)
+    product = ExactPolynomial(0 => ExactConstant((0, 0) => 1))
+    for factor in factors
+        product = mul_exact(product, factor; max_degree)
+        isnothing(product) && return nothing
+    end
+    return product
+end
+
+# `r`, `π` or `ℯ` for a coefficient that is exactly one of them; `nothing` otherwise.
+function exact_constant_value(c::ExactConstant)
+    isempty(c) && return 0 // 1
+    length(c) == 1 || return nothing
+    (key, r), = c
+    key == (0, 0) && return r
+    r == 1 || return nothing
+    return key == (1, 0) ? π : key == (0, 1) ? ℯ : nothing
+end
+
+# `(a, b, c, d, e)` of `q = a + b x + c x^2` and `p = d + e x`, with named constants
+# kept formal, or `nothing` unless `p` and `q` are exactly such polynomials.
+function exact_quadratic_coefficients(p, q, x)
+    P = exact_polynomial(p, x)
+    !isnothing(P) && all(<=(1), keys(P)) || return nothing
+    d, e = (exact_constant_value(get(P, k, ExactConstant())) for k in 0:1)
+    (isnothing(d) || isnothing(e)) && return nothing
+
+    Q = exact_polynomial(q, x)
+    !isnothing(Q) && all(<=(2), keys(Q)) || return nothing
+    a, b, c = (exact_constant_value(get(Q, k, ExactConstant())) for k in 0:2)
+    return any(isnothing, (a, b, c)) ? nothing : (a, b, c, d, e)
+end
+
+function contains_named_constant(u)
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    (u === π || u === ℯ) && return true
+    return iscall(u) && any(contains_named_constant, arguments(u))
+end
+
+"""
+    named_quadratic_log_integral(p, q, x)
+
+The antiderivative `e / (2c) * log(-q)` of `p / q` for a quadratic
+`q = a + b*x + c*x^2` with a named-constant coefficient and `p = d + e*x`, or
+`nothing` unless `q` is proven negative-definite and `p` exactly proportional to
+`dq/dx`. The coefficients are the exact rational values of the expanded
+polynomials with `π` and `ℯ` kept formal. A linear coefficient of `π` or `ℯ`
+uses `log_negative_quadratic` to evaluate the real or complex logarithm of `-q`.
+Its output uses `BigFloat` precision if either input polynomial has a `BigFloat`,
+big integer or big rational literal, and otherwise retains the widest float type
+among the written coefficients. If the named constants cancel, the argument is
+rebuilt from the exact rational coefficients.
+"""
+function named_quadratic_log_integral(p, q, x)
+    contains_named_constant(q) || return nothing
+    coeffs = exact_quadratic_coefficients(p, q, x)
+    isnothing(coeffs) && return nothing
+    a, b, c, d, e = coeffs
+    (iszero(c) || iszero(e)) && return nothing
+    exact_derivative_proportion(b, c, d, e) === true && negative_definite_quadratic(a, b, c) || return nothing
+    written = coefficient_literals(q)
+    A, B, C = map(v -> argument_coefficient(v, written), (a, b, c))
+    if b === π || b === ℯ
+        numerator_literals = coefficient_literals(p)
+        use_bigfloat = any(is_big_literal, written) || any(is_big_literal, numerator_literals)
+        E = argument_coefficient(e, numerator_literals)
+        return log_negative_quadratic(unwrap_named_constant(A), b, unwrap_named_constant(C), unwrap_named_constant(E), x, use_bigfloat)
+    end
+    return exact_quotient_multiplier(e, c) * log(-(A + B * x + C * x^2))
+end
+
+# The float, rational and big integer literals written in `u`.
+function coefficient_literals(u, found = Union{AbstractFloat, Rational, BigInt}[])
+    u = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(u))
+    if u isa BigInt
+        push!(found, u)
+    elseif u isa Union{AbstractFloat, Rational}
+        isfinite(u) && push!(found, u)
+    elseif iscall(u)
+        foreach(a -> coefficient_literals(a, found), arguments(u))
+    end
+    return found
+end
+
+is_big_literal(v) = v isa Union{BigFloat, BigInt, Rational{BigInt}}
+
+function literal_precision_rank(v)
+    v isa BigFloat && return 6
+    is_big_literal(v) && return 5
+    v isa Float64 && return 4
+    v isa Float32 && return 3
+    v isa Float16 && return 2
+    return 0
+end
+
+function widest_float_type(written)
+    best, best_rank = nothing, 0
+    for v in written
+        v isa Union{Float16, Float32, Float64} || continue
+        rank = literal_precision_rank(v)
+        if rank > best_rank
+            best, best_rank = typeof(v), rank
+        end
+    end
+    return best
+end
+
+# Preserve the widest matching written literal, then any big or float precision
+# among the written coefficients, without rounding the exact coefficient.
+function argument_coefficient(v::Rational, written)
+    best, best_rank = nothing, 0
+    for l in written
+        l == v || continue
+        rank = literal_precision_rank(l)
+        if rank > best_rank
+            best, best_rank = l, rank
+        end
+    end
+    best_rank > 0 && return Symbolics.Num(best)
+    if any(is_big_literal, written)
+        return Symbolics.Num(isinteger(v) ? big(numerator(v)) : Rational{BigInt}(v))
+    end
+    float_type = widest_float_type(written)
+    if !isnothing(float_type)
+        f = float_type(v)
+        isfinite(f) && f == v && return Symbolics.Num(f)
+    end
+    isinteger(v) && return exact_coefficient_expression(v)
+    f = Float64(v)
+    isfinite(f) && f == v && return Symbolics.Num(f)
+    return wide_rational_expression(v)
+end
+argument_coefficient(v, _) = Symbolics.Num(v)
+
+function wide_rational_expression(v::Rational)
+    n, d = numerator(v), denominator(v)
+    if typemin(Int64) <= n <= typemax(Int64) && d <= typemax(Int64)
+        return Symbolics.Num(Rational{Int128}(Int128(n), Int128(d)))
+    end
+    return Symbolics.Num(v)
+end
+
+# A coefficient from `exact_constant_value` as a symbolic expression: a rational stays
+# exact and `π` or `ℯ` stays symbolic.
+function exact_coefficient_expression(v::Rational)
+    n, d = numerator(v), denominator(v)
+    if typemin(Int) <= n <= typemax(Int) && d <= typemax(Int)
+        n, d = Int(n), Int(d)
+    end
+    return Symbolics.Num(isone(d) ? n : n // d)
+end
+exact_coefficient_expression(v) = Symbolics.Num(v)
+
+# `e / (2c)` for `e` a rational times named constants and `c` rational: the rational
+# part is exact and the named constants stay symbolic.
+function exact_quotient_multiplier(e, c)
+    (re, ke), (rc, _) = rational_monomial(e), rational_monomial(c)
+    return exact_coefficient_expression(re / (2 * rc)) * prod(Symbolics.Num, ke; init = 1)
 end
 
 function negative_definite_binomial(a, b, n)
@@ -75,7 +554,9 @@ function negative_definite_binomial(a, b, n)
     return all(v -> -numerator(v) > 0, (a, b)) && b * n == Rational{BigInt}(b) * n
 end
 
+# Quadratics with `π` or `ℯ` have their own primitive, `named_quadratic_log_integral`.
 function negative_definite_composed_quadratic(q, x)
+    contains_named_constant(q) && return false
     degree = poly_degree(q, x)
     degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false
     n = div(degree, 2)
@@ -279,30 +760,20 @@ function intpart(a)
     end
 end
 
-# Greater than
-function gt(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u > v
+function ordered(op, u, v)
+    u, v = map(SymbolicUtils.unwrap_const, (u, v))
+    (s(u) || s(v)) || return op(u, v)
+    c = compare_constants(u, v)
+    return c !== nothing && op(c, 0)
 end
+
+gt(u, v) = ordered(>, u, v)
 gt(u, v, w) = gt(u, v) && gt(v, w)
-function ge(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u >= v
-end
+ge(u, v) = ordered(>=, u, v)
 ge(u, v, w) = ge(u, v) && ge(v, w)
-function lt(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u < v
-end
+lt(u, v) = ordered(<, u, v)
 lt(u, v, w) = lt(u, v) && lt(v, w)
-function le(u, v)
-    u = SymbolicUtils.unwrap_const(u)
-    v = SymbolicUtils.unwrap_const(v)
-    return (s(u) || s(v)) ? false : u <= v
-end
+le(u, v) = ordered(<=, u, v)
 le(u, v, w) = le(u, v) && le(v, w)
 
 # If a is an integer and a>b, igtQ(a,b) returns true, else it returns false.
@@ -311,27 +782,60 @@ ige(a, b) = ext_isinteger(a) && ge(a, b)
 ilt(a, b) = ext_isinteger(a) && lt(a, b)
 ile(a, b) = ext_isinteger(a) && le(a, b)
 
+rubi_sqrt(u) = sqrt(u)
+function rubi_sqrt(u::Union{Integer, Rational})
+    u >= 0 && return SymbolicUtils.simplify(SymbolicUtils.term(sqrt, u))
+    # Widen before negating typemin.
+    magnitude = numerator(u) == -numerator(u) ? -big(u) : -u
+    return im * rubi_sqrt(magnitude)
+end
+
 # returns the simplest nth root of u
 # TODO this doesnt allow for exact simplification of roots, maybe use SymbolicUtils.Pow{Real}(u, 1⨸n)?
 function rt(u, n::Integer)
     ext_isodd(n) && lt(u, 0) && return -((-u)^(1 ⨸ n))
+    n == 2 && isrational(u) && return rubi_sqrt(u)
     if !s(u) && u < 0
         u = Complex(u)
     end
-    n == 2 && return sqrt(u)
+    n == 2 && return rubi_sqrt(u)
     return u^(1 ⨸ n)
+end
+
+# An exact nonzero constant such as `2sqrt(10^16 + 1) - 2 * 10^8` still evaluates to
+# zero in `Float64`, so an antiderivative must not divide by it.
+function rounds_to_zero(u)
+    eq(u, 0) && return true
+    return is_constant(u) && (constant_sign(u) == 0 || iszero(approximate_constant_value(u)))
+end
+
+function integrate_rational_quartic(a, b, c, d, e, x)
+    coefficients = (a, b, c, d, e)
+    all(v -> v isa Union{Integer, Rational, AbstractFloat} && isfinite(v), coefficients) || return nothing
+    a, b, c, d, e = map(Rational{BigInt}, coefficients)
+    return integrate_risch((d + e * x^2) ⨸ (a + b * x^2 + c * x^4), x)
 end
 
 # If u is not 0 and has a positive form, posQ(u) returns True, else it returns False
 function pos(u)
     u = SymbolicUtils.unwrap(u)
     !s(u) && return !eq(u, 0) && (u > 0)
+    sg = constant_sign(u)
+    sg === nothing || return sg > 0
     u = simplify(u)
     atom(u) && return true
     (isprod(u) || isdiv(u)) && return all(pos(arg) for arg in Symbolics.arguments(u))
     return true
 end
-neg(u) = !pos(u) && !eq(u, 0)
+function neg(u)
+    # A certified sign settles it; `eq` goes through `simplify`, which misses
+    # zeros such as `sqrt(2)*sqrt(3) - sqrt(6)`.
+    if s(SymbolicUtils.unwrap(u))
+        sg = constant_sign(u)
+        sg === nothing || return sg < 0
+    end
+    return !pos(u) && !eq(u, 0)
+end
 
 # extended denominator
 ext_den(u::Union{Num, SymbolicUtils.BasicSymbolic, Rational, Integer}) = denominator(u)
@@ -560,10 +1064,18 @@ function int_and_subst(
         printstyled(replace(string(from), string(int_var) => "u") * " = " * string(to), "\n"; color = :light_blue)
     end
 
-    result = integrate_rule_based(integrand, int_var; verbose = VERBOSE)
+    recursive_integrand, recursive_var, recursive_from = integrand, int_var, from
+    if SymbolicUtils.symtype(int_var) <: Real && !real_after_substitution(to)
+        recursive_var = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:substitution); type = Real)
+        recursive_var = SymbolicUtils.setmetadata(recursive_var, ComplexSubstitution, (int_var, from, to))
+        recursive_integrand = substitute(integrand, int_var => recursive_var)
+        recursive_from = substitute(from, int_var => recursive_var)
+    end
+    result = integrate_rule_based(recursive_integrand, recursive_var; verbose = VERBOSE)
     push!(SILENCE, rule_from_identifier) # this is needed to not print again rule_from_identifier after the return of this function
     if !contains_int(result)
-        return substitute(result, from => to)
+        result = substitute(result, recursive_from => to)
+        return recursive_var === int_var ? result : substitute(result, recursive_var => int_var)
     end
     VERBOSE && println("Integral not solved")
     # substitute_after_int is a placeholder symbolic function
@@ -603,6 +1115,7 @@ const SPECIAL_FUNCTION_OPERATIONS = (
     Elliptic.F,
     Elliptic.E,
     Elliptic.Pi,
+    hypergeometric1f1,
     hypergeometric2f1,
     hypergeometricpFq,
     PolyLog.reli,
@@ -1073,6 +1586,73 @@ quadratic_exact_ball(R, v) = R(v)
 quadratic_exact_ball(R, v::Union{Float16, Float32}) = R(Float64(v))
 quadratic_irrational_ball(R, b) = b === π ? Nemo.const_pi(R) : Nemo.const_e(R)
 
+function quadratic_exact_ball(R, v::Tuple)
+    coefficient, factors = v[1], v[2]
+    return prod(b -> quadratic_irrational_ball(R, b), factors; init = R(Nemo.QQ(coefficient)))
+end
+
+function rounded_quadratic_op_type(op, T1, T2)
+    T = promote_type(T1, T2)
+    (T <: Irrational || T1 <: Irrational && T2 <: Irrational) && return Float64
+    op === (/) && T <: Integer && return float(T)
+    return T
+end
+
+function rounded_quadratic_source_type(v)
+    v = unwrap_named_constant(v)
+    (v === π || v === ℯ) && return typeof(v)
+    if iscall(v) && operation(v) === *
+        args = arguments(v)
+        isempty(args) && return Int
+        T = rounded_quadratic_source_type(args[1])
+        isnothing(T) && return nothing
+        for arg in @view args[2:end]
+            Ti = rounded_quadratic_source_type(arg)
+            isnothing(Ti) && return nothing
+            T = rounded_quadratic_op_type(*, T, Ti)
+        end
+        return T
+    end
+    if iscall(v) && operation(v) === /
+        args = arguments(v)
+        length(args) == 2 || return nothing
+        Tn = rounded_quadratic_source_type(args[1])
+        Td = rounded_quadratic_source_type(args[2])
+        (isnothing(Tn) || isnothing(Td)) && return nothing
+        return rounded_quadratic_op_type(/, Tn, Td)
+    end
+    v isa Union{Integer, Rational, AbstractFloat} && isfinite(v) && return typeof(v)
+    return nothing
+end
+
+function rounded_quadratic_coefficient(v)
+    v = unwrap_named_constant(v)
+    v isa QuadraticExactReal && return isfinite(v) ? v : nothing
+    monomial = rational_monomial(v)
+    isnothing(monomial) && return nothing
+    source_type = rounded_quadratic_source_type(v)
+    isnothing(source_type) && return nothing
+    coefficient, factors = monomial
+    if iszero(coefficient)
+        return source_type <: QuadraticExactReal ? zero(source_type) : 0
+    end
+    return (coefficient, isempty(factors) ? () : factors, Val(source_type))
+end
+
+rounded_quadratic_coefficient_type(v) = typeof(v)
+rounded_quadratic_coefficient_type(::Tuple{Any, Any, Val{T}}) where {T} = T
+rounded_quadratic_coefficient_type(::Tuple) = Float64
+
+rounded_quadratic_value_type(x::QuadraticExactReal) = float(typeof(x))
+rounded_quadratic_value_type(x) = typeof(float(x))
+
+function rounded_quadratic_result_type(a, c, d, e, x)
+    return promote_type(
+        rounded_quadratic_value_type(x), typeof(a), typeof(c),
+        rounded_quadratic_coefficient_type(d), rounded_quadratic_coefficient_type(e)
+    )
+end
+
 function trinomial_log_primitive(a, b, c, d, e, x)
     A, B, C, E = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c), unwrap_const(e)
     if (B === π || B === ℯ) &&
@@ -1083,8 +1663,247 @@ function trinomial_log_primitive(a, b, c, d, e, x)
         end
     end
     q = a + b * x + c * x^2
-    return d * log(negative_definite_quadratic(a, b, c) ? -q : q) ⨸ b
+    negate = !any(contains_named_constant, (a, b, c)) && negative_definite_quadratic(a, b, c)
+    return d * log(negate ? -q : q) ⨸ b
 end
+
+function trinomial_log_fallback(a, b, c, d, e, x)
+    A, B, C = unwrap_const(a), unwrap_quadratic_irrational(b), unwrap_const(c)
+    D, E = map(rounded_quadratic_coefficient, (d, e))
+    if (B === π || B === ℯ) &&
+            all(v -> v isa QuadraticExactReal && isfinite(v), (A, C)) && C < 0 &&
+            !isnothing(D) && !isnothing(E)
+        R = Nemo.ArbField(256; cached = false)
+        if quadratic_irrational_ball(R, B)^2 < 4 * quadratic_exact_ball(R, A) * quadratic_exact_ball(R, C)
+            if all(v -> isbitstype(rounded_quadratic_coefficient_type(v)), (A, C, D, E))
+                prepared = prepare_rounded_quadratic(A, B, C, D, E)
+                isnothing(prepared) || return rounded_quadratic_prepared(A, B, C, D, E, x, prepared)
+            end
+            return rounded_quadratic_primitive(A, B, C, D, E, x)
+        end
+    end
+    return d * log(a + b * x + c * x^2) ⨸ b
+end
+
+function prepare_rounded_quadratic(a, b, c, d, e)
+    p = 256
+    for _ in 1:8
+        R = Nemo.ArbField(p; cached = false)
+        A, B, C, D, E = quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d), quadratic_exact_ball(R, e)
+        discriminant = 4A * C - B^2
+        if discriminant > 0
+            center = -B / (2C)
+            anchor = Float64(center)
+            isfinite(anchor) || return nothing
+            offset = center - quadratic_exact_ball(R, anchor)
+            height = A - B^2 / (4C)
+            scale = E / (2C)
+            residual = D - scale * B
+            root = sqrt(discriminant)
+            values = (offset, height, C, scale, residual, root, E)
+            if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= 85, values)
+                rounded = map(Float64, values)
+                if all(isfinite, rounded) && all(i -> iszero(values[i]) || !iszero(rounded[i]), eachindex(values)) &&
+                        rounded[2] < 0 && rounded[3] < 0 && rounded[6] > 0
+                    return (anchor, rounded...)
+                end
+                return nothing
+            end
+        end
+        p *= 2
+    end
+    return nothing
+end
+
+function rounded_quadratic_value(a, b, c, d, e, x)
+    q = (c * x + b) * x + a
+    scale = e / (2 * c)
+    residual = d - scale * b
+    root = sqrt(4 * a * c - b^2)
+    return scale * log(-q) + residual * (2 / root) * atan((2 * c * x + b) / root)
+end
+
+function evaluate_rounded_quadratic(order, a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
+    isfinite(x) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
+    if order > 0 && x isa Complex && iszero(imag(x))
+        return complex(evaluate_rounded_quadratic(order, a, b, c, d, e, real(x)))
+    end
+    T = rounded_quadratic_result_type(a, c, d, e, real(x))
+    exact_numerator = x isa Real && order > 0 && d isa QuadraticExactReal && e isa QuadraticExactReal ?
+        Rational{BigInt}(d) + Rational{BigInt}(e) * Rational{BigInt}(x) : nothing
+    order == 1 && !isnothing(exact_numerator) && iszero(exact_numerator) && return zero(T)
+    target = precision(T)
+    p = target + 32
+    for _ in 1:8
+        R = Nemo.ArbField(p; cached = false)
+        point = if x isa Complex
+            C = Nemo.AcbField(p; cached = false)
+            C(quadratic_exact_ball(R, real(x)), quadratic_exact_ball(R, imag(x)))
+        else
+            quadratic_exact_ball(R, x)
+        end
+        value = rounded_quadratic_order_value(
+            order, quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d),
+            quadratic_exact_ball(R, e), point,
+            isnothing(exact_numerator) ? nothing : quadratic_exact_ball(R, exact_numerator)
+        )
+        parts = value isa Nemo.AcbFieldElem ? (real(value), imag(value)) : (value,)
+        if all(v -> quadratic_ball_accurate(v, T, target), parts)
+            rounded = map(v -> T === BigFloat ? BigFloat(v) : T(Float64(v)), parts)
+            return x isa Complex ? complex(rounded...) : only(rounded)
+        end
+        p *= 2
+    end
+    error("rounded quadratic evaluation did not converge")
+end
+
+function quadratic_ball_accurate(v, T, target)
+    isfinite(v) || return false
+    Nemo.accuracy_bits(v) >= target + 16 && return true
+    iszero(v) && return true
+    T === BigFloat && return false
+    return iszero(T(BigFloat(v, RoundDown))) && iszero(T(BigFloat(v, RoundUp)))
+end
+
+function rounded_quadratic_order_value(order, a, b, c, d, e, x, numerator = nothing)
+    order == 0 && return rounded_quadratic_value(a, b, c, d, e, x)
+    q = (c * x + b) * x + a
+    ratio = (b + 2 * c * x) / q
+    slope = (isnothing(numerator) ? d + e * x : numerator) / q
+    order == 1 && return slope
+    previous, current = slope, e / q - ratio * slope
+    c_over_q = c / q
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return current
+end
+
+function rounded_quadratic_log_value(shifted, coefficient, height, q)
+    isfinite(q) && return log(-q)
+    root_coefficient = sqrt(-coefficient)
+    magnitude = abs(shifted)
+    height_ratio = (sqrt(-height) / magnitude) / root_coefficient
+    return 2 * (log(magnitude) + log(root_coefficient)) + log1p(height_ratio * height_ratio)
+end
+
+function rounded_quadratic_generic(order, a, b, c, d, e, x)
+    T = rounded_quadratic_result_type(a, c, d, e, x)
+    W = promote_type(T, Float64)
+    target = max(precision(BigFloat), (v isa BigFloat ? precision(v) : 0 for v in (a, c, d, e))...)
+    p = max(256, target + 32)
+    coefficients = nothing
+    for _ in 1:8
+        R = Nemo.ArbField(p; cached = false)
+        A, B, C, D, E = quadratic_exact_ball(R, a), quadratic_irrational_ball(R, b),
+            quadratic_exact_ball(R, c), quadratic_exact_ball(R, d), quadratic_exact_ball(R, e)
+        scale = E / (2C)
+        residual = D - scale * B
+        discriminant = 4A * C - B^2
+        if discriminant > 0
+            root = sqrt(discriminant)
+            center = -B / (2C)
+            anchor = Float64(center)
+            isfinite(anchor) || (anchor = BigFloat(center))
+            offset = center - quadratic_exact_ball(R, anchor)
+            height = A - B^2 / (4C)
+            values = (A, B, C, D, E, scale, residual, root, offset, height)
+            if all(v -> isfinite(v) && Nemo.accuracy_bits(v) >= target + 16, values)
+                coefficients = (W(anchor), map(v -> W(BigFloat(v)), values)...)
+                break
+            end
+        end
+        p *= 2
+    end
+    isnothing(coefficients) && error("rounded quadratic coefficients did not converge")
+    anchor, A, B, C, D, E, scale, residual, root, offset, height = coefficients
+    order != 0 && return convert(T, rounded_quadratic_order_value(order, A, B, C, D, E, x))
+    shifted = (x - anchor) - offset
+    scaled = sqrt(-C) * shifted
+    q = height - scaled * scaled
+    log_value = rounded_quadratic_log_value(shifted, C, height, q)
+    return convert(T, scale * log_value + residual * (2 / root) * atan((C * shifted) * 2 / root))
+end
+
+rounded_quadratic_prepared(a, b, c, d, e, x, prepared) =
+    rounded_quadratic_prepared_value(a, b, c, d, e, x, prepared)
+
+function rounded_quadratic_prepared_value(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, prepared)
+    return evaluate_rounded_quadratic(0, a, b, c, d, e, x)
+end
+
+function rounded_quadratic_prepared_value(a, b, c, d, e, x, prepared)
+    T = rounded_quadratic_result_type(a, c, d, e, x)
+    isbitstype(T) || return rounded_quadratic_generic(0, a, b, c, d, e, x)
+    anchor, offset, height, coefficient, scale, residual, root, _ = prepared
+    shifted = ((x + 0.0) - anchor) - offset
+    scaled = sqrt(-coefficient) * shifted
+    q = height - scaled * scaled
+    log_value = rounded_quadratic_log_value(shifted, coefficient, height, q)
+    return convert(T, scale * log_value + residual * (2 / root) * atan((coefficient * shifted) * 2 / root))
+end
+
+rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order) =
+    rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x, prepared, order)
+
+function rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, prepared, order)
+    return evaluate_rounded_quadratic(order, a, b, c, d, e, x)
+end
+
+function rounded_quadratic_prepared_derivative_value(a, b, c, d, e, x, prepared, order)
+    T = rounded_quadratic_result_type(a, c, d, e, x)
+    isbitstype(T) || return rounded_quadratic_generic(order, a, b, c, d, e, x)
+    anchor, offset, height, coefficient, _, residual, _, linear = prepared
+    shifted = ((x + 0.0) - anchor) - offset
+    scaled = sqrt(-coefficient) * shifted
+    q = height - scaled * scaled
+    numerator = muladd(linear, shifted, residual)
+    slope = if isfinite(q) && abs(q) < 1.0e140
+        numerator / q
+    else
+        root_q = if isfinite(q)
+            sqrt(-q)
+        else
+            magnitude = abs(scaled)
+            relative_height = sqrt(-height) / magnitude
+            magnitude * sqrt(1 + relative_height * relative_height)
+        end
+        fourth_root = sqrt(root_q)
+        -((((numerator / fourth_root) / fourth_root) / fourth_root) / fourth_root)
+    end
+    order == 1 && return convert(T, slope)
+    ratio, slope, c_over_q, e_over_q = if isfinite(q)
+        (((coefficient * shifted) * 2) / q, slope, coefficient / q, linear / q)
+    else
+        magnitude = abs(shifted)
+        denominator = coefficient + (height / magnitude) / magnitude
+        (
+            ((coefficient * (shifted / magnitude)) * 2 / magnitude) / denominator,
+            ((residual / magnitude + linear * (shifted / magnitude)) / magnitude) / denominator,
+            ((coefficient / magnitude) / magnitude) / denominator,
+            ((linear / magnitude) / magnitude) / denominator,
+        )
+    end
+    previous, current = slope, e_over_q - ratio * slope
+    for n in 3:order
+        previous, current = current, -(n - 1) * (ratio * current + (n - 2) * c_over_q * previous)
+    end
+    return convert(T, current)
+end
+
+evaluate_rounded_quadratic(order, a, b, c, d, e, x) = rounded_quadratic_generic(order, a, b, c, d, e, x)
+rounded_quadratic_primitive(a, b, c, d, e, x) = evaluate_rounded_quadratic(0, a, b, c, d, e, x)
+rounded_quadratic_derivative(a, b, c, d, e, x, order) = evaluate_rounded_quadratic(order, a, b, c, d, e, x)
+@register_symbolic rounded_quadratic_primitive(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x)
+@register_symbolic rounded_quadratic_prepared(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x, prepared::Tuple)
+@register_symbolic rounded_quadratic_derivative(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x, order)
+@register_symbolic rounded_quadratic_prepared_derivative(a, b, c, d::Union{Real, Tuple}, e::Union{Real, Tuple}, x, prepared::Tuple, order)
+Symbolics.@register_derivative rounded_quadratic_primitive(a, b, c, d, e, x) 6 rounded_quadratic_derivative(a, b, c, d, e, x, 1)
+Symbolics.@register_derivative rounded_quadratic_prepared(a, b, c, d, e, x, prepared) 6 rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, 1)
+Symbolics.@register_derivative rounded_quadratic_derivative(a, b, c, d, e, x, order) 6 rounded_quadratic_derivative(a, b, c, d, e, x, order + 1)
+Symbolics.@register_derivative rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order) 6 rounded_quadratic_prepared_derivative(a, b, c, d, e, x, prepared, order + 1)
 
 function quadratic_log_value(order, a, b, c, e, x)
     s = (c * x + b) * x
@@ -1107,9 +1926,15 @@ function quadratic_log_value(order, a, b, c, e, x)
     return current
 end
 
-function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}})
-    isfinite(x) || return quadratic_log_value(order, a, b, c, e, x)
-    T = promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
+widen_quadratic_log_coefficients(a, c, e, use_bigfloat) =
+    use_bigfloat ? (big(a), big(c), big(e)) : (a, c, e)
+
+function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, Complex{<:QuadraticExactReal}}, use_bigfloat)
+    if !isfinite(x)
+        a, c, e = widen_quadratic_log_coefficients(a, c, e, use_bigfloat)
+        return quadratic_log_value(order, a, b, c, e, x)
+    end
+    T = use_bigfloat ? BigFloat : promote_type(float(typeof(real(x))), typeof(a), typeof(c), typeof(e))
     target = precision(T)
     p = target + 32
     while true
@@ -1135,13 +1960,16 @@ function evaluate_quadratic_log(order, a, b, c, e, x::Union{QuadraticExactReal, 
     return
 end
 
-evaluate_quadratic_log(order, a, b, c, e, x) = quadratic_log_value(order, a, b, c, e, x)
+function evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat)
+    a, c, e = widen_quadratic_log_coefficients(a, c, e, use_bigfloat)
+    return quadratic_log_value(order, a, b, c, e, x)
+end
 
-log_negative_quadratic(a, b, c, e, x) = evaluate_quadratic_log(0, a, b, c, e, x)
-quadratic_log_derivative(a, b, c, e, x, order) = evaluate_quadratic_log(order, a, b, c, e, x)
-@register_symbolic log_negative_quadratic(a, b, c, e, x)
-@register_symbolic quadratic_log_derivative(a, b, c, e, x, order)
-Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x) 5 quadratic_log_derivative(a, b, c, e, x, 1)
-Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order) 5 begin
-    quadratic_log_derivative(a, b, c, e, x, order + 1)
+log_negative_quadratic(a, b, c, e, x, use_bigfloat::Bool = false) = evaluate_quadratic_log(0, a, b, c, e, x, use_bigfloat)
+quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat::Bool) = evaluate_quadratic_log(order, a, b, c, e, x, use_bigfloat)
+@register_symbolic log_negative_quadratic(a, b, c, e, x, use_bigfloat::Bool)
+@register_symbolic quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat::Bool)
+Symbolics.@register_derivative log_negative_quadratic(a, b, c, e, x, use_bigfloat) 5 quadratic_log_derivative(a, b, c, e, x, 1, use_bigfloat)
+Symbolics.@register_derivative quadratic_log_derivative(a, b, c, e, x, order, use_bigfloat) 5 begin
+    quadratic_log_derivative(a, b, c, e, x, order + 1, use_bigfloat)
 end
