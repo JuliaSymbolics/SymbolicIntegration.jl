@@ -15,6 +15,7 @@
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
     - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
+    - [Radicals of Polynomials of Degree 3 or More](@ref "Radicals of Polynomials of Degree 3 or More")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -432,6 +433,29 @@ accuracy within 16,384 extra bits.
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.
 
+### Radicals of Polynomials of Degree 3 or More
+
+`RischMethod` integrates many elementary integrands that contain a radical of
+one polynomial of degree 3 or more. The handler runs only after the existing
+linear and quadratic radical methods decline the integrand, so a direct
+quadratic integrand such as `1/sqrt(1 - x^2)` is still declined.
+
+The reductions include a monomial substitution `u = x^k` when the integrand is
+`x^(k-1)` times a function of `x^k`, Chebyshev binomial substitutions, a
+linear-factor substitution `t = y / L`, Hermite reduction of a square-root
+integrand with a repeated pole, and algebraic logarithmic or arctangent
+primitives. A returned closed form is accepted only when its derivative
+matches the integrand at sample points.
+
+```julia
+integrate(x / sqrt(1 - x^4), x, RischMethod())
+integrate(1 / (sqrt(1 - x^3) * x), x, RischMethod())
+integrate(x / sqrt(-71 - 96x + 10x^2 + x^4), x, RischMethod())
+```
+
+Non-elementary algebraic integrals, cube roots of quadratics, and radicals of
+distinct radicands remain unsupported.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -522,7 +546,7 @@ must match, and a mismatch leaves the integral unevaluated.
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
+- **General algebraic functions**: Cube roots of quadratics, radicals of distinct radicands, and non-elementary algebraic integrals remain unsupported. Many elementary radicals of one polynomial of degree 3 or more are integrated as described above.
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 - **Two-argument `atan(u, v)`**: Supported when `v` is exactly one (`1` or
@@ -796,6 +820,6 @@ using SymbolicIntegration
 
 ## Limitations
 
-- Algebraic coverage is limited to the linear and quadratic substitutions described above
+- Algebraic coverage includes the linear and quadratic substitutions described above, and many elementary radicals of one polynomial of degree 3 or more
 - Some complex trigonometric cases may not be handled
 - Non-elementary integrals return unevaluated forms
