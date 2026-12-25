@@ -290,6 +290,10 @@ Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
 
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+SymbolicUtils.promote_symtype(::typeof(algebraic_real), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_real), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
+SymbolicUtils.promote_symtype(::typeof(algebraic_imag), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_imag), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
 
 function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
     # The exact complex roots are constants in the symbolic expression.
