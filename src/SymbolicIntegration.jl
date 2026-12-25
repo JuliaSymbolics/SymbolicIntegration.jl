@@ -84,6 +84,12 @@ module SymbolicIntegration
             integrate(x * exp(x), x, RischMethod())
             integrate(log(x)^2, x, RischMethod())
             integrate(1 / (x^2 + 2), x, RischMethod())
+            integrate(exp(x) * sin(x), x, RischMethod())
+            integrate(cos(x) * exp(x) * x, x, RischMethod())
+            integrate(cos(x) * log(sin(x)), x, RischMethod())
+            integrate(log(x) + log(1 + x) + log(2 + x), x, RischMethod())
+            integrate(exp(exp(x) + x), x, RischMethod())
+            integrate(acot(cosh(x)) * cosh(x) / sinh(x)^4, x, RischMethod())
         end
     end
 
