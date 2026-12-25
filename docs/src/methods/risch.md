@@ -15,6 +15,7 @@
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
     - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
+    - [Linear-Fractional and Several Linear Radicands](@ref "Linear-Fractional and Several Linear Radicands")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -432,6 +433,29 @@ accuracy within 16,384 extra bits.
 Distinct radicands and powers with denominators other than two are outside
 these substitutions.
 
+### Linear-Fractional and Several Linear Radicands
+
+When the earlier linear and quadratic substitutions decline an integrand,
+`RischMethod` tries a further rationalizing fallback. It covers radicals of
+one linear-fractional radicand `(a*x + b)/(c*x + d)`, products of radicals of
+two different linear radicands, sums of such radicals, and perfect-power
+radicands that reduce to a rational function. The substitution
+`u^n = (a*x + b)/(c*x + d)` makes `x` and the radicals rational in `u`.
+Products of two linear radicals rewrite as one linear-fractional radical
+times a power of a linear radicand. Two linear square roots reduce by
+`u = sqrt(a*x + b)` to a quadratic radical. An even integrand in a binomial
+radical can use `t = x^2`.
+
+```julia
+integrate(sqrt((1 + x) / (1 - x)), x, RischMethod())
+integrate(1 / (sqrt(x) + sqrt(1 + x)), x, RischMethod())
+integrate(exp(sqrt(x)), x, RischMethod())
+```
+
+These formulas use the same real-root conventions as the one-linear-radicand
+path. Nested radicals, symbolic coefficients, and radicals whose radicands
+are not linear or linear-fractional remain unsupported.
+
 ### Exponential Functions
 ```julia
 integrate(exp(x), x)            # exp(x)
@@ -522,7 +546,7 @@ must match, and a mismatch leaves the integral unevaluated.
 
 The Risch method, following Bronstein's book, does not handle:
 
-- **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
+- **General algebraic functions**: For example, cube roots of quadratics or nested radicals. Some combinations of linear and linear-fractional radicands are handled by the fallback above.
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 - **Two-argument `atan(u, v)`**: Supported when `v` is exactly one (`1` or

@@ -51,7 +51,7 @@ Here is a quick table to see what each method can integrate:
 feature | Risch | Rule based
 --------|-------|-----------
 rational functions | ✅ | ✅
-non-integer powers | linear radicals and quadratic square roots | ✅
+non-integer powers | linear radicals, linear-fractional radicals, and quadratic square roots | ✅
 exponential functions | ✅ | ✅
 logarithms  | ✅ | ✅
 trigonometric functions | ? | sometimes
@@ -98,8 +98,9 @@ This method is based on the algorithms from the book:
 > Manuel Bronstein, [Symbolic Integration I: Transcendental Functions](https://link.springer.com/book/10.1007/b138171), 2nd ed, Springer 2005.
 
 The method integrates transcendental functions and uses a rationalizing substitution
-for [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
-and [square roots of one quadratic radicand](@ref "Square Roots of One Quadratic Radicand").
+for [radicals of one linear radicand](@ref "Radicals of One Linear Radicand"),
+[square roots of one quadratic radicand](@ref "Square Roots of One Quadratic Radicand"),
+and [linear-fractional and several linear radicands](@ref "Linear-Fractional and Several Linear Radicands").
 
 ```julia
 integrate(x^2 + 1, x, RischMethod(use_algebraic_closure=false, catch_errors=true))
