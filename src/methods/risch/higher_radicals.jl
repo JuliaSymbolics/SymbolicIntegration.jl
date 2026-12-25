@@ -283,7 +283,51 @@ function higher_deriv_matches(F, f, x, pts)
         isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
         matched += 1
     end
-    return matched >= needed
+    matched >= needed || return false
+    return higher_derivative_finite_at_radicand_roots(d, f, x)
+end
+
+function higher_radicand_rational_roots(f, x)
+    found = find_radicals(higher_unwrap(f), higher_unwrap(x))
+    found === nothing && return Float64[]
+    _, radicals = found
+    roots = Float64[]
+    for (base, _) in values(radicals)
+        p = qq_poly(base, x)
+        p === nothing && continue
+        fac = Nemo.factor(p)
+        for (L, _) in fac
+            Nemo.degree(L) == 1 || continue
+            a1 = Nemo.coeff(L, 1)
+            Nemo.iszero(a1) && continue
+            push!(roots, Float64(Rational{BigInt}(-Nemo.coeff(L, 0) // a1)))
+        end
+    end
+    return unique(roots)
+end
+
+function higher_derivative_finite_at_radicand_roots(dF, f, x)
+    for r in higher_radicand_rational_roots(f, x)
+        fv = try
+            evaluate_higher_big(f, x, r)
+        catch
+            continue
+        end
+        fv isa Number && isfinite(real(fv)) || continue
+        dv = try
+            evaluate_higher_big(dF, x, r)
+        catch
+            nothing
+        end
+        if dv isa Number && isfinite(real(dv))
+            isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
+            continue
+        end
+        # A correct primitive can still have a 0/0 symbolic derivative at a
+        # radicand zero. Reject only when the integrand itself stays away from 0.
+        abs(real(fv)) <= big(1.0e-12) || return false
+    end
+    return true
 end
 
 function accept_higher_primitive(F, f, x)
@@ -594,9 +638,30 @@ function higher_derivative_factor(f, x; useQQBar, max_residue_degree)
     end
     _, rads = found2
     all(b -> isequal(qq_poly(b, x), qq_poly(only(bases), x)), first.(values(rads))) || return nothing
-    for d in 1:8, num in -12:12
-        trial = num // d
-        rest = Symbolics.simplify(ratio / P^trial; expand = true)
+    pts = higher_sample_points(f, x)
+    trials = unique(num // d for d in 1:8 for num in -12:12)
+    for trial in trials
+        rest = ratio / P^trial
+        constant_val = nothing
+        matched = 0
+        constant = true
+        for pt in pts
+            rv = try
+                evaluate_higher_numeric(rest, x, pt)
+            catch
+                continue
+            end
+            rv isa Number && isfinite(real(rv)) || continue
+            if constant_val === nothing
+                constant_val = rv
+            elseif !isapprox(rv, constant_val; rtol = 1.0e-8, atol = 1.0e-10)
+                constant = false
+                break
+            end
+            matched += 1
+        end
+        constant && matched >= 2 || continue
+        rest = Symbolics.simplify(rest; expand = true)
         vars = Symbolics.get_variables(Symbolics.unwrap(rest))
         if !any(v -> isequal(v, higher_unwrap(x)), vars)
             trial == -1 && return accept_higher_primitive(rest * log(abs(P)), f, x)
@@ -674,12 +739,27 @@ function reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree)
     rebuilt == p || Nemo.leading_coefficient(p) == Nemo.leading_coefficient(rebuilt) || return nothing
     inner_sym = poly_to_num(inner, x)
     replacements = Dict()
+    abs_replacements = Dict()
+    need_abs = false
     for (radical, (_, exponent)) in radicals
-        replacements[radical] = radical_power(inner_sym, exponent * g)
+        newexp = exponent * g
+        powered = radical_power(inner_sym, newexp)
+        replacements[radical] = powered
+        if denominator(newexp) == 1 && isodd(numerator(newexp))
+            abs_replacements[radical] = abs(powered)
+            need_abs = true
+        else
+            abs_replacements[radical] = powered
+        end
     end
     rewritten = Num(substitute(f0, replacements; fold = Val(true)))
     F = try_higher_integrate(rewritten, x; useQQBar, max_residue_degree)
-    return accept_higher_primitive(F, f, x)
+    acc = accept_higher_primitive(F, f, x)
+    acc !== nothing && return acc
+    need_abs || return nothing
+    rewritten_abs = Num(substitute(f0, abs_replacements; fold = Val(true)))
+    F_abs = try_higher_integrate(rewritten_abs, x; useQQBar, max_residue_degree)
+    return accept_higher_primitive(F_abs, f, x)
 end
 
 # ---------------------------------------------------------------------------
@@ -1243,7 +1323,13 @@ function finish_linear_factor_branch(f0, radicals, f, x, t, x_of, rQ, s, base; u
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+    # Keep this substitution from re-entering the higher-radical search: a
+    # leftover higher radical here would otherwise retry the same expensive
+    # linear-factor loop on every rational root.
+    F_t = integrate_existing_risch(g, t; useQQBar, max_residue_degree)
+    if F_t === nothing
+        F_t = quadratic_euler_extended(g, t; max_residue_degree)
+    end
     F_t === nothing && return nothing
     y = radical_power(base, 1 // s)
     return finish_higher_subst(F_t, y / (Num(x) - rQ), t, f, x)
