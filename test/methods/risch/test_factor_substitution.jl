@@ -165,16 +165,30 @@ Base.Int(c::FactorScanCountedLeaf) = c.value
         end
     end
 
+    higher_closed = (
+        (x^2 / sqrt(1 - x^6), (-0.6, -0.3, 0.3, 0.6)),
+        (x^2 * cbrt(1 + x^3), (-0.6, 0.3, 0.7, 1.1)),
+        (x^2 * (1 + x^3)^(4 // 3), (-0.6, 0.3, 0.7, 1.1)),
+        (3x^2 / (2 * sqrt(1 - x^6)), (-0.6, -0.3, 0.3, 0.6)),
+    )
+    for (f, points) in higher_closed
+        result = integrate(f, x, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        derivative = Symbolics.expand_derivatives(Differential(x)(result))
+        for point in points
+            slope = Symbolics.value(substitute(derivative, Dict(x => point); fold = Val(true)))
+            expected = Symbolics.value(substitute(f, Dict(x => point); fold = Val(true)))
+            @test slope isa Number && expected isa Number
+            @test isapprox(slope, expected; rtol = 1.0e-10, atol = 1.0e-12)
+        end
+    end
+
     declined = (
-        x^2 / sqrt(1 - x^6),
         1 / (x * sqrt(1 - x^2)),
         x * sqrt(1 + x^2) / sqrt(2 + x^3),
         x * sqrt(y + x^2),
         0.5x / sqrt(1 - x^2),
-        x^2 * cbrt(1 + x^3),
-        x^2 * (1 + x^3)^(4 // 3),
         sqrt(1 - x^6) / x^5,
-        3x^2 / (2 * sqrt(1 - x^6)),
         x / sqrt(y + x^2),
     )
     for f in declined

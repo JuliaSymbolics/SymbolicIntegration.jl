@@ -1,15 +1,25 @@
 @testset "Risch integration of higher-degree radicals" begin
     @variables x
     numeric_roots = SymbolicUtils.Postwalk() do term
-        if SymbolicUtils.iscall(term) && isequal(SymbolicUtils.operation(term), SymbolicIntegration.Root)
-            return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))))
+        if SymbolicUtils.iscall(term)
+            op = SymbolicUtils.operation(term)
+            if isequal(op, SymbolicIntegration.Root)
+                arg = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term)))
+                return SymbolicIntegration.algebraic_root_value(arg)
+            elseif op === SymbolicIntegration.algebraic_real ||
+                    op === SymbolicIntegration.algebraic_imag
+                arg = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term)))
+                return BigFloat(op(arg))
+            end
         end
         return term
     end
     function evaluate_numeric(f, point)
-        value = substitute(f, Dict(x => point); fold = Val(true))
-        value = numeric_roots(Symbolics.unwrap(value))
-        return Symbolics.value(value)
+        return setprecision(BigFloat, 256) do
+            value = substitute(f, Dict(x => BigFloat(point)); fold = Val(true))
+            value = numeric_roots(Symbolics.unwrap(value))
+            return Symbolics.value(value)
+        end
     end
 
     # Corpus integrands from the RischMethod vs RischIntegrate re-measurement.
@@ -34,7 +44,7 @@
         (
             (-8 - 8x - x^2 - 3x^3 + 7x^4 + 4x^5 + 2x^6) /
                 (sqrt(1 + 2x^2 + 4x^3 + x^4) * ((-1 + 2x^2)^2)),
-            (0.3, 1.1, 1.8),
+            (0.3, 0.6, 0.8, 1.1, 1.8),
         ),
         (x^4 / sqrt(-2 + x^10), (-1.8, 1.5, 2.0)),
         (1 / sqrt(9 + 3x - 5x^2 + x^3), (0.0, 1.0, 4.0)),
@@ -91,8 +101,19 @@
                 expected = evaluate_numeric(integrand, point)
                 @test value isa Number && expected isa Number
                 @test isfinite(real(value)) && isfinite(real(expected))
-                @test isapprox(value, expected; rtol = 1.0e-6, atol = 1.0e-8)
+                @test isapprox(value, expected; rtol = big(1.0e-10), atol = big(1.0e-12))
             end
         end
+    end
+
+    @testset "non-elementary higher radical stays declined" begin
+        f = sqrt(1 - x^6) / x^5
+        @test isequal(
+            Symbolics.unwrap(integrate(f, x, RischMethod())),
+            SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
+        )
+        @test_throws SymbolicIntegration.NotImplementedError integrate(
+            f, x, RischMethod(catch_errors = false)
+        )
     end
 end
