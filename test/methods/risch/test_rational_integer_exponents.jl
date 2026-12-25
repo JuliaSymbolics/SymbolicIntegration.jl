@@ -181,7 +181,6 @@ using SymbolicUtils
         ("non-integer float exponent", (1 + x)^2.5),
         ("overflowing positive BigInt rational", (1 + x)^(big(2)^100 // 1)),
         ("typemin(Int) rational", (1 + x)^(big(typemin(Int)) // 1)),
-        ("fractional exp power", exp(x)^(1 // 2)),
         ("float exponent with radical", sqrt(1 + x) / (x + 3)^2.0),
     )
 
