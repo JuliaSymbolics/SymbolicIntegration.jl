@@ -62,7 +62,7 @@ end
     end
 
     @testset "Beyond RischMethod" begin
-        f = 1 / sqrt(x^2 + 1)
+        f = 1 / (x * sqrt(x^2 + 1))
         @test isequal(integrate(f, x, RischMethod()), unevaluated(f))
         @test is_antiderivative(integrate(f, x, method), f)
     end
@@ -127,7 +127,7 @@ end
         @test_throws RischIntegrate.TimedOut integrate(x * exp(x), x, strict; timeout = 0)
 
         build = (op, args...) -> Expr(:call, nameof(op), args...)
-        lift = n -> Expr(:call, :+, n, 0)
+        lift = n -> Expr(:call, :lift_value, n)
         for (f, kwargs) in ((x, (; build)), (Num(0), (; lift)))
             @test isequal(integrate(f, x, method; kwargs...), unevaluated(f))
             @test_throws ArgumentError integrate(f, x, strict; kwargs...)

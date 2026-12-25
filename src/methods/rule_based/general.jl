@@ -23,6 +23,106 @@
 
 using SpecialFunctions: SpecialFunctions
 
+# SymbolicUtils/Symbolics register 1-argument `SpecialFunctions.gamma(x)` as monadic,
+# but omit the 2-argument upper incomplete gamma `SpecialFunctions.gamma(a, x)` used by
+# exponential integration rules (e.g. rules 2_1_4, 2_1_6, 2_3_15, 2_3_26).
+function _symbolic_gamma(::Type{V}, a, b) where {V}
+    a = Symbolics.unwrap(a)
+    b = Symbolics.unwrap(b)
+    SymbolicUtils.symtype(a) <: Number || throw(
+        ArgumentError(
+            "The function $(SpecialFunctions.gamma) cannot be applied to $a which is not a Number-like object."
+        )
+    )
+    SymbolicUtils.symtype(b) <: Number || throw(
+        ArgumentError(
+            "The function $(SpecialFunctions.gamma) cannot be applied to $b which is not a Number-like object."
+        )
+    )
+    return SymbolicUtils.term(
+        SpecialFunctions.gamma,
+        SymbolicUtils.Const{V}(a),
+        SymbolicUtils.Const{V}(b);
+        vartype = V,
+    )
+end
+
+if !hasmethod(
+        SpecialFunctions.gamma,
+        Tuple{
+            SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+            SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        },
+    )
+    function SymbolicUtils.promote_symtype(
+            ::typeof(SpecialFunctions.gamma),
+            ::Type{T},
+            ::Type{S},
+        ) where {T <: Number, S <: Number}
+        return promote_type(T, S, Real)
+    end
+
+    function SymbolicUtils.promote_shape(
+            ::typeof(SpecialFunctions.gamma),
+            sh1::SymbolicUtils.ShapeT,
+            sh2::SymbolicUtils.ShapeT,
+        )
+        @nospecialize sh1 sh2
+        if (sh1 isa SymbolicUtils.Unknown || !isempty(sh1)) ||
+                (sh2 isa SymbolicUtils.Unknown || !isempty(sh2))
+            throw(ArgumentError("Invalid shapes for $(SpecialFunctions.gamma): $((sh1, sh2))."))
+        end
+        return SymbolicUtils.ShapeVecT()
+    end
+
+    for V in (SymbolicUtils.SymReal, SymbolicUtils.TreeReal)
+        T = SymbolicUtils.BasicSymbolic{V}
+        @eval begin
+            SpecialFunctions.gamma(a::$T, b::$T) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::$T, b::Real) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::Real, b::$T) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::$T, b::Number) = _symbolic_gamma($V, a, b)
+            SpecialFunctions.gamma(a::Number, b::$T) = _symbolic_gamma($V, a, b)
+        end
+    end
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+
+    SpecialFunctions.gamma(a::Num, b::Complex) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(a::Complex, b::Num) =
+        wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::Num,
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal},
+        b::Num,
+    ) = wrap_scalar_result(_symbolic_gamma(SymbolicUtils.SymReal, a, b))
+    SpecialFunctions.gamma(
+        a::Num,
+        b::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+    SpecialFunctions.gamma(
+        a::SymbolicUtils.BasicSymbolic{SymbolicUtils.TreeReal},
+        b::Num,
+    ) = _symbolic_gamma(SymbolicUtils.TreeReal, a, b)
+end
+
+if let
+        SymbolicUtils.@syms _gamma_a _gamma_x
+        Symbolics.@derivative_rule(SpecialFunctions.gamma(_gamma_a, _gamma_x), 2) === nothing
+    end
+    Symbolics.@register_derivative SpecialFunctions.gamma(a, x) 2 -(x^(a - 1)) * exp(-x)
+end
+
 using Elliptic: Elliptic
 @register_symbolic Elliptic.F(phi, m) # incomplete first kind
 @register_symbolic Elliptic.E(phi, m) # incomplete second kind
@@ -57,8 +157,80 @@ appell_f1(a, b, c, d, e, z) = println("AppellF1 function is not implemented yet"
 @register_symbolic appell_f1(a, b, c, d, e, z)
 
 using PolyLog: PolyLog
+
+_polylog_decrement(n) = iszero(n) ? -1 : n - 1
+
+function _polylog_zero_derivative(::Type{T}, k::Integer, n::Real) where {T <: AbstractFloat}
+    k == 1 && return one(T)
+    nf = convert(T, n)
+    if k <= 20
+        res = T(factorial(Int(k))) / T(k)^nf
+        isfinite(res) && return res
+    end
+    return exp(SpecialFunctions.loggamma(T(k) + one(T)) - nf * log(T(k)))
+end
+
+function _polylog_reli_derivative_series(k::Int, n::Real, z)
+    w = _euler_primal(z)
+    T = typeof(w)
+    t0 = _polylog_zero_derivative(T, k, n)
+    z isa AbstractFloat && iszero(z) && return t0
+    s = t0 * one(z)
+    term = s
+    nf = convert(T, n)
+    z_abs = abs(w)
+    tol = eps(T)
+    maxiter = max(1000, 10 * precision(w))
+    for m in 1:maxiter
+        j = m + k
+        ratio = (T(j) / T(m)) * (T(j - 1) / T(j))^nf
+        term *= ratio * z
+        if !(z isa AbstractFloat) && iszero(w)
+            term + zero(z) === zero(z) && return s
+            s += term
+            continue
+        end
+        s += term
+        r_next = (one(T) + T(k) / T(m + 1)) * (nf < zero(T) ? (one(T) + inv(T(j)))^(-nf) : one(T)) * z_abs
+        if r_next < one(T)
+            tail = (abs(_euler_primal(term)) * r_next) / (one(T) - r_next)
+            !(z isa AbstractFloat) && (tail *= m + 2)
+            tail <= tol * max(abs(_euler_primal(s)), floatmin(T)) && return s
+        end
+    end
+    return s
+end
+
+function polylog_reli_derivative(k::Integer, n::Real, z::Real)
+    zf = float(z)
+    k_int = Int(k)
+    w = _euler_primal(zf)
+    abs(w) <= one(w) / 4 && return _polylog_reli_derivative_series(k_int, n, zf)
+    C = k_int > 20 ? BigInt : Int
+    coeffs = C[1]
+    for current in 1:(k_int - 1)
+        next = Vector{C}(undef, current + 1)
+        for m in 1:(current + 1)
+            next[m] = (m > 1 ? coeffs[m - 1] : zero(C)) - current * (m <= current ? coeffs[m] : zero(C))
+        end
+        coeffs = next
+    end
+    order = _polylog_decrement(n)
+    total = coeffs[1] * PolyLog.reli(order, zf)
+    for m in 2:k_int
+        order = _polylog_decrement(order)
+        total += coeffs[m] * PolyLog.reli(order, zf)
+    end
+    return total / zf^k_int
+end
+@register_symbolic polylog_reli_derivative(k::Integer, n::Real, z::Real)
+@register_derivative polylog_reli_derivative(k, n, z) 3 begin
+    polylog_reli_derivative(SymbolicUtils.unwrap_const(k) + 1, n, z)
+end
+
 @register_symbolic PolyLog.reli(n::Real, z)
 PolyLog.reli(n::Integer, z::Num) = invoke(PolyLog.reli, Tuple{Real, Num}, n, z)
+@register_derivative PolyLog.reli(n, z) 2 polylog_reli_derivative(1, n, z)
 
 # `d / b` times an antiderivative of `x / expm1(rate * x)` (times `exp(rate * x)` when
 # `weighted`) vanishing at the origin. The arguments are converted to a common floating-point
@@ -80,6 +252,534 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
     return (x / rate * (PolyLog.reli(2, -expm1(-u)) / u) + quadratic) * scale
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
+
+function euler_mul_exp_neg(x, u)
+    iszero(x) && return zero(x) * zero(u)
+    return copysign(exp(log(abs(x)) - u), x)
+end
+
+function euler_div_expm1(numer, u)
+    u > zero(u) && return -euler_mul_exp_neg(numer, u) / expm1(-u)
+    return numer / expm1(u)
+end
+
+function euler_div_expm1(numer, u, scale)
+    if !(u > zero(u))
+        return euler_div_expm1(numer, u) * scale
+    end
+    iszero(numer) && return zero(numer) * scale
+    iszero(scale) && return zero(scale) + zero(numer)
+    # Put `scale` in the exponent so `scale * exp(-u)` is rounded in range.
+    logmag = log(abs(numer)) + log(abs(scale)) - u
+    signed = copysign(exp(logmag), numer) * sign(scale)
+    return -signed / expm1(-u)
+end
+
+function removable_euler_integrand(x::Real, rate::Real, weighted::Bool, d::Real, b::Real)
+    W = float(promote_type(typeof(x), typeof(rate), typeof(d), typeof(b), Float64))
+    if W === BigFloat && all(isfinite, (x, rate, d, b)) && !iszero(rate) && !iszero(b)
+        target_prec = _euler_target_precision(x, rate, d, b)
+        val = _removable_euler_integrand_derivative_arb(0, x, rate, weighted, d, b, target_prec)
+        return _euler_arb_to_bigfloat(val, target_prec)
+    end
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    u = (weighted ? -rate : rate) * x
+    w = _euler_primal(u)
+    if abs(w) <= one(w) / 2
+        return (scale / rate) * euler_bernoulli_series_derivative(0, u)
+    end
+    return euler_div_expm1(x, u, weighted ? -scale : scale)
+end
+@register_symbolic removable_euler_integrand(x, rate, weighted::Bool, d, b)
+
+_euler_arb(R::Nemo.ArbField, x::Union{Float16, Float32}) = R(Float64(x))
+_euler_arb(R::Nemo.ArbField, x::Union{Float64, BigFloat, Integer, Irrational}) = R(x)
+_euler_arb(R::Nemo.ArbField, x::Rational) = R(numerator(x)) / R(denominator(x))
+_euler_arb(R::Nemo.ArbField, x::Real) = R(Float64(x))
+
+function _euler_target_precision(args...)
+    prec = 0
+    for a in args
+        if a isa BigFloat
+            p = precision(a)
+            p > prec && (prec = p)
+        end
+    end
+    return prec > 0 ? prec : precision(BigFloat)
+end
+
+function _euler_arb_to_bigfloat(x::Nemo.ArbFieldElem, target_prec::Int)
+    isfinite(x) || return BigFloat(Float64(x); precision = target_prec)
+    m = Nemo.midpoint(x)
+    iszero(m) && return BigFloat(0; precision = target_prec)
+    R = parent(m)
+    p = precision(R)
+    ok_k, k_zz = Nemo.unique_integer(floor(Nemo.midpoint(log(abs(m)) / Nemo.const_log2(R))))
+    if !ok_k
+        R_exp = Nemo.ArbField(max(p, 128) + 64; cached = false)
+        me = R_exp(m)
+        _, k_zz = Nemo.unique_integer(floor(Nemo.midpoint(log(abs(me)) / Nemo.const_log2(R_exp))))
+    end
+    bits = max(p, target_prec) + 16
+    shift = BigInt(bits) - BigInt(k_zz)
+    R_int = Nemo.ArbField(bits + 48; cached = false)
+    scaled = ldexp(R_int(m), Nemo.ZZRingElem(shift))
+    ok_m, m_zz = Nemo.unique_integer(scaled)
+    if !ok_m
+        half = ldexp(one(R_int), -1)
+        rounded = Nemo.is_negative(m) ? -floor(Nemo.midpoint(-scaled) + half) :
+            floor(Nemo.midpoint(scaled) + half)
+        _, m_zz = Nemo.unique_integer(rounded)
+    end
+    mant = BigInt(m_zz)
+    iszero(mant) && return BigFloat(0; precision = target_prec)
+    hex = (mant < 0 ? "-0x" : "0x") * string(abs(mant); base = 16) * "p" * string(-shift)
+    return BigFloat(hex; precision = target_prec)
+end
+
+function _euler_from_arb(::Type{T}, x::Nemo.ArbFieldElem, target_prec::Int) where {T <: AbstractFloat}
+    T === Float64 && return Float64(x)
+    T === BigFloat && return _euler_arb_to_bigfloat(x, target_prec)
+    (T === Float32 || T === Float16) && return convert(T, Float64(x))
+    return precision(T) <= 53 ? convert(T, Float64(x)) : convert(T, _euler_arb_to_bigfloat(x, target_prec))
+end
+
+function _euler_bernoulli(::Type{T}, k::Int, prec::Int) where {T <: AbstractFloat}
+    k == 0 && return T === BigFloat ? BigFloat(1; precision = prec) : one(T)
+    k == 1 && return T === BigFloat ? BigFloat(-0.5; precision = prec) : -one(T) / 2
+    isodd(k) && return T === BigFloat ? BigFloat(0; precision = prec) : zero(T)
+    need = max(prec, 53)
+    work_prec = need + 32
+    b = nothing
+    for _ in 1:4
+        R = Nemo.ArbField(work_prec; cached = false)
+        b = Nemo.bernoulli(k, R)
+        isfinite(b) && Nemo.accuracy_bits(b) >= need + 16 && break
+        work_prec *= 2
+    end
+    return _euler_from_arb(T, b, prec)
+end
+
+_euler_primal(x::AbstractFloat) = x
+function _euler_primal(x::Real)
+    T = typeof(x)
+    if isconcretetype(T) && hasfield(T, :value)
+        return _euler_primal(getfield(x, :value))
+    end
+    return float(x)
+end
+
+function _euler_term_majorant(m, k, t_abs::T, twopi) where {T <: AbstractFloat}
+    if k == 0
+        return one(T)
+    elseif k == 1
+        return (T(1) / 2) * t_abs^m
+    elseif isodd(k)
+        return zero(T)
+    end
+    # |B_{2n}| = 2*ζ(2n)*(2n)!/(2π)^{2n} < 4*(2n)!/(2π)^{2n}; 8 covers rounding.
+    mag = T(8)
+    for j in 1:(k - m)
+        mag *= (m + j) / twopi
+    end
+    return mag * (t_abs / twopi)^m
+end
+
+function _euler_tail_bound(m_start, order, t_abs::T) where {T <: AbstractFloat}
+    twopi = 2 * T(π)
+    total = zero(T)
+    tiny = eps(T)
+    stagnant = 0
+    for m in m_start:(m_start + 256)
+        maj = _euler_term_majorant(m, m + order, t_abs, twopi)
+        total += maj
+        if iszero(t_abs) && m > 0
+            return total
+        elseif maj <= tiny * max(total, one(T))
+            stagnant += 1
+            stagnant >= order + 3 && return total
+        else
+            stagnant = 0
+        end
+    end
+    return total
+end
+
+function _euler_bernoulli_series_raw(order::Int, t)
+    w = _euler_primal(t)
+    T = typeof(w)
+    prec = precision(w)
+    b0 = _euler_bernoulli(T, order, prec)
+    if t isa AbstractFloat && iszero(t)
+        return b0, abs(b0)
+    end
+    s = b0 * one(t)
+    term_pow = one(t)
+    max_term = abs(b0)
+    t_abs = abs(w)
+    tol = eps(T)
+    maxn = max(64, 2 * prec + 2 * order)
+    for n in 1:maxn
+        term_pow = (term_pow * t) / n
+        if !(t isa AbstractFloat) && iszero(w)
+            term_pow + zero(t) === zero(t) && return s, max_term
+            coeff = _euler_bernoulli(T, n + order, prec)
+            iszero(coeff) && continue
+            s += coeff * term_pow
+            continue
+        end
+        coeff = _euler_bernoulli(T, n + order, prec)
+        if !iszero(coeff)
+            term = coeff * term_pow
+            s += term
+            max_term = max(max_term, abs(_euler_primal(term)))
+        end
+        tail = _euler_tail_bound(n + 1, order, t_abs)
+        !(t isa AbstractFloat) && (tail *= n + 2)
+        if tail <= tol * max(abs(_euler_primal(s)), floatmin(T))
+            return s, max_term
+        end
+    end
+    return s, max_term
+end
+
+function _euler_bernoulli_series_in_arb(
+        order::Int, t::Nemo.ArbFieldElem, target_prec::Int, work_prec::Int
+    )
+    R = parent(t)
+    s = Nemo.bernoulli(order, R)
+    iszero(t) && return s, true
+    term_pow = one(R)
+    twopi = 2 * Nemo.const_pi(R)
+    ratio_t = abs(t) / twopi
+    majorant = R(4)
+    for j in 1:order
+        majorant = (majorant * j) / twopi
+    end
+    max_term = abs(Nemo.midpoint(s))
+    maxn = max(64, 2 * work_prec + 2 * order)
+    for n in 1:maxn
+        term_pow = (term_pow * t) / n
+        k = n + order
+        majorant = (majorant * k / n) * ratio_t
+        if k == 1 || iseven(k)
+            term = Nemo.bernoulli(k, R) * term_pow
+            s += term
+            tm = abs(Nemo.midpoint(term))
+            tm > max_term && (max_term = tm)
+        end
+        if n >= max(order, 1)
+            tail_bound = ldexp((majorant * (k + 1) / (n + 1)) * ratio_t, 1)
+            if !iszero(s) && isfinite(s) &&
+                    Nemo.accuracy_bits(s) >= target_prec + 16 &&
+                    tail_bound < ldexp(abs(s), -(target_prec + 24))
+                return s, true
+            end
+            if !iszero(max_term) && tail_bound < ldexp(max_term, -(work_prec - 8))
+                return s, false
+            end
+        end
+    end
+    return s, (!iszero(s) && isfinite(s) && Nemo.accuracy_bits(s) >= target_prec + 16)
+end
+
+function _euler_bernoulli_series_arb(order::Int, t, target_prec::Int)
+    work_prec = target_prec + 64
+    s = nothing
+    for _ in 1:6
+        R = Nemo.ArbField(work_prec; cached = false)
+        s, converged = _euler_bernoulli_series_in_arb(order, _euler_arb(R, t), target_prec, work_prec)
+        converged && return s
+        work_prec = max(work_prec * 2, work_prec + 128)
+    end
+    return s
+end
+
+function euler_bernoulli_series_derivative(order, t)
+    ord = Int(order)
+    if t isa BigFloat && isfinite(t)
+        target_prec = precision(t)
+        return _euler_arb_to_bigfloat(_euler_bernoulli_series_arb(ord, t, target_prec), target_prec)
+    end
+    s, max_term = _euler_bernoulli_series_raw(ord, t)
+    if t isa AbstractFloat && isfinite(s) && max_term > 64 * abs(s)
+        target_prec = precision(t)
+        return _euler_from_arb(typeof(t), _euler_bernoulli_series_arb(ord, t, target_prec), target_prec)
+    end
+    return s
+end
+
+function _euler_scaled_recurrence_raw(order::Int, v)
+    T = typeof(_euler_primal(v))
+    r = inv(-expm1(-v))
+    hs = Vector{typeof(v)}(undef, order + 1)
+    hs[1] = v * r
+    order == 0 && return hs[1], abs(_euler_primal(hs[1]))
+    hs[2] = r * (one(v) - hs[1])
+    order == 1 && return hs[2], abs(_euler_primal(r)) * max(one(T), abs(_euler_primal(hs[1])))
+    max_term = zero(T)
+    for n in 2:order
+        s = zero(v)
+        c = T(n)
+        for k in 1:n
+            term = c * hs[n - k + 1]
+            s += term
+            if n == order
+                max_term = max(max_term, abs(_euler_primal(r * term)))
+            end
+            if k < n
+                c = (c * (n - k)) / (k + 1)
+            end
+        end
+        hs[n + 1] = -r * s
+    end
+    return hs[order + 1], max_term
+end
+
+function _euler_scaled_recurrence_in_arb(order::Int, v::Nemo.ArbFieldElem)
+    R = parent(v)
+    r = inv(-expm1(-v))
+    hs = Vector{Nemo.ArbFieldElem}(undef, order + 1)
+    hs[1] = v * r
+    order == 0 && return hs[1]
+    hs[2] = r * (one(R) - hs[1])
+    order == 1 && return hs[2]
+    for n in 2:order
+        s = zero(R)
+        c = Nemo.ZZRingElem(n)
+        for k in 1:n
+            s += c * hs[n - k + 1]
+            if k < n
+                c = Nemo.divexact(c * (n - k), Nemo.ZZRingElem(k + 1))
+            end
+        end
+        hs[n + 1] = -r * s
+    end
+    return hs[order + 1]
+end
+
+function _euler_scaled_recurrence_arb(order::Int, v, target_prec::Int, lost::Int)
+    work_prec = target_prec + lost + 64
+    h = nothing
+    for _ in 1:6
+        R = Nemo.ArbField(work_prec; cached = false)
+        h = _euler_scaled_recurrence_in_arb(order, _euler_arb(R, v))
+        isfinite(h) && (iszero(h) || Nemo.accuracy_bits(h) >= target_prec + 16) && return h
+        work_prec = max(work_prec * 2, work_prec + 128)
+    end
+    return h
+end
+
+function _euler_recurrence_lost_bits(order::Int, v_primal::AbstractFloat)
+    order <= 0 && return 0
+    v_primal > 1.0e8 && return 0
+    vf = Float64(v_primal)
+    return ceil(Int, order * log2(hypot(vf, 2 * Float64(π)) / vf))
+end
+
+function _euler_scaled_recurrence(order::Int, v)
+    if !(v isa AbstractFloat)
+        return _euler_scaled_recurrence_raw(order, v)[1]
+    end
+    T = typeof(v)
+    lost = _euler_recurrence_lost_bits(order, v)
+    if T === BigFloat && isfinite(v)
+        target_prec = precision(v)
+        return _euler_arb_to_bigfloat(_euler_scaled_recurrence_arb(order, v, target_prec, lost), target_prec)
+    end
+    if lost > 4
+        target_prec = precision(v)
+        return _euler_from_arb(T, _euler_scaled_recurrence_arb(order, v, target_prec, lost), target_prec)
+    end
+    h, max_term = _euler_scaled_recurrence_raw(order, v)
+    if isfinite(h) && max_term > 32 * abs(h)
+        target_prec = precision(v)
+        return _euler_from_arb(T, _euler_scaled_recurrence_arb(order, v, target_prec, lost), target_prec)
+    end
+    return h
+end
+
+function _euler_arb_apply_scale(scale, rr, v, ord::Int, flip_sign::Bool, h)
+    pref = scale * rr^(ord - 1) * exp(-v)
+    return (flip_sign ? -pref : pref) * h
+end
+
+function _euler_bernoulli_derivative_arb(ord::Int, t, target_prec::Int)
+    abs_t = abs(t)
+    use_series = abs_t <= 1
+    lost = use_series ? 0 : _euler_recurrence_lost_bits(ord, abs_t)
+    work_prec = target_prec + lost + 64
+    val = nothing
+    for _ in 1:6
+        R = Nemo.ArbField(work_prec; cached = false)
+        tr = _euler_arb(R, t)
+        if use_series
+            val, converged = _euler_bernoulli_series_in_arb(ord, tr, target_prec, work_prec)
+            converged && return val
+        else
+            if !Nemo.is_negative(tr)
+                h = _euler_scaled_recurrence_in_arb(ord, tr)
+                val = exp(-tr) * h
+            else
+                v = -tr
+                h = _euler_scaled_recurrence_in_arb(ord, v)
+                if ord == 0
+                    val = v + exp(-v) * h
+                elseif ord == 1
+                    val = -one(R) - exp(-v) * h
+                else
+                    tmp = exp(-v) * h
+                    val = isodd(ord) ? -tmp : tmp
+                end
+            end
+            if isfinite(val) && (iszero(val) || Nemo.accuracy_bits(val) >= target_prec + 16)
+                return val
+            end
+        end
+        work_prec = max(work_prec * 2, work_prec + 128)
+    end
+    return val
+end
+
+function _removable_euler_integrand_derivative_arb(
+        ord::Int, x, rate, weighted::Bool, d, b, target_prec::Int
+    )
+    R0 = Nemo.ArbField(max(target_prec, 64) + 64; cached = false)
+    xr0 = _euler_arb(R0, x)
+    rr0 = _euler_arb(R0, rate)
+    au0 = abs((weighted ? -rr0 : rr0) * xr0)
+    use_series = !(Nemo.midpoint(au0) > one(R0))
+    lost = use_series ? 0 : _euler_recurrence_lost_bits(ord, Float64(Nemo.midpoint(au0)))
+    work_prec = target_prec + lost + 64
+    val = nothing
+    for _ in 1:6
+        R = Nemo.ArbField(work_prec; cached = false)
+        xr = _euler_arb(R, x)
+        rr = _euler_arb(R, rate)
+        scale = _euler_arb(R, d) / _euler_arb(R, b)
+        u = (weighted ? -rr : rr) * xr
+        flip = weighted && isodd(ord)
+        if use_series
+            bp, converged = _euler_bernoulli_series_in_arb(ord, u, target_prec, work_prec)
+            if !converged
+                work_prec = max(work_prec * 2, work_prec + 128)
+                continue
+            end
+            flip && (bp = -bp)
+            val = ord == 0 ? (scale / rr) * bp : scale * rr^(ord - 1) * bp
+        elseif !Nemo.is_negative(u)
+            h = _euler_scaled_recurrence_in_arb(ord, u)
+            val = ord == 0 ? (scale / rr) * exp(-u) * h :
+                _euler_arb_apply_scale(scale, rr, u, ord, flip, h)
+        else
+            v = -u
+            h = _euler_scaled_recurrence_in_arb(ord, v)
+            if ord == 0
+                val = (scale / rr) * (v + exp(-v) * h)
+            elseif ord == 1
+                bp = -one(R) - exp(-v) * h
+                flip && (bp = -bp)
+                val = scale * bp
+            else
+                val = _euler_arb_apply_scale(scale, rr, v, ord, flip ⊻ isodd(ord), h)
+            end
+        end
+        if isfinite(val) && (iszero(val) || Nemo.accuracy_bits(val) >= target_prec + 16)
+            return val
+        end
+        work_prec = max(work_prec * 2, work_prec + 128)
+    end
+    return val
+end
+
+function _euler_apply_exp_scale(h, v, scale, rate, ord::Int, flip_sign::Bool)
+    iszero(_euler_primal(scale)) && return zero(scale) * h
+    neg = flip_sign ⊻ signbit(_euler_primal(scale)) ⊻ (signbit(_euler_primal(rate)) && isodd(ord - 1))
+    logpref = log(abs(scale)) + (ord - 1) * log(abs(rate)) - v
+    lp = _euler_primal(logpref)
+    T = typeof(lp)
+    if lp >= log(floatmin(T)) + T(4) && lp <= log(floatmax(T)) - T(4)
+        pref = exp(logpref)
+        return (neg ? -pref : pref) * h
+    end
+    hp = _euler_primal(h)
+    if iszero(hp)
+        return h isa AbstractFloat ? zero(h) : (neg ? -exp(logpref) : exp(logpref)) * h
+    end
+    mag = exp(logpref + log(abs(h)))
+    return (neg ⊻ signbit(hp)) ? -mag : mag
+end
+
+function euler_bernoulli_derivative(order, t)
+    ord = Int(order)
+    if t isa BigFloat && isfinite(t)
+        target_prec = precision(t)
+        return _euler_arb_to_bigfloat(_euler_bernoulli_derivative_arb(ord, t, target_prec), target_prec)
+    end
+    w = _euler_primal(t)
+    abs(w) <= one(w) && return euler_bernoulli_series_derivative(ord, t)
+    if w > zero(w)
+        return exp(-t) * _euler_scaled_recurrence(ord, t)
+    end
+    v = -t
+    h = _euler_scaled_recurrence(ord, v)
+    ord == 0 && return v + exp(-v) * h
+    ord == 1 && return -one(t) - exp(-v) * h
+    val = exp(-v) * h
+    return isodd(ord) ? -val : val
+end
+
+function removable_euler_integrand_derivative(
+        order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
+    )
+    ord = Int(order)
+    ord == 0 && return removable_euler_integrand(x, rate, weighted, d, b)
+    W = float(promote_type(typeof(x), typeof(rate), typeof(d), typeof(b), Float64))
+    if W === BigFloat && all(isfinite, (x, rate, d, b)) && !iszero(rate) && !iszero(b)
+        target_prec = _euler_target_precision(x, rate, d, b)
+        val = _removable_euler_integrand_derivative_arb(ord, x, rate, weighted, d, b, target_prec)
+        return _euler_arb_to_bigfloat(val, target_prec)
+    end
+    x, rate, scale = removable_euler_arguments(x, rate, d, b)
+    # Weighted integrand: scale * B(-rate * x) / rate, hence a factor (-1)^order.
+    u = weighted ? -rate * x : rate * x
+    w = _euler_primal(u)
+    flip = weighted && isodd(ord)
+    if abs(w) <= one(w)
+        bp = euler_bernoulli_series_derivative(ord, u)
+        flip && (bp = -bp)
+        return scale * rate^(ord - 1) * bp
+    end
+    if w > zero(w)
+        h = _euler_scaled_recurrence(ord, u)
+        return _euler_apply_exp_scale(h, u, scale, rate, ord, flip)
+    end
+    v = -u
+    h = _euler_scaled_recurrence(ord, v)
+    if ord == 1
+        bp = -one(u) - exp(-v) * h
+        flip && (bp = -bp)
+        return scale * bp
+    end
+    return _euler_apply_exp_scale(h, v, scale, rate, ord, flip ⊻ isodd(ord))
+end
+@register_symbolic removable_euler_integrand_derivative(
+    order::Integer, x::Real, rate::Real, weighted::Bool, d::Real, b::Real
+)
+
+@register_derivative removable_euler_primitive(x, rate, weighted, d, b) 1 begin
+    removable_euler_integrand(x, rate, SymbolicUtils.unwrap_const(weighted), d, b)
+end
+@register_derivative removable_euler_integrand(x, rate, weighted, d, b) 1 begin
+    removable_euler_integrand_derivative(
+        1, x, rate, SymbolicUtils.unwrap_const(weighted), d, b
+    )
+end
+@register_derivative removable_euler_integrand_derivative(order, x, rate, weighted, d, b) 2 begin
+    removable_euler_integrand_derivative(
+        SymbolicUtils.unwrap_const(order) + 1, x, rate, weighted, d, b
+    )
+end
 
 function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing

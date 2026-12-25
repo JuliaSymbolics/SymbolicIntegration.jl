@@ -279,7 +279,18 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
     end
 
     neim_pass || matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
-    (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
+    if (rule.args[1] === :* || rule.args[1] === :+) && length(arg_data) > length(arg_rule)
+        # Bind the whole constant of a product such as -sqrt(2)*x or a sum such as 2 - sqrt(2) + x^2.
+        constants = SymsType[]
+        others = SymsType[]
+        for arg in arg_data
+            push!(is_constant(arg) ? constants : others, arg)
+        end
+        length(others) + 1 == length(arg_rule) || return FAIL_DICT
+        pushfirst!(others, reduce(operation(data) === (+) ? (+) : (*), constants))
+        arg_data = others
+    end
+    length(arg_data) == length(arg_rule) || return FAIL_DICT
 
     # ((7))
     if (rule.args[1] === :+) || (rule.args[1] === :*)
@@ -410,6 +421,9 @@ function rewrite(matches::MatchDict, rhs::Expr)
     end
     # otherwise call recursively on arguments and then reconstruct expression
     args = [rewrite(matches, a) for a in rhs.args]
+    if rhs.head === :call && rhs.args[1] === :sqrt
+        args[1] = :rubi_sqrt
+    end
     return Expr(rhs.head, args...)::Expr
 end
 

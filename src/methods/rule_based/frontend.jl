@@ -287,18 +287,17 @@ function repeated_prewalk(expr; visited::Set = Set())
         end
     end
 
-    expr = maketerm(
-        typeof(expr),
-        operation(expr),
-        map(arg -> repeated_prewalk(arg; visited = copy(visited)), arguments(expr)),
-        metadata(expr)
-    )
-
-    return expr
+    args = arguments(expr)
+    rewritten_args = map(arg -> repeated_prewalk(arg; visited = copy(visited)), args)
+    # Rebuilding unchanged non-arithmetic calls can discard their explicit
+    # shape, while arithmetic operators still rebuild so held expressions simplify.
+    unchanged = all(arg === rewritten for (arg, rewritten) in zip(args, rewritten_args))
+    unchanged && !(operation(expr) in (+, -, *, /, ^)) && return expr
+    return maketerm(typeof(expr), operation(expr), rewritten_args, metadata(expr))
 end
 
 function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     global VERBOSE
     VERBOSE = verbose
-    return repeated_prewalk(∫(integrand, int_var))
+    return repeated_prewalk(∫(fold_zero_constants(integrand), int_var))
 end
