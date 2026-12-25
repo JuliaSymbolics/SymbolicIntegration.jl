@@ -341,3 +341,93 @@ SpecialFunctions.gamma(a::ExternalOrder, z::Number) = SpecialFunctions.gamma(a.v
         end
     end
 end
+
+@testset "Real confluent hypergeometric primitive for rule 2_3_15 (issue #347)" begin
+    @variables x n
+    h = 1.0e-6
+
+    F = integrate(exp(-x^3), x, RuleBasedMethod())
+    @test F isa Num
+    @test !SymbolicIntegration.contains_int(F)
+    f = Symbolics.build_function(F, x; expression = Val(false), nanmath = false)
+    df = Symbolics.build_function(Symbolics.derivative(F, x), x; expression = Val(false), nanmath = false)
+
+    vals = map(f, [-1.0, 0.0, 1.0])
+    @test all(v -> v isa Real && isfinite(v), vals)
+    @test iszero(vals[2])
+
+    # Positive-side agreement with the upper incomplete gamma primitive up to its constant.
+    gamma_shift = SpecialFunctions.gamma(1 / 3) / 3
+    for xv in (0.4, 0.9, 1.0, 1.4)
+        expected_shifted = gamma_shift - SpecialFunctions.gamma(1 / 3, xv^3) / 3
+        @test isapprox(f(xv), expected_shifted; rtol = 1.0e-12)
+    end
+    @test isapprox(
+        f(1.0) - f(0.4),
+        (SpecialFunctions.gamma(1 / 3, 0.4^3) - SpecialFunctions.gamma(1 / 3, 1.0^3)) / 3;
+        rtol = 1.0e-12,
+    )
+
+    for xv in (-1.4, -1.0, -0.9, -0.4, 0.0, 0.4, 0.9, 1.0, 1.4)
+        val = f(xv)
+        @test val isa Real && isfinite(val)
+        expected = exp(-xv^3)
+        slope = (f(xv + h) - f(xv - h)) / (2h)
+        @test isapprox(slope, expected; rtol = 1.0e-5, atol = 1.0e-7)
+        @test isapprox(df(xv), expected; rtol = 1.0e-12)
+    end
+
+    for xv in (-1.0, 0.0, 1.0)
+        sub_val = SymbolicUtils.unwrap_const(
+            Symbolics.unwrap(Symbolics.substitute(F, Dict(x => xv); fold = Val(true)))
+        )
+        @test sub_val isa Real && isfinite(sub_val)
+        @test isapprox(sub_val, f(xv); rtol = 1.0e-12)
+    end
+
+    # Other positive-integer exponents and bases matched by rule 2_3_15 stay real across zero.
+    cases = (
+        (exp(x^3), xv -> exp(xv^3), (-1.0, 0.0, 1.0)),
+        (exp(-2 * x^3), xv -> exp(-2 * xv^3), (-1.0, 0.0, 1.0)),
+        (exp(-(1 + 2 * x)^3), xv -> exp(-(1 + 2 * xv)^3), (-1.0, -0.5, 0.0, 0.5)),
+        (2^(-x^3), xv -> 2.0^(-xv^3), (-1.0, 0.0, 1.0)),
+        (exp(-x^4), xv -> exp(-xv^4), (-1.0, 0.0, 1.0)),
+        (exp(-x^5), xv -> exp(-xv^5), (-1.0, 0.0, 1.0)),
+    )
+    for (expr, ref, pts) in cases
+        res = integrate(expr, x, RuleBasedMethod())
+        @test res isa Num
+        @test !SymbolicIntegration.contains_int(res)
+        g = Symbolics.build_function(res, x; expression = Val(false), nanmath = false)
+        dg = Symbolics.build_function(Symbolics.derivative(res, x), x; expression = Val(false), nanmath = false)
+        for xv in pts
+            @test isfinite(g(xv))
+            expected = ref(xv)
+            slope = (g(xv + h) - g(xv - h)) / (2h)
+            @test isapprox(slope, expected; rtol = 1.0e-5, atol = 1.0e-7)
+            # Product-rule differentiation of u * _₁F₁(1/n, 1+1/n, z) cancels O(|z|^(-1/n)) terms
+            # when z = -8 (e.g. exp(-(1+2x)^3) at x = 0.5), giving ~1e-15 Float64 rounding error.
+            @test isapprox(dg(xv), expected; rtol = 1.0e-12, atol = 1.0e-14)
+        end
+    end
+    # Confirm the cancellation at x = 0.5 for exp(-(1+2x)^3) is purely Float64 rounding.
+    res_affine = integrate(exp(-(1 + 2 * x)^3), x, RuleBasedMethod())
+    dg_affine = Symbolics.build_function(
+        Symbolics.derivative(res_affine, x), x; expression = Val(false), nanmath = false
+    )
+    setprecision(256) do
+        @test isapprox(dg_affine(BigFloat(0.5)), exp(BigFloat(-8)); rtol = BigFloat(1.0e-70))
+    end
+
+    # Symbolic exponents continue to use the gamma branch of rule 2_3_15.
+    res_sym = integrate(exp(-x^n), x, RuleBasedMethod())
+    @test res_sym isa Num
+    @test !SymbolicIntegration.contains_int(res_sym)
+    f_sym = Symbolics.build_function(res_sym, x, n; expression = Val(false), nanmath = false)
+    df_sym = Symbolics.build_function(Symbolics.derivative(res_sym, x), x, n; expression = Val(false), nanmath = false)
+    for (xv, nv) in ((0.7, 3.0), (1.2, 3.5))
+        @test isapprox(df_sym(xv, nv), exp(-xv^nv); rtol = 1.0e-12)
+        slope = (f_sym(xv + h, nv) - f_sym(xv - h, nv)) / (2h)
+        @test isapprox(slope, exp(-xv^nv); rtol = 1.0e-5, atol = 1.0e-7)
+    end
+end
