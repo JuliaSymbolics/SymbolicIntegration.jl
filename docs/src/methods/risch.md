@@ -457,7 +457,14 @@ integrate(tan(x), x)            # Uses differential field extension
 
 Rational integrals can have exact algebraic coefficients. The Risch frontend
 returns quadratic coefficients as reduced radicals, such as `(2//7)*sqrt(3)`
-for `sqrt(12//49)`, and uses exact `Root` placeholders for degree three and above.
+for `sqrt(12//49)`. For degree three and above, results contain the exact root:
+
+- `algebraic_real(r)` and `algebraic_imag(r)` are the real and imaginary parts of
+  a root `r`. They appear when a rational integrand such as `1/(x^3 - 2)` has
+  poles of degree three or above.
+- `Root(r)` is a symbolic placeholder that has no numerical value. It appears in
+  integrals over exponentials, logarithms and tangents, such as
+  `1/(x*(log(x)^3 - 3*log(x) + 1))`.
 
 ```julia
 integrate(1/(x^2 - 2), x, RischMethod())
