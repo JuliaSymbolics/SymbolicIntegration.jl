@@ -1,6 +1,12 @@
 @inline is_exact_finite_number(c)::Bool = (c isa Integer || c isa Rational) && isfinite(c)
 
-@inline is_same_symbol(f, x)::Bool = f === x || (hash(f) == hash(x) && isequal(f, x))
+@inline exact_big_integer(n::Integer)::BigInt = BigInt(n)
+
+function exact_rational_coefficient(c)::Union{Nothing, Rational{BigInt}}
+    c isa Integer && return Rational{BigInt}(c)
+    c isa Rational && return Rational{BigInt}(c)
+    return nothing
+end
 
 @inline function is_simple_factor(f)::Bool
     SymbolicUtils.isconst(f) && return false
@@ -66,12 +72,12 @@ end
 
 function substitution_monomial_degree(f, x)
     if SymbolicUtils.issym(f)
-        return is_same_symbol(f, x) ? 1 : nothing
+        return isequal(f, x) ? 1 : nothing
     end
     iscall(f) && operation(f) === (^) || return nothing
     args = arguments(f)
     base = args[1]
-    SymbolicUtils.issym(base) && is_same_symbol(base, x) || return nothing
+    SymbolicUtils.issym(base) && isequal(base, x) || return nothing
     exponent = args[2]
     SymbolicUtils.isconst(exponent) || return nothing
     n = exact_integer_value(unwrap_const(exponent))
@@ -118,10 +124,16 @@ function match_monomial_derivative(radicand, factor, inverted::Bool, x)
     if inverted || factor === nothing
         return false
     end
-    coefficient, degree = monomial
+    raw_coefficient, degree = monomial
+    coefficient = exact_rational_coefficient(raw_coefficient)
+    coefficient === nothing && return nothing
+    degree isa Integer || return nothing
     factor_degree = substitution_monomial_degree(factor, x)
-    factor_degree === nothing || factor_degree != degree - 1 ? (return false) : nothing
-    return Rational{BigInt}(coefficient) * degree
+    factor_degree === nothing && return false
+    factor_degree isa Integer || return false
+    degree_big = exact_big_integer(degree)
+    exact_big_integer(factor_degree) == degree_big - 1 || return false
+    return coefficient * degree_big
 end
 
 function substitution_argument(f::Number, x)::Bool
@@ -133,7 +145,7 @@ function substitution_argument(f, x)::Bool
         return is_exact_finite_number(unwrap_const(f))
     end
     if SymbolicUtils.issym(f)
-        return is_same_symbol(f, x)
+        return isequal(f, x)
     end
     iscall(f) || return false
     op = operation(f)
@@ -307,7 +319,7 @@ function to_univariate_qq_poly(expr, x, z; max_degree::Int = 64)
         return is_exact_finite_number(c) ? parent(z)(Nemo.QQ(Rational{BigInt}(c))) : nothing
     end
     if SymbolicUtils.issym(expr)
-        return is_same_symbol(expr, x) ? z : nothing
+        return isequal(expr, x) ? z : nothing
     end
     iscall(expr) || return nothing
     op, args = operation(expr), arguments(expr)
@@ -645,12 +657,17 @@ function integrate_substituted_radical(radical, radicand, inverse::Bool, coeffic
     return substitution_primitive(transformed, x, radicand; max_residue_degree)
 end
 
+function substitution_call_radicand(radical, inverse::Bool)
+    radicand = substitution_radicand(radical, inverse)
+    (radicand === nothing || !iscall(radicand)) && return nothing
+    return radicand
+end
+
 function integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
     derivative_factors = nothing
     for (i, (radical, inverse)) in pairs(factors)
-        radicand = substitution_radicand(radical, inverse)
+        radicand = substitution_call_radicand(radical, inverse)
         radicand === nothing && continue
-        iscall(radicand) || continue
 
         other_factor, other_inverted = length(factors) == 2 ? factors[3 - i] : (nothing, false)
         monomial = match_monomial_derivative(radicand, other_factor, other_inverted, x)
@@ -876,30 +893,28 @@ function integrate_factor_substitution(f, x; max_residue_degree)
                 if is_simple_factor(f1) && is_simple_factor(f2)
                     inv2 = op === (/)
                     need_general = false
-                    r1 = substitution_radicand(f1, false)
-                    if r1 !== nothing && iscall(r1)
-                        m1 = match_monomial_derivative(r1, f2, inv2, x)
-                        if m1 isa Rational{BigInt}
-                            result = integrate_substituted_radical(f1, r1, false, inv(m1), x; max_residue_degree)
-                            result !== nothing && return result
-                        elseif m1 === nothing && substitution_argument(r1, x)
-                            need_general = true
-                        end
-                    elseif r1 === nothing && has_rational_radicand(f1, x, false)
-                        need_general = true
-                    end
-                    if !need_general
-                        r2 = substitution_radicand(f2, inv2)
-                        if r2 !== nothing && iscall(r2)
-                            m2 = match_monomial_derivative(r2, f1, false, x)
-                            if m2 isa Rational{BigInt}
-                                result = integrate_substituted_radical(f2, r2, inv2, inv(m2), x; max_residue_degree)
+                    for (radical, inverse, other, other_inverted) in (
+                            (f1, false, f2, inv2), (f2, inv2, f1, false),
+                        )
+                        radicand = substitution_call_radicand(radical, inverse)
+                        if radicand !== nothing
+                            monomial = match_monomial_derivative(
+                                radicand, other, other_inverted, x
+                            )
+                            if monomial isa Rational{BigInt}
+                                result = integrate_substituted_radical(
+                                    radical, radicand, inverse, inv(monomial), x;
+                                    max_residue_degree
+                                )
                                 result !== nothing && return result
-                            elseif m2 === nothing && substitution_argument(r2, x)
+                            elseif monomial === nothing && substitution_argument(radicand, x)
                                 need_general = true
+                                break
                             end
-                        elseif r2 === nothing && has_rational_radicand(f2, x, inv2)
+                        elseif substitution_radicand(radical, inverse) === nothing &&
+                                has_rational_radicand(radical, x, inverse)
                             need_general = true
+                            break
                         end
                     end
                     need_general || return nothing
