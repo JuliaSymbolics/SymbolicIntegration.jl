@@ -52,6 +52,14 @@ The rule left hand side pattern is the symbolic function `∫(var1, var2)` where
 
 The infix operator `⨸` is used to represent a custom division function, if called on integers returns a rational and if called on floats returns a float. This is done because // operator does not support floats. This specific character was chosen because it resembles the division symbol and because it has the same precedence as /.
 
+## Exact roots and sign conditions
+Rule replacements preserve exact square roots. Sign predicates compare rational
+radical expressions exactly. Constants built from `exp`, `log` and general powers,
+such as `π - exp(1)`, and sums of many independent roots are compared with interval
+arithmetic, and the predicate stays undecided when that cannot certify the sign.
+Other functions, including registered ones, are never evaluated. Some results, including the rule-based integral
+of `1/(x^3 - 1)`, still contain floating-point coefficients.
+
 # Rules statistic
 Default is deactivated but its possible to activate that every time a rule gets applied on a expression it gets saved to a txt file (`test/statistics/rules_statistics.txt`) for continug which rules are actually used. to elaborate the file you can run from the home folder of the package
 ```
@@ -151,7 +159,7 @@ If I define a rule with this pattern `@rule ((~!a) + (~!b)*(~x))^(~m)*((~!c) + (
 
 ## Minor
 - in runtests, exp(x) is not recognized as ℯ^x. This is because integration produces a ℯ^x that doesnt get automatically translated into exp(x) like happens in the REPL
-- roots of numbers are not treated symbolically but immediately calculated. So instead of the beautiful `integrate(1/(sqrt(1+2x)*sqrt(3+4x))) = asinh(sqrt(2)*sqrt(1+2x))/sqrt(2)`, i have ` = 0.7071067811865475asinh(1.414213562373095sqrt(1 + 2x))`. Or instead of `integrate(2^x) = 2^x / log(2)`, i have `integrate(2^x) = 1.4426950408889634*2^x`. Or instead of `integrate((2/sqrt(π))*exp(-x^2)) = SpecialFunctions.erf(x)` I have  `integrate((2/sqrt(π))*exp(-x^2)) = 0.9999999999999999SpecialFunctions.erf(x)`
+- some constants other than roots of numbers are not treated symbolically but immediately calculated. So instead of the beautiful `integrate(2^x) = 2^x / log(2)`, i have `integrate(2^x) = 2^x / 0.6931471805599453`. Or instead of `integrate((2/sqrt(π))*exp(-x^2)) = SpecialFunctions.erf(x)` I have  `integrate((2/sqrt(π))*exp(-x^2)) = 0.9999999999999999SpecialFunctions.erf(x)`
 - the variable USE_GAMMA is used to choose if gamma function is used in the results or not. But right now is not configurable by the user, and if changed doesnt change the behaviour of th eintegration but a reload_rules() is needed, i dont know why.
 - why here the coefficient is Inf ?
 ```

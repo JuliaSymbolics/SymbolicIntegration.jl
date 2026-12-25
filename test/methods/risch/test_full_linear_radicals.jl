@@ -33,6 +33,53 @@
     @test abs(residual(2.0)) < 1.0e-9
 end
 
+@testset "Exact indexed affine cosine" begin
+    @variables xs[1:1]
+    v = xs[1]
+    large_slope = Int64(1) << 54
+    for (offset, slope, point) in (
+            (-1 // 10, 1, 0.1),
+            (-3 // 10, 1, 0.3),
+            (1 - large_slope, large_slope, nextfloat(1.0)),
+        )
+        radicand = offset + slope * Rational{BigInt}(point)
+        result = integrate(cos(sqrt(offset + slope * v)), v, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+        derivative = Symbolics.derivative(result, v)
+        evaluate = Symbolics.build_function(derivative, xs; expression = Val(false))
+        substitutions = Dict(v => point)
+        if radicand < 0
+            @test_throws DomainError evaluate([point])
+            @test_throws DomainError Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+        else
+            expected = Float64(cos(sqrt(BigFloat(radicand))))
+            @test evaluate([point]) ≈ expected rtol = 8eps(Float64)
+            @test Symbolics.value(substitute(derivative, substitutions; fold = Val(true))) ≈ expected rtol = 8eps(Float64)
+        end
+    end
+end
+
+@testset "Exact dependent and differential affine cosine" begin
+    @variables t u(t)
+    for v in (u, Differential(t)(u))
+        for (offset, point) in ((-1 // 10, 0.1), (-3 // 10, 0.3))
+            radicand = offset + Rational{BigInt}(point)
+            result = integrate(cos(sqrt(offset + v)), v, RischMethod(catch_errors = false))
+            @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+            derivative = Symbolics.derivative(result, v)
+            evaluate = Symbolics.build_function(derivative, v; expression = Val(false))
+            substitutions = Dict(v => point)
+            if radicand < 0
+                @test_throws DomainError evaluate(point)
+                @test_throws DomainError Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+            else
+                @test evaluate(point) == 1.0
+                @test Symbolics.value(substitute(derivative, substitutions; fold = Val(true))) == 1.0
+            end
+        end
+    end
+end
+
 @testset "Risch integration after a square-root substitution" begin
     @variables x a b A B
     value_at(expr, substitutions) = Symbolics.value(substitute(expr, substitutions; fold = Val(true)))
@@ -322,12 +369,26 @@ end
         )
     end
 
+    @testset "Constant square root times a parameter polynomial" begin
+        integrand = (3 + 0 * x)^(1 // 2) * (A + B * x)
+        simplified = 1.7320508075688772(A + B * x)
+        primitive = integrate(integrand, x, RischMethod(catch_errors = false))
+        @test isequal(
+            integrate(integrand, x, RischMethod()),
+            (3900231685776981 // 2251799813685248) * A * x +
+                (3900231685776981 // 4503599627370496) * B * (x^2),
+        )
+        derivative = Symbolics.expand_derivatives(Differential(x)(primitive))
+        @test value_at(derivative, Dict(x => 2.0, A => 3.0, B => 4.0)) ≈
+            value_at(simplified, Dict(x => 2.0, A => 3.0, B => 4.0)) rtol = 8eps()
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x) + sqrt(1 + x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
                 cos(sqrt(x)) + sin(sqrt(1 + x)), sqrt(a + x) / (1 + x^2),
                 (2x)^(1 // 2) * (A + B * x), (b * x)^(3 // 2) * (A + B * x),
-                (3 + 0 * x)^(1 // 2) * (A + B * x), (a + 0 * x)^(3 // 2) * (A + B * x),
+                (a + 0 * x)^(3 // 2) * (A + B * x),
             )
             @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
             @test_throws SymbolicIntegration.NotImplementedError integrate(

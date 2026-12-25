@@ -44,7 +44,7 @@ module SymbolicIntegration
     using SpecialFunctions: SpecialFunctions
     using SymbolicUtils: SymbolicUtils, @rule, @syms, arguments, expand, iscall,
         operation, simplify, substitute, unwrap_const
-    using Symbolics: Symbolics, @register_symbolic, @variables, Num
+    using Symbolics: Symbolics, @register_derivative, @register_symbolic, @variables, Num
     using PrecompileTools: @compile_workload, @setup_workload
     using TermInterface: maketerm, metadata
     using JSON: JSON
@@ -60,6 +60,7 @@ module SymbolicIntegration
     include("methods/risch/coupled_differential_systems.jl")
     include("methods/risch/algebraic_functions.jl")
     include("methods/risch/frontend.jl")
+    include("methods/risch/symbolic_parameters.jl")
     include("methods/risch/factor_substitution.jl")
 
     # include rule based method
@@ -84,6 +85,12 @@ module SymbolicIntegration
             integrate(x * exp(x), x, RischMethod())
             integrate(log(x)^2, x, RischMethod())
             integrate(1 / (x^2 + 2), x, RischMethod())
+            integrate(exp(x) * sin(x), x, RischMethod())
+            integrate(cos(x) * exp(x) * x, x, RischMethod())
+            integrate(cos(x) * log(sin(x)), x, RischMethod())
+            integrate(log(x) + log(1 + x) + log(2 + x), x, RischMethod())
+            integrate(exp(exp(x) + x), x, RischMethod())
+            integrate(acot(cosh(x)) * cosh(x) / sinh(x)^4, x, RischMethod())
         end
     end
 
