@@ -44,7 +44,7 @@ module SymbolicIntegration
     using SpecialFunctions: SpecialFunctions
     using SymbolicUtils: SymbolicUtils, @rule, @syms, arguments, expand, iscall,
         operation, simplify, substitute, unwrap_const
-    using Symbolics: Symbolics, @register_symbolic, @variables, Num
+    using Symbolics: Symbolics, @register_derivative, @register_symbolic, @variables, Num
     using PrecompileTools: @compile_workload, @setup_workload
     using TermInterface: maketerm, metadata
 
@@ -59,6 +59,7 @@ module SymbolicIntegration
     include("methods/risch/coupled_differential_systems.jl")
     include("methods/risch/algebraic_functions.jl")
     include("methods/risch/frontend.jl")
+    include("methods/risch/symbolic_parameters.jl")
     include("methods/risch/factor_substitution.jl")
 
     # include rule based method

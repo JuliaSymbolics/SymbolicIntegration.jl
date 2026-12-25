@@ -59,6 +59,8 @@ abstract type AbstractIntegrationMethod end
 
 Configure the Risch algorithm for symbolic integration of elementary functions.
 
+See [Symbolic parameters](@ref) for the supported parameterized shapes.
+
 # Keyword Arguments
 
 - `use_algebraic_closure::Bool=false`: Whether algebraic roots may be computed
@@ -269,9 +271,10 @@ algorithm and the configuration in `method`.
 
 # Keyword Arguments
 
-- `max_radical_residue_degree::Integer=4`: For radicals of one linear radicand,
-  the largest degree of an irreducible polynomial defining the residues of the
-  transformed rational function. Larger residue degrees raise
+- `max_radical_residue_degree::Integer=4`: For radicals of one linear radicand
+  and square roots of one quadratic radicand, the largest degree of an
+  irreducible polynomial defining the residues of the transformed rational
+  function. Larger residue degrees raise
   `NotImplementedError`, which `catch_errors=true` turns into an unevaluated
   integral.
 - `kwargs...`: Additional backend options forwarded to the Risch implementation.

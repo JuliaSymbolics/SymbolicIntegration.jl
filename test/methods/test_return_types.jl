@@ -61,6 +61,6 @@ struct ReturnTypeKernel end
         @test isequal(integrate(result, x, RuleBasedMethod()), coefficient * x^2 / 2)
     end
     @test_throws SymbolicIntegration.NotImplementedError integrate(
-        exp(sqrt(x)), x, RischMethod(catch_errors = false)
+        exp(sqrt(1 + x^3)), x, RischMethod(catch_errors = false)
     )
 end
