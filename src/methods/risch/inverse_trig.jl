@@ -74,7 +74,7 @@ function depends_on_symbol(node, x)
     return any(arg -> depends_on_symbol(arg, x), arguments(node))
 end
 
-function radical_power(node)
+function half_radical_power(node)
     node = Symbolics.unwrap(node)
     iscall(node) || return nothing
     op = operation(node)
@@ -93,7 +93,7 @@ function radical_power(node)
 end
 
 function matching_radical_power(node, radicand, x)
-    found = radical_power(node)
+    found = half_radical_power(node)
     found === nothing && return nothing
     base, power = found
     expanded_equal(base, radicand) || return nothing
@@ -247,7 +247,7 @@ end
 function rewrite_substituted_radicals(node, kind, u)
     return map_expression(
         node, function (current)
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             rewritten = rewritten_radical_base(base, kind, u)
@@ -317,7 +317,7 @@ end
 function rewrite_expanded_radicands(node)
     return map_expression(
         node, function (current)
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             expanded = expand(base)
@@ -330,7 +330,7 @@ end
 function rewrite_sqrt_quotients(node)
     return map_expression(
         node, function (current)
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             base = Symbolics.unwrap(base)
@@ -347,7 +347,7 @@ function rewrite_hyperbolic_radical(node)
         node, function (current)
             z = tanh_square_argument_from_one_minus(current)
             z !== nothing && return sech(z)^2
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             power == 1 || return nothing
@@ -442,7 +442,7 @@ end
 function rewrite_even_binomial_radical(node, x)
     return map_expression(
         node, function (current)
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             power == 1 || return nothing
@@ -478,7 +478,7 @@ function exact_constant_sqrt(value)
 end
 
 function circle_radicand(node, x)
-    found = radical_power(node)
+    found = half_radical_power(node)
     found === nothing && return nothing
     base, _ = found
     expanded = expand(base)
@@ -552,7 +552,7 @@ function integrate_circle_radical(f, x; useQQBar, max_residue_degree, inverse_tr
     )
     rewritten = map_expression(
         mapping_ready, function (current)
-            found = radical_power(current)
+            found = half_radical_power(current)
             found === nothing && return nothing
             base, power = found
             target = constant + quadratic * (scale * sin(th))^2
