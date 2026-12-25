@@ -226,6 +226,72 @@ Base.Int(c::FactorScanCountedLeaf) = c.value
         match_large()
         @test (@allocated match_large()) <= 300_000
     end
+
+    @testset "direct monomial matcher on derivative-factor cases" begin
+        ux = Symbolics.unwrap(x)
+        reciprocal_radicand = SymbolicIntegration.substitution_radicand(
+            Symbolics.unwrap(sqrt(1 + log(x))), false
+        )
+        @test isequal(reciprocal_radicand, Symbolics.unwrap(1 + log(x)))
+        @test SymbolicIntegration.match_monomial_derivative(
+            reciprocal_radicand, Symbolics.unwrap(x), true, ux
+        ) === nothing
+        @test SymbolicIntegration.substitution_argument(reciprocal_radicand, ux)
+
+        scaled_radicand = SymbolicIntegration.substitution_radicand(
+            Symbolics.unwrap(sqrt(1 - x^6)), true
+        )
+        @test isequal(scaled_radicand, Symbolics.unwrap(1 - x^6))
+        # d/dx (1 - x^6) = -6 x^5
+        @test SymbolicIntegration.match_monomial_derivative(
+            scaled_radicand, Symbolics.unwrap(x^5), false, ux
+        ) == -6
+        @test SymbolicIntegration.match_monomial_derivative(
+            scaled_radicand, Symbolics.unwrap(x^2), false, ux
+        ) === false
+    end
+
+    @testset "coordinate matching follows SymbolicUtils equality" begin
+        SU = Symbolics.SymbolicUtils
+        ux = Symbolics.unwrap(x)
+        uy = Symbolics.unwrap(y)
+        marked = SU.setmetadata(ux, Float64, "coord")
+        @test !(marked === ux)
+        @test isequal(marked, ux)
+        @test SymbolicIntegration.substitution_monomial_degree(marked, ux) == 1
+        @test SymbolicIntegration.substitution_argument(marked, ux)
+        marked_power = SU.term(^, marked, 5; type = Real)
+        @test SymbolicIntegration.substitution_monomial_degree(marked_power, ux) == 5
+        @test SymbolicIntegration.substitution_monomial_degree(uy, ux) === nothing
+        @test !SymbolicIntegration.substitution_argument(uy, ux)
+        @test SymbolicIntegration.integrate_factor_substitution(
+            Symbolics.unwrap(x * sqrt(y + x^2)), ux; max_residue_degree = 4
+        ) === nothing
+    end
+
+    @testset "monomial matcher ordinary and wide degrees" begin
+        ux = Symbolics.unwrap(x)
+        ordinary = SymbolicIntegration.match_monomial_derivative(
+            Symbolics.unwrap(1 - x^6), Symbolics.unwrap(x^5), false, ux
+        )
+        @test ordinary == -6
+        wide = big(2)^64
+        wide_match = SymbolicIntegration.match_monomial_derivative(
+            Symbolics.unwrap(1 + x^wide), Symbolics.unwrap(x^(wide - 1)), false, ux
+        )
+        @test wide_match == wide
+        inferred = Base.return_types(
+            SymbolicIntegration.match_monomial_derivative,
+            typeof(
+                (
+                    Symbolics.unwrap(1 - x^6), Symbolics.unwrap(x^5), false, ux,
+                )
+            ),
+        )
+        @test length(inferred) == 1
+        @test inferred[1] <: Union{Nothing, Bool, Rational{BigInt}}
+        @test inferred[1] !== Any
+    end
 end
 
 @testset "Risch rational derivative-factor substitutions" begin
