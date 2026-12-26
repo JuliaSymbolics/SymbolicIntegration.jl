@@ -1119,6 +1119,7 @@ const SPECIAL_FUNCTION_OPERATIONS = (
     Elliptic.F,
     Elliptic.E,
     Elliptic.Pi,
+    hypergeometric1f1,
     hypergeometric2f1,
     hypergeometricpFq,
     PolyLog.reli,
