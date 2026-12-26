@@ -164,6 +164,7 @@ end
             include("methods/rule_based/test_quadratic_log_domain.jl")
             include("methods/rule_based/test_near_square_quartic.jl")
             include("methods/rule_based/test_rule2.jl")
+            include("methods/rule_based/test_affine_ratio.jl")
             include("methods/rule_based/test_operation_identity.jl")
             include("methods/rule_based/test_special_functions.jl")
             include("methods/rule_based/test_exact_roots.jl")
