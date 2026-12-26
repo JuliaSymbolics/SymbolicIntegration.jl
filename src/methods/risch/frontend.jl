@@ -2451,7 +2451,8 @@ end
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
-        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false
+        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false,
+        inverse_trig_depth::Integer = 0
     )
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
@@ -2465,7 +2466,7 @@ function integrate_risch(
             scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}(), matched)
             result = integrate_risch(
                 scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
-                catchNotImplementedError = false, catchAlgorithmFailedError = false
+                catchNotImplementedError = false, catchAlgorithmFailedError = false, inverse_trig_depth
             )
             # Keep explicitly shaped algebraic residues intact.
             filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
@@ -2529,6 +2530,11 @@ function integrate_risch(
             if result === nothing
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
+            if result === nothing && !non_symbol_coordinate
+                result = integrate_inverse_trig(
+                    f, x; useQQBar, max_residue_degree = max_radical_residue_degree, inverse_trig_depth
+                )
+            end
             result === nothing && rethrow()
             return result
         end
@@ -2580,7 +2586,8 @@ function integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
                     catchAlgorithmFailedError = catchAlgorithmFailedError,
-                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate
+                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate,
+                    inverse_trig_depth
                 )
             end
             rethrow(e)

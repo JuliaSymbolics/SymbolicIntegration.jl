@@ -15,6 +15,7 @@
     - [Rational Functions](#rational-functions)
     - [Radicals of One Linear Radicand](@ref "Radicals of One Linear Radicand")
     - [Square Roots of One Quadratic Radicand](@ref "Square Roots of One Quadratic Radicand")
+    - [Inverse Trigonometric Functions](@ref "Inverse Trigonometric Functions")
     - [Exponential Functions](#exponential-functions)
     - [Logarithmic Functions](#logarithmic-functions)
     - [Trigonometric Functions](#trigonometric-functions)
@@ -348,6 +349,21 @@ remainder.
 
 ```julia
 integrate(x^2 * asin(x), x, RischMethod())
+```
+
+### Inverse Trigonometric Functions
+
+`RischMethod` integrates integrands built from `asin`, `acos`, `asec` and
+`acsc`. A single inverse-trigonometric atom of the integration variable is
+rewritten by the matching trigonometric substitution, including square roots
+of `1 - x^2` or `x^2 - 1` that appear with it. Powers such as `asin(x^2)`
+are reduced by substituting the monomial argument. Remaining products use
+integration by parts when the differentiated remainder can be integrated.
+
+```julia
+integrate(asin(x), x, RischMethod())
+integrate(acos(x)^2 / x^5, x, RischMethod())
+integrate(asec(x), x, RischMethod())
 ```
 
 ### Square Roots of One Quadratic Radicand

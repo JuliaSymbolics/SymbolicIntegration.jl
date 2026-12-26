@@ -134,6 +134,7 @@ end
             include("methods/risch/test_linear_radicals.jl")
             include("methods/risch/test_full_linear_radicals.jl")
             include("methods/risch/test_integration_by_parts.jl")
+            include("methods/risch/test_inverse_trig.jl")
             include("methods/risch/test_factor_substitution.jl")
             include("methods/risch/test_paired_residues.jl")
             include("methods/risch/test_euler_primitive.jl")
