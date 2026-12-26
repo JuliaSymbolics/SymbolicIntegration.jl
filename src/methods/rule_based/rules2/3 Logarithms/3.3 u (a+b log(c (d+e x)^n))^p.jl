@@ -31,7 +31,10 @@ file_rules = [
         :(log((~!c) * ((~d) + (~!e) * (~x)^(~!n))) / (~x)) => :(
             !contains_var((~c), (~d), (~e), (~n), (~x)) &&
                 eq((~c) * (~d), 1) ?
-                -PolyLog.reli(2, -(~c) * (~e) * (~x)^(~n)) ⨸ (~n) : nothing
+                let
+                    argument = -(~c) * (~e) * (~x)^(~n)
+                    SymbolicUtils.symtype(argument) <: Real ? -PolyLog.reli(2, argument) ⨸ (~n) : nothing
+            end : nothing
         ),
     )
 

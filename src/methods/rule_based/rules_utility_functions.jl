@@ -186,6 +186,9 @@ end
 
 # Compare exactly where possible. Otherwise decide only when interval arithmetic
 # certifies the sign of the difference, and return `nothing` when it does not.
+# Return `NaN` when exact evaluation finds an undefined constant such as `1 / 0` or
+# `log(0)`. Every ordering of `NaN` is false, so neither `pos` nor `neg` accepts it, while
+# `nothing` makes them fall back to the structure of the expression.
 function compare_constants(u, v)
     (is_constant(u) && is_constant(v)) || return nothing
     a, b = algebraic_constant_value(u), algebraic_constant_value(v)
@@ -1232,6 +1235,77 @@ generalized_trinomial_without_simplify(u, x) = generalized_trinomial_degree(u, x
 generalized_trinomial(u, x) = generalized_trinomial_without_simplify(simplify(u; expand = true), x)
 generalized_trinomial(u::Vector, x) = all(generalized_trinomial(e, x) for e in u)
 
+function _contains_var_memo(expr, var, memo::IdDict{Any, Bool})
+    expr = SymbolicUtils.unwrap(expr)
+    expr === var && return true
+    SymbolicUtils.iscall(expr) || return false
+    cached = get(memo, expr, nothing)
+    cached !== nothing && return cached
+    found = false
+    for arg in SymbolicUtils.arguments(expr)
+        if _contains_var_memo(arg, var, memo)
+            found = true
+            break
+        end
+    end
+    memo[expr] = found
+    return found
+end
+
+function _nonneg_degree(degree)
+    degree === nothing && return nothing
+    value = SymbolicUtils.unwrap_const(degree)
+    return value isa Real && value >= 0 ? degree : nothing
+end
+
+function _monomial_simple(
+        u::SymbolicUtils.BasicSymbolic,
+        x::SymbolicUtils.BasicSymbolic,
+        var_memo::IdDict{Any, Bool},
+        deg_memo::IdDict{Any, Any},
+    )
+    haskey(deg_memo, u) && return deg_memo[u]
+    result = if !_contains_var_memo(u, x, var_memo)
+        0
+    elseif u === x
+        1
+    elseif isdiv(u)
+        args = SymbolicUtils.arguments(u)
+        if !_contains_var_memo(args[2], x, var_memo)
+            _nonneg_degree(_monomial_simple(args[1], x, var_memo, deg_memo))
+        else
+            nothing
+        end
+    elseif isprod(u)
+        x_factor = nothing
+        multiple_x = false
+        for factor in SymbolicUtils.arguments(u)
+            if _contains_var_memo(factor, x, var_memo)
+                if x_factor === nothing
+                    x_factor = factor
+                else
+                    multiple_x = true
+                    break
+                end
+            end
+        end
+        if multiple_x || x_factor === nothing
+            nothing
+        else
+            _nonneg_degree(_monomial_simple(x_factor, x, var_memo, deg_memo))
+        end
+    else
+        f(p) = !_contains_var_memo(p, x, var_memo)
+        degree = (@rule (~!b::f) * x^(~!m::(y -> f(y) && ext_isinteger(y))) => ~m)(u)
+        if degree === nothing
+            degree = (@rule ((~!b::f) * x)^(~!m::(y -> f(y) && ext_isinteger(y))) => ~m)(u)
+        end
+        _nonneg_degree(degree)
+    end
+    deg_memo[u] = result
+    return result
+end
+
 # If u is a monomial in x (either b(x^m) or (bx)^m), monomial(u,x) returns the degree of u in x; else it returns nothing.
 monomial(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
 monomial(u::Symbolics.Num, x::Symbolics.Num) = monomial(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
@@ -1239,16 +1313,11 @@ function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic
     # if u is a constant or a variable, it is a monomial
     !(s(u)) && return true
     !SymbolicUtils.iscall(u) && !eq(u, x) && return 0 # symbolic variables
-    f(p) = !contains_var(p, x)
     # `contains_var` cannot decide dependence on a compound form such as x^2
     if !SymbolicUtils.iscall(x)
-        f(u) && return 0
-        isdiv(u) && f(SymbolicUtils.arguments(u)[2]) && return monomial(SymbolicUtils.arguments(u)[1], x)
-        if isprod(u)
-            degrees = [monomial(factor, x) for factor in SymbolicUtils.arguments(u)]
-            return any(isnothing, degrees) ? nothing : sum(degrees)
-        end
+        return _monomial_simple(u, x, IdDict{Any, Bool}(), IdDict{Any, Any}())
     end
+    f(p) = !contains_var(p, x)
     # if u is a call, check if it is a monomial
     degree = (@rule (~!b::f) * x^(~!m::(x -> f(x)&&ext_isinteger(x))) => ~m)(u)
     degree !== nothing && return degree
