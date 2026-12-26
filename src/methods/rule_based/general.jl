@@ -832,6 +832,257 @@ function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted, 
     return Symbolics.unwrap(ifelse(Symbolics.Num(guard), Symbolics.Num(removable), Symbolics.Num(generic)))
 end
 
+function _real_euler_scalar(parameter)
+    value = SymbolicUtils.unwrap_const(parameter)
+    return value isa Real ? isfinite(value) :
+        SymbolicUtils.symtype(parameter) <: Real
+end
+
+function _quadratic_euler_series_sums(u, prec::Int)
+    w = _euler_primal(u)
+    T = typeof(w)
+    s0 = zero(u)
+    s1 = one(u)
+    s2 = one(u) / 2
+    term_pow = one(u)
+    tol = eps(T) / 2
+    maxn = max(64, 2 * prec + 16)
+    u_zero = iszero(w)
+    for n in 1:maxn
+        term_pow = (term_pow * u) / n
+        if u_zero && iszero(term_pow)
+            break
+        end
+        coeff = n == 1 ? one(T) / 2 : _euler_bernoulli(T, n, prec)
+        iszero(coeff) && continue
+        base = coeff * term_pow
+        t0 = base / n
+        t1 = base / (n + 1)
+        t2 = base / (n + 2)
+        s0 += t0
+        s1 += t1
+        s2 += t2
+        if !u_zero && n >= 4 && iseven(n)
+            c0 = abs(_euler_primal(t0)) <= tol * max(abs(_euler_primal(s0)), floatmin(T))
+            c1 = abs(_euler_primal(t1)) <= tol * max(abs(_euler_primal(s1)), floatmin(T))
+            c2 = abs(_euler_primal(t2)) <= tol * max(abs(_euler_primal(s2)), floatmin(T))
+            c0 && c1 && c2 && break
+        end
+    end
+    return s0, s1, s2
+end
+
+function _quadratic_euler_log_term(lin, u, w, v)
+    iszero(lin) && return zero(lin) * zero(u)
+    if iszero(w)
+        # Only relevant when |lin| is large enough that lin^2 * exp(-|u|) does not underflow.
+        isfinite(lin^2) && return zero(lin) * zero(u)
+        return -exp(2 * log(abs(lin)) - abs(u))
+    end
+    log1mw = w > 1 // 2 ? log(-expm1(v)) : log1p(-w)
+    sq = lin^2
+    if isfinite(sq)
+        return sq * log1mw
+    end
+    return copysign(exp(2 * log(abs(lin)) + log(abs(log1mw))), log1mw)
+end
+
+function _quadratic_euler_is_removable_zero(c, d, root, c0, W)
+    primal_c0 = abs(_euler_primal(c0))
+    scale = abs(_euler_primal(c)) + abs(_euler_primal(d * root))
+    return iszero(primal_c0) || primal_c0 <= 4 * eps(typeof(primal_c0)) * scale
+end
+
+function _quadratic_exp_quotient_primitive_impl(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real, prec::Int
+    )
+    inputs = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, inputs)..., Float64))
+    x, base, a, b, c, d, e, f, g = map(v -> convert(W, v), inputs)
+
+    # With `z = -b * E / a = exp(u)`, anchor the primitive at `root = -offset / rate` (`u = 0`)
+    # and evaluate the log/polylog tail in terms of `w = exp(-|u|) <= 1`.
+    log_base = log(base)
+    rate = g * f * log_base
+    offset = g * e * log_base + (log(abs(b)) - log(abs(a)))
+    u = rate * x + offset
+    root = -offset / rate
+    t = u / rate
+    c0 = c + d * root
+    u_primal = _euler_primal(u)
+    RW = typeof(u_primal)
+    denom = weighted ? b : a
+
+    if abs(u_primal) <= one(RW) / 2
+        s0, s1, s2 = _quadratic_euler_series_sums(u, prec)
+        removable = iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0, W)
+        t0 = if removable || iszero(c0)
+            zero(W)
+        elseif weighted
+            (c0^2 / rate) * (log(abs(u)) + s0)
+        else
+            (c0^2 / rate) * (u - log(abs(u)) - s0)
+        end
+        tr = t / rate
+        ttr = t * tr
+        if weighted
+            t1 = 2 * c0 * d * tr * s1
+            t2 = d^2 * ttr * s2
+            return (t0 + t1 + t2) / denom
+        else
+            t1 = c0 * d * tr * (u - 2 * s1)
+            t2 = d^2 * ttr * (u / 3 - s2)
+            return (t0 + t1 + t2) / denom
+        end
+    end
+
+    v = -abs(u)
+    w = exp(v)
+    u_pos = u_primal > 0
+    s = u_pos ? one(RW) : -one(RW)
+    lin = c + d * x
+    d_over_rate = d / rate
+    term0 = _quadratic_euler_log_term(lin, u, w, v) / rate
+    term1 = zero(W)
+    term2 = zero(W)
+    if !iszero(w)
+        term1 = -s * 2 * d_over_rate * (lin / rate) * PolyLog.reli(2, w)
+        term2 = -2 * d_over_rate * (d_over_rate / rate) * PolyLog.reli(3, w)
+    elseif !iszero(lin) && !isfinite(lin^2)
+        mag1 = 2 * abs(d_over_rate) * abs(lin / rate)
+        if !iszero(mag1) && isfinite(mag1)
+            term1 = -s * copysign(exp(log(mag1) - abs(u)), d_over_rate * lin)
+        end
+    end
+    const1 = s * 2 * c0 * (d_over_rate / rate) * (convert(RW, π)^2 / 6)
+    const2 = 2 * d_over_rate * (d_over_rate / rate) * PolyLog.reli(3, one(RW))
+    k1 = term0 + term1 + term2 + const1 + const2
+    if weighted
+        poly = u_pos ? t * (c0^2 + t * (c0 * d + t * d^2 / 3)) : zero(W)
+        return (poly + k1) / denom
+    else
+        poly = u_pos ? zero(W) : t * (c0^2 + t * (c0 * d + t * d^2 / 3))
+        return (poly - k1) / denom
+    end
+end
+
+# Antiderivative of `(c + d * x)^2 / (a + b * E)`, or of `(c + d * x)^2 * E / (a + b * E)`
+# when `weighted`, where `E = base^(g * (e + f * x))` and `b / a < 0`. Anchored at the root
+# `u = 0` so definite integrals near `u = 0` or at large shifts do not suffer O(root^3)
+# cancellation, and expanded via a Bernoulli series for `|u| <= 1/2`.
+function quadratic_exp_quotient_primitive(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    inputs = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, inputs)..., Float64))
+    if _euler_primal(zero(W)) isa BigFloat
+        target_prec = _euler_target_precision(inputs...)
+        return setprecision(BigFloat, target_prec) do
+            _quadratic_exp_quotient_primitive_impl(
+                x, weighted, base, a, b, c, d, e, f, g, target_prec
+            )
+        end
+    end
+    return _quadratic_exp_quotient_primitive_impl(
+        x, weighted, base, a, b, c, d, e, f, g, precision(_euler_primal(zero(W)))
+    )
+end
+
+function _quadratic_exp_quotient_integrand_impl(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    inputs = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, inputs)..., Float64))
+    x, base, a, b, c, d, e, f, g = map(v -> convert(W, v), inputs)
+    log_base = log(base)
+    rate = g * f * log_base
+    offset = g * e * log_base + (log(abs(b)) - log(abs(a)))
+    u = rate * x + offset
+    root = -offset / rate
+    c0 = c + d * root
+    u_primal = _euler_primal(u)
+    if abs(u_primal) <= one(typeof(u_primal)) / 2 &&
+            _quadratic_euler_is_removable_zero(c, d, root, c0, W)
+        denom = weighted ? b : a
+        # (d * u / rate)^2 / (denom * (1 - exp(±u))) = -(d / rate)^2 * u * (u / expm1(±u)) / denom
+        arg = weighted ? -u : u
+        return -(d / rate)^2 * u * euler_bernoulli_series_derivative(0, arg) / denom
+    end
+    lin = c + d * x
+    iszero(lin) && return zero(W)
+    denom = weighted ? b : a
+    sq = lin^2
+    if u_primal > 0
+        if weighted
+            return -sq / expm1(-u) / denom
+        end
+        scaled = isfinite(sq) ? sq * exp(-u) : exp(2 * log(abs(lin)) - u)
+        return scaled / expm1(-u) / denom
+    else
+        if weighted
+            scaled = isfinite(sq) ? sq * exp(u) : exp(2 * log(abs(lin)) + u)
+            return scaled / expm1(u) / denom
+        end
+        return -sq / expm1(u) / denom
+    end
+end
+
+function quadratic_exp_quotient_integrand(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    inputs = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, inputs)..., Float64))
+    if _euler_primal(zero(W)) isa BigFloat
+        target_prec = _euler_target_precision(inputs...)
+        return setprecision(BigFloat, target_prec) do
+            _quadratic_exp_quotient_integrand_impl(x, weighted, base, a, b, c, d, e, f, g)
+        end
+    end
+    return _quadratic_exp_quotient_integrand_impl(x, weighted, base, a, b, c, d, e, f, g)
+end
+
+# Not `@register_symbolic`, which would define a method for every mix of symbolic and
+# numeric arguments. The rule-based frontend rebuilds terms, so these must be defined.
+SymbolicUtils.promote_symtype(::typeof(quadratic_exp_quotient_primitive), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_exp_quotient_primitive), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+SymbolicUtils.promote_symtype(::typeof(quadratic_exp_quotient_integrand), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_exp_quotient_integrand), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+@register_derivative quadratic_exp_quotient_primitive(x, weighted, base, a, b, c, d, e, f, g) 1 begin
+    SymbolicUtils.term(
+        quadratic_exp_quotient_integrand, x, SymbolicUtils.unwrap_const(weighted),
+        base, a, b, c, d, e, f, g
+    )
+end
+
+function quadratic_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+    eq(m, 2) && eq(n, 1) || return nothing
+    value = SymbolicUtils.unwrap_const(base)
+    value isa Real && isfinite(value) && value > 0 && value != 1 || return nothing
+    all(_real_euler_parameter, (a, b, f, g)) || return nothing
+    all(_real_euler_scalar, (c, d, e)) || return nothing
+
+    # The logarithm and polylogarithms are real only for coefficients of opposite sign.
+    constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
+    if constant isa Real && exponential isa Real
+        sign(constant) * sign(exponential) < 0 || return nothing
+    elseif !eq(a, -b)
+        ratio = SymbolicUtils.unwrap_const(simplify(b ⨸ a))
+        ratio isa Real && isfinite(ratio) && ratio < 0 || return nothing
+    end
+
+    return SymbolicUtils.term(
+        quadratic_exp_quotient_primitive, x, weighted, base, a, b, c, d, e, f, g
+    )
+end
+
 using FresnelIntegrals: FresnelIntegrals
 @register_symbolic FresnelIntegrals.fresnelc(z)
 @register_symbolic FresnelIntegrals.fresnels(z)
