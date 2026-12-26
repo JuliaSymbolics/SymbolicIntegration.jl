@@ -44,7 +44,7 @@
         ((name, integrand, expected_power, (0.0, 1.0, 4.0), -1.25) for (name, integrand) in power_cases)...,
     )
     unsupported = (
-        sqrt(1 + x) + cbrt(2 + x), exp(sqrt(1 + x^2)), sqrt(exp(x)), sqrt(1 + x + y),
+        exp(sqrt(1 + x^2)), sqrt(exp(x)), sqrt(1 + x + y),
         sqrt(x) * (1 + x)^π,
         sqrt(x) * (1 + x)^y, sqrt(x) * (1 + x)^(1 // 0),
     )
@@ -78,6 +78,17 @@
                     else
                         @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, method)
                     end
+                end
+            end
+            @testset "Several linear radicands" begin
+                integrand = sqrt(1 + x) + cbrt(2 + x)
+                result = integrate(integrand, x, method)
+                @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                derivative = Symbolics.expand_derivatives(Differential(x)(result))
+                for point in (-0.5, 0.0, 1.0, 4.0)
+                    substitutions = Dict(x => point)
+                    derivative_value = Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+                    @test derivative_value isa Real && derivative_value ≈ sqrt(1 + point) + cbrt(2 + point)
                 end
             end
             @testset "Residue degree limit" begin

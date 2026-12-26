@@ -383,10 +383,22 @@ end
             value_at(simplified, Dict(x => 2.0, A => 3.0, B => 4.0)) rtol = 8eps()
     end
 
+    @testset "Sum of distinct affine square-root transcendentals" begin
+        integrand = cos(sqrt(x)) + sin(sqrt(1 + x))
+        primitive = integrate(integrand, x, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+        residual = Symbolics.build_function(
+            Symbolics.derivative(primitive, x) - integrand, x; expression = Val(false)
+        )
+        for point in (0.25, 0.7, 1.3, 2.0, 4.0)
+            @test abs(residual(point)) < 1.0e-9
+        end
+    end
+
     @testset "Declined square-root substitutions" begin
         for integrand in (
                 exp(sqrt(x) + sqrt(1 + x)), cos(sqrt(1 + x^2)), cos(sqrt(a + b * x)),
-                cos(sqrt(x)) + sin(sqrt(1 + x)), sqrt(a + x) / (1 + x^2),
+                sqrt(a + x) / (1 + x^2),
                 (2x)^(1 // 2) * (A + B * x), (b * x)^(3 // 2) * (A + B * x),
                 (a + 0 * x)^(3 // 2) * (A + B * x),
             )
