@@ -873,16 +873,55 @@ function _quadratic_euler_series_sums(u, prec::Int)
     return s0, s1, s2
 end
 
-function _quadratic_euler_log_term(lin, u, w, v)
-    iszero(_euler_primal(lin)) && return iszero(w) ? zero(lin) * zero(u) :
-        lin^2 * (w > 1 // 2 ? log(-expm1(v)) : log1p(-w))
-    iszero(w) && return -exp(2 * log(abs(lin)) - abs(u))
-    log1mw = w > 1 // 2 ? log(-expm1(v)) : log1p(-w)
-    sq = lin^2
-    if isfinite(sq)
-        return sq * log1mw
+function _quadratic_euler_reli23(w)
+    w_primal = abs(_euler_primal(w))
+    T = typeof(w_primal)
+    if w_primal <= one(T) / 8
+        # Direct series avoids PolyLog.reli(2, ::Dual) cancelling inside -log(1 - w).
+        tol = eps(T) / 2
+        li2 = zero(w)
+        li3 = zero(w)
+        wk = one(w)
+        w_zero = iszero(w_primal)
+        for k in 1:max(64, precision(w_primal) + 16)
+            wk *= w
+            w_zero && iszero(wk) && break
+            kb = convert(T, k)
+            t2 = wk / (kb * kb)
+            t3 = t2 / kb
+            li2 += t2
+            li3 += t3
+            if !w_zero && k >= 2
+                c2 = abs(_euler_primal(t2)) <= tol * max(abs(_euler_primal(li2)), floatmin(T))
+                c3 = abs(_euler_primal(t3)) <= tol * max(abs(_euler_primal(li3)), floatmin(T))
+                c2 && c3 && break
+            end
+        end
+        return li2, li3
     end
-    return copysign(exp(2 * log(abs(lin)) + log(abs(log1mw))), log1mw)
+    return PolyLog.reli(2, w), PolyLog.reli(3, w)
+end
+
+function _quadratic_euler_log_term(lin, u, w, v, denom, rate)
+    RW = typeof(_euler_primal(u))
+    w_abs = abs(_euler_primal(w))
+    if iszero(_euler_primal(lin))
+        return w_abs < floatmin(RW) ? zero(lin) * zero(u) :
+            (lin / denom) * (lin / rate) * (w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w))
+    end
+    q = (lin / denom) * (lin / rate)
+    q_abs = abs(_euler_primal(q))
+    if w_abs >= floatmin(RW) && isfinite(q_abs) && q_abs >= floatmin(RW)
+        log1mw = w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w)
+        return q * log1mw
+    end
+    sgn = signbit(_euler_primal(denom)) ⊻ signbit(_euler_primal(rate)) ?
+        -one(RW) : one(RW)
+    if w_abs < floatmin(RW)
+        return -sgn * exp(2 * log(abs(lin)) - log(abs(denom)) - log(abs(rate)) - abs(u))
+    end
+    log1mw = w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w)
+    return -sgn * exp(2 * log(abs(lin)) - log(abs(denom)) - log(abs(rate)) + log(abs(log1mw)))
 end
 
 function _quadratic_euler_is_removable_zero(c, d, root, c0)
@@ -942,22 +981,25 @@ function _quadratic_exp_quotient_primitive_impl(
     u_pos = u_primal > 0
     s = u_pos ? one(RW) : -one(RW)
     lin = c + d * x
-    term0 = _quadratic_euler_log_term(lin, u, w, v) / denom / rate
+    term0 = _quadratic_euler_log_term(lin, u, w, v, denom, rate)
     term1 = zero(W)
     term2 = zero(W)
-    if !iszero(w)
-        term1 = -s * 2 * d_over_rate_denom * (lin / rate) * PolyLog.reli(2, w)
-        term2 = -2 * d_over_rate_denom * (d_over_rate / rate) * PolyLog.reli(3, w)
+    if abs(_euler_primal(w)) >= floatmin(RW)
+        li2, li3 = _quadratic_euler_reli23(w)
+        term1 = -s * 2 * d_over_rate_denom * (lin / rate) * li2
+        term2 = -2 * d_over_rate_denom * (d_over_rate / rate) * li3
     elseif !iszero(_euler_primal(d_over_rate_denom))
         log2_d = log(2) + log(abs(d_over_rate_denom)) - log(abs(rate)) - abs(u)
-        if !iszero(_euler_primal(lin))
-            sgn1 = signbit(_euler_primal(d_over_rate_denom)) ⊻ signbit(_euler_primal(lin)) ?
-                -one(RW) : one(RW)
-            term1 = -s * sgn1 * exp(log2_d + log(abs(lin)))
-        end
         sgn2 = signbit(_euler_primal(denom)) ⊻ signbit(_euler_primal(rate)) ?
             -one(RW) : one(RW)
         term2 = -sgn2 * exp(log2_d + log(abs(d_over_rate)))
+        if iszero(_euler_primal(lin))
+            term1 = isfinite(term2) ? s * (lin / d) * rate * term2 : zero(W)
+        else
+            sgn1 = signbit(_euler_primal(d)) ⊻ signbit(_euler_primal(denom)) ⊻
+                signbit(_euler_primal(lin)) ? -one(RW) : one(RW)
+            term1 = -s * sgn1 * exp(log2_d + log(abs(lin)))
+        end
     end
     const1 = s * 2 * c0 * (d_over_rate_denom / rate) * (convert(RW, π)^2 / 6)
     const2 = 2 * d_over_rate_denom * (d_over_rate / rate) * PolyLog.reli(3, one(RW))
@@ -1030,12 +1072,19 @@ function _quadratic_exp_quotient_integrand_impl(
     if (u_primal > 0) == weighted
         return -(lin / denom) * lin / expm
     end
+    RW = typeof(u_primal)
     sq = lin^2
+    q = sq / denom
     eu = exp(exp_arg)
-    if iszero(_euler_primal(lin)) || (isfinite(sq) && !iszero(sq) && !iszero(eu))
-        return (sq / denom) * eu / expm
+    q_abs = abs(_euler_primal(q))
+    eu_abs = abs(_euler_primal(eu))
+    if iszero(_euler_primal(lin))
+        return eu_abs < floatmin(RW) ? zero(lin) * zero(u) : (lin / denom) * lin * eu / expm
     end
-    sgn = signbit(_euler_primal(denom)) ? -one(typeof(u_primal)) : one(typeof(u_primal))
+    if isfinite(q_abs) && q_abs >= floatmin(RW) && eu_abs >= floatmin(RW)
+        return q * eu / expm
+    end
+    sgn = signbit(_euler_primal(denom)) ? -one(RW) : one(RW)
     return sgn * exp(2 * log(abs(lin)) - log(abs(denom)) + exp_arg) / expm
 end
 
