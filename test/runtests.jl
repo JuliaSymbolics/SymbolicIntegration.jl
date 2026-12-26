@@ -139,6 +139,7 @@ end
             include("methods/risch/test_euler_primitive.jl")
             include("methods/risch/test_euler_pole_limits.jl")
             include("methods/risch/test_quadratic_radicals.jl")
+            include("methods/risch/test_higher_radicals.jl")
             include("methods/risch/test_complex_fields.jl")
             include("methods/risch/test_bronstein_examples.jl")
             include("methods/risch/test_algorithm_internals.jl")

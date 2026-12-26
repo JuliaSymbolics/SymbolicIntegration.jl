@@ -51,7 +51,7 @@ Here is a quick table to see what each method can integrate:
 feature | Risch | Rule based
 --------|-------|-----------
 rational functions | ✅ | ✅
-non-integer powers | linear radicals and quadratic square roots | ✅
+non-integer powers | linear radicals, quadratic square roots, and elementary higher-degree radicals | ✅
 exponential functions | ✅ | ✅
 logarithms  | ✅ | ✅
 trigonometric functions | ? | sometimes
@@ -100,6 +100,8 @@ This method is based on the algorithms from the book:
 The method integrates transcendental functions and uses a rationalizing substitution
 for [radicals of one linear radicand](@ref "Radicals of One Linear Radicand")
 and [square roots of one quadratic radicand](@ref "Square Roots of One Quadratic Radicand").
+Many elementary integrands with a radical of one polynomial of degree 3 or more
+are described in [Radicals of Polynomials of Degree 3 or More](@ref "Radicals of Polynomials of Degree 3 or More").
 
 ```julia
 integrate(x^2 + 1, x, RischMethod(use_algebraic_closure=false, catch_errors=true))
