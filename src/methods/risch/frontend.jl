@@ -2451,7 +2451,8 @@ end
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
-        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false
+        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false,
+        radical_subst_depth::Int = 0
     )
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
@@ -2465,6 +2466,7 @@ function integrate_risch(
             scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}(), matched)
             result = integrate_risch(
                 scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
+                radical_subst_depth = radical_subst_depth,
                 catchNotImplementedError = false, catchAlgorithmFailedError = false
             )
             # Keep explicitly shaped algebraic residues intact.
@@ -2529,6 +2531,18 @@ function integrate_risch(
             if result === nothing
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
+            if result === nothing
+                result = integrate_transcendental_radicals(
+                    fallback, x; useQQBar, max_residue_degree = max_radical_residue_degree,
+                    radical_subst_depth
+                )
+            end
+            if result === nothing && rewritten
+                result = integrate_transcendental_radicals(
+                    f, x; useQQBar, max_residue_degree = max_radical_residue_degree,
+                    radical_subst_depth
+                )
+            end
             result === nothing && rethrow()
             return result
         end
@@ -2580,7 +2594,8 @@ function integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
                     catchAlgorithmFailedError = catchAlgorithmFailedError,
-                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate
+                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate,
+                    radical_subst_depth
                 )
             end
             rethrow(e)
