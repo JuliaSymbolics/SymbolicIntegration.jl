@@ -57,6 +57,7 @@ struct _TestReviewMeta end
         function walk(node, scale)
             n = Symbolics.unwrap(node)
             if SymbolicUtils.iscall(n) && SymbolicUtils.operation(n) === SymbolicIntegration.∫
+                @test !SymbolicIntegration.contains_var(scale, x)
                 rem += scale * Num(SymbolicUtils.arguments(n)[1])
             elseif SymbolicUtils.iscall(n) && SymbolicUtils.operation(n) === (+)
                 for arg in SymbolicUtils.arguments(n)
@@ -227,6 +228,17 @@ struct _TestReviewMeta end
             SymbolicIntegration.poly_remainder(x^2 + 1, 1 + x^1.0e20, x),
             Symbolics.unwrap(x^2 + 1),
         )
+        # Identically zero divisor with deg_q > deg_p must still throw.
+        q_zero = (sin(a)^2 + cos(a)^2 - 1) * x^3
+        @test_throws "poly_quotient division by zero polynomial" SymbolicIntegration.poly_quotient(x, q_zero, x)
+        @test_throws "poly_remainder division by zero polynomial" SymbolicIntegration.poly_remainder(x, q_zero, x)
+        # Hardware float element types must not be promoted to BigFloat.
+        elp64 = SymbolicIntegration.expand_linear_product((1.5 + 2.5x)^(1 // 2), x^2, 1.5, 2.5, x)
+        @test Symbolics.build_function(elp64, x; expression = Val(false))(0.2) isa Float64
+        elp32 = SymbolicIntegration.expand_linear_product((1.5f0 + 2.5f0 * x)^(1 // 2), x^2, 1.5f0, 2.5f0, x)
+        @test Symbolics.build_function(elp32, x; expression = Val(false))(0.2f0) isa Float32
+        F_hw = integrate(x^2 * (1.5 + 2.5x)^(1 // 2), x, RuleBasedMethod())
+        @test Symbolics.build_function(F_hw, x; expression = Val(false))(0.2) isa Float64
         # Rule 2_3_34 must return unevaluated rather than passing `nothing` into ∫.
         huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
         r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())
@@ -240,6 +252,10 @@ struct _TestReviewMeta end
     @test !SymbolicIntegration.poly(SymbolicUtils.term(/, 1, X_meta), X)
     @test SymbolicIntegration.poly_degree(SymbolicUtils.term(/, X, 0), X) === nothing
     @test SymbolicIntegration.monomial(SymbolicUtils.term(/, X, 0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, 0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 0, 0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, 0.0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(*, X, SymbolicUtils.term(/, 1, 0)), X) === nothing
 
     dag_x = SymbolicUtils.unwrap(x^2 * x^-2)
     dag_free = SymbolicUtils.unwrap(a)

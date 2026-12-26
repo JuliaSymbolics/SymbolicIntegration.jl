@@ -696,6 +696,24 @@ function _narrow_exact(val)
     return val
 end
 
+function _hw_float_type(vals...)
+    any(v -> v isa BigFloat, vals) && return nothing
+    T = nothing
+    for v in vals
+        if v isa AbstractFloat
+            T = T === nothing ? typeof(v) : promote_type(T, typeof(v))
+        end
+    end
+    return T
+end
+
+function _narrow_shift_coeff(val, hw_T)
+    if hw_T !== nothing && val isa BigFloat
+        return convert(hw_T, val)
+    end
+    return _narrow_exact(val)
+end
+
 function _exact_quotient_wide(num, den)
     num_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(num))
     den_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(den))
@@ -732,23 +750,33 @@ function expand_linear_product(v, u, a, b, x)
     end
     isempty(deg_coeffs) && return zero(v)
 
+    a_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(a))
+    b_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(b))
     a_w = _widen_exact(a)
     b_w = _widen_exact(b)
+    ab_hw_T = _hw_float_type(a_val, b_val)
     linear = a + b * x
     result = nothing
     for j in 0:N
         shifted_coeff = nothing
+        term_vals = Any[a_val, b_val]
         for (k, c_k) in deg_coeffs
             k < j && continue
-            c_w = _widen_exact(c_k)
+            c_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(c_k))
+            push!(term_vals, c_val)
             binom_c = binomial(big(k), j)
             a_pow = k == j ? big(1) : (-a_w)^(k - j)
             b_pow = k == 0 ? big(1) : b_w^k
-            term = _exact_quotient_wide(c_w * binom_c * a_pow, b_pow)
+            term = if c_val isa Number || ab_hw_T === nothing
+                _exact_quotient_wide(_widen_exact(c_k) * binom_c * a_pow, b_pow)
+            else
+                factor = _narrow_shift_coeff(_exact_quotient_wide(binom_c * a_pow, b_pow), ab_hw_T)
+                c_k * factor
+            end
             shifted_coeff = shifted_coeff === nothing ? term : shifted_coeff + term
         end
         shifted_coeff === nothing && continue
-        shifted_coeff = _narrow_exact(shifted_coeff)
+        shifted_coeff = _narrow_shift_coeff(shifted_coeff, _hw_float_type(term_vals...))
         simplified = simp(shifted_coeff, x)
         symbolic_iszero(simplified) && continue
         piece = j == 0 ? v * simplified : v * simplified * linear^j
@@ -1357,18 +1385,21 @@ function _monomial_simple(
         var_memo::IdDict{Any, Bool},
     )
     u isa Number && return 0
-    !_contains_var_memo(u, x, var_memo) && return 0
-    isequal(u, x) && return 1
     if isdiv(u)
         args = SymbolicUtils.arguments(u)
         return !symbolic_iszero(args[2]) && !_contains_var_memo(args[2], x, var_memo) ?
             _monomial_simple(args[1], x, var_memo) : nothing
-    elseif isprod(u)
+    end
+    !_contains_var_memo(u, x, var_memo) && return 0
+    isequal(u, x) && return 1
+    if isprod(u)
         x_factor = nothing
         for factor in SymbolicUtils.arguments(u)
             if _contains_var_memo(factor, x, var_memo)
                 x_factor === nothing || return nothing
                 x_factor = factor
+            elseif isdiv(factor) && symbolic_iszero(SymbolicUtils.arguments(factor)[2])
+                return nothing
             end
         end
         return x_factor === nothing ? 0 : _monomial_simple(x_factor, x, var_memo)
@@ -1394,7 +1425,6 @@ function _monomial(
         simple_x::Bool,
     )
     # if u is a constant or a variable, it is a monomial
-    !(s(u)) && return true
     !SymbolicUtils.iscall(u) && !eq(u, x) && return 0 # symbolic variables
     # `contains_var` cannot decide dependence on a compound arithmetic form such as x^2
     if simple_x
@@ -1519,7 +1549,7 @@ function poly_quotient(p, q, x)
     (deg_p === nothing || deg_q === nothing) && throw("poly_quotient called with non-polynomials")
 
     # Guard against division by the zero polynomial
-    if deg_q == 0 && eq(expand(q), 0)
+    if eq(expand(q), 0)
         throw("poly_quotient division by zero polynomial")
     end
 
@@ -1584,7 +1614,7 @@ function poly_remainder(p, q, x)
     (deg_p === nothing || deg_q === nothing) && throw("poly_reminder called with non-polynomials")
 
     # Guard against division by the zero polynomial
-    if deg_q == 0 && eq(expand(q), 0)
+    if eq(expand(q), 0)
         throw("poly_remainder division by zero polynomial")
     end
 
