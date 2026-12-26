@@ -33,6 +33,39 @@
     @test abs(residual(2.0)) < 1.0e-9
 end
 
+@testset "Symbolic substitution of algebraic residue projections" begin
+    @variables t s
+    integrand = sqrt(t) * atan(t)
+    for use_algebraic_closure in (false, true), catch_errors in (true, false)
+        method = RischMethod(; use_algebraic_closure, catch_errors)
+        primitive = integrate(integrand, t, method)
+        @test !SymbolicIntegration.contains_int(Symbolics.unwrap(primitive))
+        derivative = Symbolics.derivative(primitive, t)
+        for point in (0.25, 0.7, 1.3, 2.0, 4.0)
+            substitutions = Dict(t => point)
+            value = Symbolics.value(substitute(primitive, substitutions; fold = Val(true)))
+            slope = Symbolics.value(substitute(derivative, substitutions; fold = Val(true)))
+            @test value isa Real && isfinite(value)
+            @test slope isa Real && isapprox(slope, sqrt(point) * atan(point); rtol = 32eps(Float64))
+        end
+        @test_throws DomainError Symbolics.value(substitute(primitive, Dict(t => -1.0); fold = Val(true)))
+        renamed = substitute(primitive, Dict(t => s); fold = Val(false))
+        unwrapped = Symbolics.unwrap(renamed)
+        @test SymbolicIntegration.SymbolicUtils.shape(unwrapped) == SymbolicIntegration.SymbolicUtils.ShapeVecT()
+        @test SymbolicIntegration.SymbolicUtils.symtype(unwrapped) <: Real
+    end
+
+    rational_primitive = integrate(1 / (t^5 + t + 3), t, RischMethod(catch_errors = false))
+    renamed_rational = substitute(rational_primitive, Dict(t => s); fold = Val(false))
+    @test SymbolicIntegration.SymbolicUtils.shape(Symbolics.unwrap(renamed_rational)) ==
+        SymbolicIntegration.SymbolicUtils.ShapeVecT()
+    @test SymbolicIntegration.SymbolicUtils.symtype(Symbolics.unwrap(renamed_rational)) <: Real
+    slope = Symbolics.value(
+        substitute(Symbolics.derivative(renamed_rational, s), Dict(s => 0.75); fold = Val(true))
+    )
+    @test isapprox(slope, 1 / (0.75^5 + 0.75 + 3); rtol = 32eps(Float64))
+end
+
 @testset "Exact indexed affine cosine" begin
     @variables xs[1:1]
     v = xs[1]
