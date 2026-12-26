@@ -323,8 +323,9 @@ _euler_arb(R::Nemo.ArbField, x::Real) = R(Float64(x))
 function _euler_target_precision(args...)
     prec = 0
     for a in args
-        if a isa BigFloat
-            p = precision(a)
+        p_val = _euler_primal(a)
+        if p_val isa BigFloat
+            p = precision(p_val)
             p > prec && (prec = p)
         end
     end
@@ -874,11 +875,7 @@ end
 
 function _quadratic_euler_log_term(lin, u, w, v)
     iszero(lin) && return zero(lin) * zero(u)
-    if iszero(w)
-        # Only relevant when |lin| is large enough that lin^2 * exp(-|u|) does not underflow.
-        isfinite(lin^2) && return zero(lin) * zero(u)
-        return -exp(2 * log(abs(lin)) - abs(u))
-    end
+    iszero(w) && return -exp(2 * log(abs(lin)) - abs(u))
     log1mw = w > 1 // 2 ? log(-expm1(v)) : log1p(-w)
     sq = lin^2
     if isfinite(sq)
@@ -887,7 +884,7 @@ function _quadratic_euler_log_term(lin, u, w, v)
     return copysign(exp(2 * log(abs(lin)) + log(abs(log1mw))), log1mw)
 end
 
-function _quadratic_euler_is_removable_zero(c, d, root, c0, W)
+function _quadratic_euler_is_removable_zero(c, d, root, c0)
     primal_c0 = abs(_euler_primal(c0))
     scale = abs(_euler_primal(c)) + abs(_euler_primal(d * root))
     return iszero(primal_c0) || primal_c0 <= 4 * eps(typeof(primal_c0)) * scale
@@ -915,9 +912,11 @@ function _quadratic_exp_quotient_primitive_impl(
     denom = weighted ? b : a
 
     if abs(u_primal) <= one(RW) / 2
+        if iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0)
+            return zero(W)
+        end
         s0, s1, s2 = _quadratic_euler_series_sums(u, prec)
-        removable = iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0, W)
-        t0 = if removable || iszero(c0)
+        t0 = if iszero(c0)
             zero(W)
         elseif weighted
             (c0^2 / rate) * (log(abs(u)) + s0)
@@ -925,14 +924,13 @@ function _quadratic_exp_quotient_primitive_impl(
             (c0^2 / rate) * (u - log(abs(u)) - s0)
         end
         tr = t / rate
-        ttr = t * tr
         if weighted
             t1 = 2 * c0 * d * tr * s1
-            t2 = d^2 * ttr * s2
+            t2 = (d * t) * (d * tr) * s2
             return (t0 + t1 + t2) / denom
         else
             t1 = c0 * d * tr * (u - 2 * s1)
-            t2 = d^2 * ttr * (u / 3 - s2)
+            t2 = (d * t) * (d * tr) * (u / 3 - s2)
             return (t0 + t1 + t2) / denom
         end
     end
@@ -943,27 +941,28 @@ function _quadratic_exp_quotient_primitive_impl(
     s = u_pos ? one(RW) : -one(RW)
     lin = c + d * x
     d_over_rate = d / rate
-    term0 = _quadratic_euler_log_term(lin, u, w, v) / rate
+    d_over_rate_denom = d_over_rate / denom
+    term0 = _quadratic_euler_log_term(lin, u, w, v) / denom / rate
     term1 = zero(W)
     term2 = zero(W)
     if !iszero(w)
-        term1 = -s * 2 * d_over_rate * (lin / rate) * PolyLog.reli(2, w)
-        term2 = -2 * d_over_rate * (d_over_rate / rate) * PolyLog.reli(3, w)
+        term1 = -s * 2 * d_over_rate_denom * (lin / rate) * PolyLog.reli(2, w)
+        term2 = -2 * d_over_rate_denom * (d_over_rate / rate) * PolyLog.reli(3, w)
     elseif !iszero(lin) && !isfinite(lin^2)
-        mag1 = 2 * abs(d_over_rate) * abs(lin / rate)
+        mag1 = 2 * abs(d_over_rate_denom) * abs(lin / rate)
         if !iszero(mag1) && isfinite(mag1)
-            term1 = -s * copysign(exp(log(mag1) - abs(u)), d_over_rate * lin)
+            term1 = -s * copysign(exp(log(mag1) - abs(u)), d_over_rate_denom * lin)
         end
     end
-    const1 = s * 2 * c0 * (d_over_rate / rate) * (convert(RW, π)^2 / 6)
-    const2 = 2 * d_over_rate * (d_over_rate / rate) * PolyLog.reli(3, one(RW))
+    const1 = s * 2 * c0 * (d_over_rate_denom / rate) * (convert(RW, π)^2 / 6)
+    const2 = 2 * d_over_rate_denom * (d_over_rate / rate) * PolyLog.reli(3, one(RW))
     k1 = term0 + term1 + term2 + const1 + const2
     if weighted
-        poly = u_pos ? t * (c0^2 + t * (c0 * d + t * d^2 / 3)) : zero(W)
-        return (poly + k1) / denom
+        poly = u_pos ? t * (c0^2 + t * (c0 * d + t * d^2 / 3)) / denom : zero(W)
+        return poly + k1
     else
-        poly = u_pos ? zero(W) : t * (c0^2 + t * (c0 * d + t * d^2 / 3))
-        return (poly - k1) / denom
+        poly = u_pos ? zero(W) : t * (c0^2 + t * (c0 * d + t * d^2 / 3)) / denom
+        return poly - k1
     end
 end
 
@@ -1004,29 +1003,33 @@ function _quadratic_exp_quotient_integrand_impl(
     root = -offset / rate
     c0 = c + d * root
     u_primal = _euler_primal(u)
-    if abs(u_primal) <= one(typeof(u_primal)) / 2 &&
-            _quadratic_euler_is_removable_zero(c, d, root, c0, W)
-        denom = weighted ? b : a
-        # (d * u / rate)^2 / (denom * (1 - exp(±u))) = -(d / rate)^2 * u * (u / expm1(±u)) / denom
-        arg = weighted ? -u : u
-        return -(d / rate)^2 * u * euler_bernoulli_series_derivative(0, arg) / denom
+    denom = weighted ? b : a
+    if abs(u_primal) <= one(typeof(u_primal)) / 2
+        if iszero(c0)
+            # (d * u / rate)^2 / (denom * (1 - exp(±u))) = -(d / rate)^2 * arg * (arg / expm1(arg)) / denom
+            arg = weighted ? -u : u
+            return -(d / rate)^2 * arg * euler_bernoulli_series_derivative(0, arg) / denom
+        elseif iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0)
+            return zero(W)
+        end
     end
     lin = c + d * x
     iszero(lin) && return zero(W)
-    denom = weighted ? b : a
     sq = lin^2
     if u_primal > 0
         if weighted
-            return -sq / expm1(-u) / denom
+            return isfinite(sq) ? -sq / expm1(-u) / denom : -(lin / denom) * lin / expm1(-u)
         end
-        scaled = isfinite(sq) ? sq * exp(-u) : exp(2 * log(abs(lin)) - u)
+        eu = exp(-u)
+        scaled = (isfinite(sq) && !iszero(eu)) ? sq * eu : exp(2 * log(abs(lin)) - u)
         return scaled / expm1(-u) / denom
     else
         if weighted
-            scaled = isfinite(sq) ? sq * exp(u) : exp(2 * log(abs(lin)) + u)
+            eu = exp(u)
+            scaled = (isfinite(sq) && !iszero(eu)) ? sq * eu : exp(2 * log(abs(lin)) + u)
             return scaled / expm1(u) / denom
         end
-        return -sq / expm1(u) / denom
+        return isfinite(sq) ? -sq / expm1(u) / denom : -(lin / denom) * lin / expm1(u)
     end
 end
 

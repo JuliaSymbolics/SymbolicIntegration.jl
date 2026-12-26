@@ -423,6 +423,20 @@ end
         dFr = Symbolics.build_function(Dr, x; expression = Val(false))
         @test dFr(0.0) == 0.0
         @test dFr(1.0e-8) ≈ 1.0e-8 rtol = 1.0e-7
+        # Weighted removable derivative across the |u| <= 1/2 series boundary and symbolic params.
+        Fw = integrate(x^2 * exp(x) / (exp(x) - 1), x, args...)
+        Dw = Symbolics.expand_derivatives(Differential(x)(Fw); throw_no_derivative = true)
+        @test !has_diff(Dw)
+        dFw = Symbolics.build_function(Dw, x; expression = Val(false))
+        for t in (-0.6, -0.5, -0.2, 0.2, 0.5, 0.6)
+            @test dFw(t) ≈ t^2 * exp(t) / expm1(t) rtol = 1.0e-12
+        end
+        @test dFw(0.0) == 0.0
+        @test ForwardDiff.derivative(dFw, 0.0) ≈ 1.0 rtol = 1.0e-12
+        Fws = integrate(x^2 * exp(k * x) / (a - a * exp(k * x)), x, args...)
+        Dws = Symbolics.expand_derivatives(Differential(x)(Fws); throw_no_derivative = true)
+        dFws = Symbolics.build_function(Dws, x, a, k; expression = Val(false))
+        @test dFws(0.1, 3.0, 2.0) ≈ 0.01 * exp(0.2) / (3.0 - 3.0 * exp(0.2)) rtol = 1.0e-12
     end
 
     cases = (
@@ -489,6 +503,7 @@ end
         fr = primitive((49x - 1)^2 / (exp(x - 1 // 49) - 1), args)
         @test isfinite(fr(1.0 / 49.0))
         @test iszero(fr(1.0 / 49.0))
+        @test iszero(ForwardDiff.derivative(fr, 1.0 / 49.0))
     end
 
     @testset "Continuity constant across u = 0 and shifted integrands" begin
@@ -530,12 +545,18 @@ end
                     num = (cb + db * t)^2 * (weighted ? E : one(E))
                     num / (ab + bvb * E)
                 end
-                # Fold [root - 0.5, root + 0.5] symmetrically around the simple pole.
-                pv = simpson(δ -> g_ref(root + δ) + g_ref(root - δ), big"1e-30", big"0.5", 4096)
+                # Fold [root - dx, root + dx] with dx = 1 / |rate| so every case hits the polylog branch.
+                dx = big"1.0" / abs(rate)
+                pv = simpson(δ -> g_ref(root + δ) + g_ref(root - δ), big"1e-30", dx, 4096)
                 prim(t) = SymbolicIntegration.quadratic_exp_quotient_primitive(
                     t, weighted, bb, ab, bvb, cb, db, eb, fb, gb
                 )
-                @test prim(root + big"0.5") - prim(root - big"0.5") ≈ pv rtol = 1.0e-12
+                @test prim(root + dx) - prim(root - dx) ≈ pv rtol = 1.0e-12
+                # Asymmetric interval crossing one |u| = 0.5 boundary (exercises const2 for weighted too).
+                lo = big"0.25" / abs(rate)
+                asym_ref = simpson(δ -> g_ref(root + δ) + g_ref(root - δ), big"1e-30", lo, 2048) +
+                    simpson(t -> g_ref(t), root + lo, root + dx, 2048)
+                @test prim(root + dx) - prim(root - lo) ≈ asym_ref rtol = 1.0e-12
                 δ = big"1e-25"
                 @test abs(prim(root + δ) - prim(root - δ)) < big"1e-22"
             end
@@ -568,25 +589,80 @@ end
         )
         @test isfinite(v_hi)
         @test isfinite(v_lo)
-        # Numerator squaring overflow when |lin| > sqrt(floatmax) and w is tiny.
+        # Tiny nonzero c0 with u != 0 must not be dropped as a removable zero.
+        for (cv, dv, ev, xv) in (
+                (-(1.0 + 2 * eps()), 1.0, -1.0, 1.0 + 1.0e-15),
+                (-(1.0e3 - 1.0e-12), 1.0, -1.0e3, 1.0e3 + 1.0e-12),
+                (-(1.0e3 - 1.0e-12), 1.0, -1.0e3, 1.0e3 - 1.0e-12),
+            )
+            got = SymbolicIntegration.quadratic_exp_quotient_integrand(
+                xv, false, ℯ, -1.0, 1.0, cv, dv, ev, 1.0, 1.0
+            )
+            ad = ForwardDiff.derivative(
+                t -> SymbolicIntegration.quadratic_exp_quotient_primitive(
+                    t, false, ℯ, -1.0, 1.0, cv, dv, ev, 1.0, 1.0
+                ),
+                xv,
+            )
+            @test got ≈ (cv + dv * xv)^2 / expm1(xv + ev) atol = 1.0e-24 rtol = 1.0e-10
+            @test got ≈ ad atol = 1.0e-24 rtol = 1.0e-10
+        end
+        # Numerator squaring overflow and exp(-|u|) underflow when lin^2 is still finite.
         v_sq_log = SymbolicIntegration._quadratic_euler_log_term(
             1.0e160, 700.0, exp(-700.0), -700.0
         )
         @test isfinite(v_sq_log)
         ref_sq_log = setprecision(() -> Float64(big"1e160"^2 * log1p(-exp(big(-700)))), BigFloat, 256)
         @test v_sq_log ≈ ref_sq_log rtol = 1.0e-12
+        v_uf_log = SymbolicIntegration._quadratic_euler_log_term(
+            1.0e150, 750.0, exp(-750.0), -750.0
+        )
+        ref_uf_log = setprecision(() -> Float64(-big"1e150"^2 * exp(-big(750))), BigFloat, 256)
+        @test v_uf_log ≈ ref_uf_log rtol = 1.0e-12
+        v_uf_prim = SymbolicIntegration.quadratic_exp_quotient_primitive(
+            746.0, false, ℯ, -1.0e-100, 1.0e-100, 1.0e154, 0.0, 0.0, 1.0, 1.0
+        )
+        ref_uf_prim = setprecision(
+            () -> Float64(-big"1e154"^2 * exp(-big(746)) / big"1e-100"), BigFloat, 256
+        )
+        @test v_uf_prim ≈ ref_uf_prim rtol = 1.0e-12
+        v_uf_ig_unw = SymbolicIntegration.quadratic_exp_quotient_integrand(
+            750.0, false, ℯ, -1.0, 1.0, 1.0e150, 0.0, 0.0, 1.0, 1.0
+        )
+        @test v_uf_ig_unw ≈ -ref_uf_log rtol = 1.0e-12
+        v_uf_ig_w = SymbolicIntegration.quadratic_exp_quotient_integrand(
+            -750.0, true, ℯ, -1.0, 1.0, 1.0e100, 0.0, 0.0, 1.0, 1.0
+        )
+        ref_uf_ig_w = setprecision(() -> Float64(-big"1e100"^2 * exp(-big(750))), BigFloat, 256)
+        @test v_uf_ig_w ≈ ref_uf_ig_w rtol = 1.0e-12
         v_sq_big_u = SymbolicIntegration.quadratic_exp_quotient_primitive(
             1.0e160, false, ℯ, -1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0
         )
         @test isfinite(v_sq_big_u)
         @test v_sq_big_u ≈ 2ζ3 rtol = 8eps()
-        # Inverse-rate cube overflow for tiny rate near u = 0.
+        # Inverse-rate cube overflow and extreme d/denom scaling.
         v_rt = SymbolicIntegration.quadratic_exp_quotient_primitive(
             1.0, false, ℯ, -1.0, 1.0, 0.0, 1.0, 0.0, 1.0e-200, 1.0
         )
         @test isfinite(v_rt)
         @test v_rt ≈ 5.0e199 rtol = 1.0e-12
-        # BigFloat precision preserved outside setprecision(512).
+        v_tiny_d = SymbolicIntegration.quadratic_exp_quotient_primitive(
+            1.0, false, ℯ, -1.0, 1.0, 0.0, 1.0e-200, 0.0, 1.0e-200, 1.0
+        )
+        @test v_tiny_d ≈ 5.0e-201 rtol = 1.0e-12
+        v_scale = SymbolicIntegration.quadratic_exp_quotient_primitive(
+            1.0e110, false, ℯ, -1.0e100, 1.0e100, 0.0, 1.0, 0.0, 1.0e-110, 1.0
+        )
+        ref_scale = setprecision(BigFloat, 256) do
+            Float64(
+                SymbolicIntegration.quadratic_exp_quotient_primitive(
+                    big"1e110", false, big(ℯ), -big"1e100", big"1e100", big(0), big(1), big(0), big"1e-110", big(1)
+                )
+            )
+        end
+        @test isfinite(v_scale)
+        @test v_scale ≈ ref_scale rtol = 1.0e-12
+        # BigFloat precision preserved outside setprecision(512), including ForwardDiff.Dual.
         ref512 = setprecision(BigFloat, 512) do
             SymbolicIntegration.quadratic_exp_quotient_primitive(
                 big"1.5", false, big(ℯ), big(-1), big(2), big(0), big(1), big(0), big(1), big(1)
@@ -598,6 +674,17 @@ end
         )
         @test precision(val512) == 512
         @test abs(val512 - ref512) <= 1.0e-150 * abs(ref512)
+        ad512 = ForwardDiff.derivative(
+            t -> SymbolicIntegration.quadratic_exp_quotient_primitive(
+                t, false, ℯ, -1, 2, 0, 1, 0, 1, 1
+            ),
+            x512,
+        )
+        ref_ad512 = setprecision(BigFloat, 512) do
+            big"1.5"^2 / (2 * exp(big"1.5") - 1)
+        end
+        @test precision(ad512) == 512
+        @test abs(ad512 - ref_ad512) <= 1.0e-150 * abs(ref_ad512)
         # No method collision with Risch's quadratic_euler_primitive.
         @test !hasmethod(
             SymbolicIntegration.quadratic_euler_primitive,
