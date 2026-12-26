@@ -128,6 +128,16 @@ function ResidueReduce(f::F, D::Derivation; symbol = :α) where
 end
 
 
+function eval_complex_poly(c::PolyRingElem, u, v, F)
+    re = zero(F)
+    im_part = zero(F)
+    for k in degree(c):-1:0
+        ck = coeff(c, k)
+        re, im_part = re * u - im_part * v + ck, re * v + im_part * u
+    end
+    return re, im_part
+end
+
 """
     ConstantPart(ss, Ss, D) -> (αs, gs, ss1, Ss1)
 
@@ -159,9 +169,10 @@ function ConstantPart(ss::Vector{P}, Ss::Vector{PP}, D::Derivation) where {P <: 
                 end
             end
         else
-            RT = LogToReal(SumOfLogTerms(ss[i], Ss[i]))
             αs = constant_roots(ss[i], D1, useQQBar = true)
-            if all([isrational(real(α)) && isrational(imag(α)) for α in αs])
+            if all(α -> isrational(real(α)) && isrational(imag(α)), αs)
+                var = string(symbols(parent(Ss[i]))[1])
+                F = base_ring(ss[i])
                 for α in αs
                     u = rationalize(real(α))
                     v = rationalize(imag(α))
@@ -172,33 +183,25 @@ function ConstantPart(ss::Vector{P}, Ss::Vector{PP}, D::Derivation) where {P <: 
                             Dg += u * D(g) // g
                         end
                     elseif v > 0
-                        var = string(symbols(parent(Ss[i]))[1])
-                        F = base_ring(ss[i])
+                        iszero(Ss[i]) && continue
+                        # Specialize S(α, t) = A(t) + i*B(t) at α = u + i*v before
+                        # calling LogToAtan so the Euclidean algorithm runs over F[t]
+                        # rather than the bivariate fraction field F(α, β)[t].
+                        uF, vF = F(u), F(v)
+                        cs = [eval_complex_poly(c, uF, vF, F) for c in coefficients(Ss[i])]
+                        A = polynomial(F, [c[1] for c in cs], var)
+                        B = polynomial(F, [c[2] for c in cs], var)
                         if !iszero(u)
-                            # Ignore log terms with constant arguments. In some cases the denominator of the constant argument
-                            # might be zero after substitutiong (u,v). So this avoids division by zero in these cases.
-                            if degree(RT.LT.arg) > 0 || (
-                                    !isconstant(numerator(constant_coefficient(RT.LT.arg))(u, v), BaseDerivation(D)) &&
-                                        !isconstant(denominator(constant_coefficient(RT.LT.arg))(u, v), BaseDerivation(D))
-                                )
-                                # TODO: Think about avoiding division by zero like below for atan term.
-                                # But maybe this case cannot occur anyway, at least I know of no example where it does.
-                                g = polynomial(F, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(RT.LT.arg)], var)
-                                push!(gs, FunctionTerm(log, RT.LT.coeff * u, g))
-                                Dg += RT.LT.coeff * u * D(g) // g
+                            g = A^2 + B^2
+                            if !isconstant(g, D)
+                                push!(gs, FunctionTerm(log, u, g))
+                                Dg += u * D(g) // g
                             end
                         end
-                        for AT in RT.ATs
-                            # Ignore atan terms with constant arguments. In some cases the denominator of the constant argument
-                            # might be zero after substitutiong (u,v). So this avoids division by zero in these cases.
-                            if degree(AT.arg) > 0 || (
-                                    !isconstant(numerator(constant_coefficient(AT.arg))(u, v), BaseDerivation(D)) &&
-                                        !isconstant(denominator(constant_coefficient(AT.arg))(u, v), BaseDerivation(D))
-                                )
-                                if all([!iszero(denominator(c)(u, v)) for c in coefficients(AT.arg)])
-                                    # Ignore atan term if substitution of (u,v) in argument would cause division by zero.
-                                    # This requires more thought, but it seems to work...
-                                    g = polynomial(F, [numerator(c)(u, v) // denominator(c)(u, v) for c in coefficients(AT.arg)], var)
+                        if !iszero(B)
+                            for AT in LogToAtan(A, B)
+                                g = AT.arg
+                                if !isconstant(g, D)
                                     push!(gs, FunctionTerm(atan, AT.coeff * v, g))
                                     Dg += AT.coeff * v * D(g) // (1 + g^2)
                                 end
