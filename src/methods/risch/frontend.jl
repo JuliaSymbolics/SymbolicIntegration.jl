@@ -2527,6 +2527,9 @@ function integrate_risch(
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             if result === nothing
+                result = integrate_nested_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            end
+            if result === nothing
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
