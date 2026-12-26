@@ -45,7 +45,7 @@ function fold(v)
         error("cannot evaluate $v numerically, it still contains a symbol")
     if SymbolicUtils.operation(v) === SymbolicIntegration.Root
         root = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(v)))
-        return Float64(real(SymbolicIntegration.Nemo.AcbField(64)(root)))
+        return Float64(real(SymbolicIntegration.Nemo.AcbField(64)(root.value)))
     end
     return SymbolicUtils.operation(v)(map(fold, SymbolicUtils.arguments(v))...)
 end
@@ -103,6 +103,13 @@ end
             result = integrate(f, x, RischMethod())
             residual = Symbolics.expand_derivatives(D(result)) - f
             @test !contains_inexact_number(Symbolics.simplify(residual; expand = true))
+        end
+    end
+
+    @testset "Results with nonreal roots of degree three print" begin
+        for f in [exp(x) / (exp(3x) - 2), 1 / (x * (log(x)^3 - 2)), 1 / (tan(x)^3 - 2)]
+            result = integrate(f, x, RischMethod(catch_errors = false))
+            @test occursin("Root(", string(result))
         end
     end
 
