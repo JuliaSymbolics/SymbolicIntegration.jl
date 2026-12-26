@@ -239,6 +239,20 @@ struct _TestReviewMeta end
         @test Symbolics.build_function(elp32, x; expression = Val(false))(0.2f0) isa Float32
         F_hw = integrate(x^2 * (1.5 + 2.5x)^(1 // 2), x, RuleBasedMethod())
         @test Symbolics.build_function(F_hw, x; expression = Val(false))(0.2) isa Float64
+        # Symbolic/mixed coefficients must not leak BigInt, Rational{BigInt}, or BigFloat.
+        for (expr, ev_vars, ev_args, expected_T) in (
+                (x^2 * (a - x)^(1 - b), [x, a, b], (0.2, 3.1, 0.37), Float64),
+                ((1 + x / (c + d)) * (a - x)^(1 - b), [x, a, b, c, d], (0.2, 3.1, 0.37, 1.7, 0.6), Float64),
+                ((x^2 + c * x) * (1.5 + 2.5x)^(1 // 2), [x, c], (0.2, 1.7), Float64),
+                ((x^2 + c * x) * (1.5f0 + 2.5f0 * x)^(1 // 2), [x, c], (0.2f0, 1.7f0), Float32),
+                ((c * x^2 + 1) * (1 + 2x)^(1 // 2), [x, c], (0.2, 1.7), Float64),
+                ((1.5 * c * x^2 + 1) * (1 + 2x)^(1 // 2), [x, c], (0.2, 1.7), Float64),
+            )
+            res_t = integrate(expr, x, RuleBasedMethod())
+            @test !SymbolicIntegration.contains_int(res_t)
+            f_t = Symbolics.build_function(res_t, ev_vars...; expression = Val(false))
+            @test f_t(ev_args...) isa expected_T
+        end
         # Rule 2_3_34 must return unevaluated rather than passing `nothing` into ∫.
         huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
         r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())
@@ -250,12 +264,19 @@ struct _TestReviewMeta end
     @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, X_meta), X) === nothing
     @test SymbolicIntegration.poly_degree(SymbolicUtils.term(/, 1, X_meta), X) === nothing
     @test !SymbolicIntegration.poly(SymbolicUtils.term(/, 1, X_meta), X)
-    @test SymbolicIntegration.poly_degree(SymbolicUtils.term(/, X, 0), X) === nothing
-    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, X, 0), X) === nothing
-    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, 0), X) === nothing
-    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 0, 0), X) === nothing
-    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, 0.0), X) === nothing
-    @test SymbolicIntegration.monomial(SymbolicUtils.term(*, X, SymbolicUtils.term(/, 1, 0)), X) === nothing
+    for bad_div in (
+            SymbolicUtils.term(/, X, 0),
+            SymbolicUtils.term(/, 1, 0),
+            SymbolicUtils.term(/, 0, 0),
+            SymbolicUtils.term(/, 1, 0.0),
+            SymbolicUtils.term(/, SymbolicUtils.term(/, 1, 0), Symbolics.unwrap(a)),
+            SymbolicUtils.term(*, X, SymbolicUtils.term(/, 1, 0)),
+        )
+        @test SymbolicIntegration.monomial(bad_div, X) === nothing
+        @test SymbolicIntegration.poly_degree(bad_div, X) === nothing
+    end
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(^, SymbolicUtils.term(/, X, 0), 0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(^, SymbolicUtils.unwrap(sin(x)), 0), X) === nothing
 
     dag_x = SymbolicUtils.unwrap(x^2 * x^-2)
     dag_free = SymbolicUtils.unwrap(a)

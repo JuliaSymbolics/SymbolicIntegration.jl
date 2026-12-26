@@ -752,31 +752,80 @@ function expand_linear_product(v, u, a, b, x)
 
     a_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(a))
     b_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(b))
+    a_num = a_val isa Number
+    b_num = b_val isa Number
     a_w = _widen_exact(a)
     b_w = _widen_exact(b)
-    ab_hw_T = _hw_float_type(a_val, b_val)
     linear = a + b * x
     result = nothing
     for j in 0:N
-        shifted_coeff = nothing
-        term_vals = Any[a_val, b_val]
+        num_acc = nothing
+        num_vals = Any[]
+        sym_acc = nothing
         for (k, c_k) in deg_coeffs
             k < j && continue
             c_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(c_k))
-            push!(term_vals, c_val)
+            c_num = c_val isa Number
             binom_c = binomial(big(k), j)
-            a_pow = k == j ? big(1) : (-a_w)^(k - j)
-            b_pow = k == 0 ? big(1) : b_w^k
-            term = if c_val isa Number || ab_hw_T === nothing
-                _exact_quotient_wide(_widen_exact(c_k) * binom_c * a_pow, b_pow)
+            if a_num && b_num && c_num
+                a_pow = k == j ? big(1) : (-a_w)^(k - j)
+                b_pow = k == 0 ? big(1) : b_w^k
+                term = _exact_quotient_wide(_widen_exact(c_k) * binom_c * a_pow, b_pow)
+                num_acc = num_acc === nothing ? term : num_acc + term
+                push!(num_vals, a_val, b_val, c_val)
             else
-                factor = _narrow_shift_coeff(_exact_quotient_wide(binom_c * a_pow, b_pow), ab_hw_T)
-                c_k * factor
+                # Separate numeric factors and narrow them before multiplying symbolic subexpressions.
+                num_factor = binom_c
+                sym_num = nothing
+                sym_den = nothing
+                scalar_vals = Any[]
+                if c_num
+                    num_factor *= _widen_exact(c_k)
+                    push!(scalar_vals, c_val)
+                else
+                    sym_num = c_k
+                end
+                if k != j
+                    if a_num
+                        num_factor *= (-a_w)^(k - j)
+                        push!(scalar_vals, a_val)
+                    else
+                        a_sym = (-a)^(k - j)
+                        sym_num = sym_num === nothing ? a_sym : sym_num * a_sym
+                    end
+                end
+                if k != 0
+                    if b_num
+                        num_factor = _exact_quotient_wide(num_factor, b_w^k)
+                        push!(scalar_vals, b_val)
+                    else
+                        sym_den = b^k
+                    end
+                end
+                scalar = _narrow_shift_coeff(num_factor, _hw_float_type(scalar_vals...))
+                term = if sym_num === nothing
+                    scalar
+                elseif scalar == 1
+                    sym_num
+                elseif scalar isa Integer && scalar == -1 &&
+                        sym_num isa SymbolicUtils.BasicSymbolic && isdiv(sym_num)
+                    sym_num / -1
+                else
+                    scalar * sym_num
+                end
+                if sym_den !== nothing
+                    term = term / sym_den
+                end
+                sym_acc = sym_acc === nothing ? term : sym_acc + term
             end
-            shifted_coeff = shifted_coeff === nothing ? term : shifted_coeff + term
+        end
+        shifted_coeff = if num_acc === nothing
+            sym_acc
+        else
+            num_narrow = _narrow_shift_coeff(num_acc, _hw_float_type(num_vals...))
+            sym_acc === nothing ? num_narrow : num_narrow + sym_acc
         end
         shifted_coeff === nothing && continue
-        shifted_coeff = _narrow_shift_coeff(shifted_coeff, _hw_float_type(term_vals...))
         simplified = simp(shifted_coeff, x)
         symbolic_iszero(simplified) && continue
         piece = j == 0 ? v * simplified : v * simplified * linear^j
@@ -1408,9 +1457,9 @@ function _monomial_simple(
         _contains_var_memo(args[2], x, var_memo) && return nothing
         exp_deg = _nonneg_degree(args[2])
         exp_deg === nothing && return nothing
-        exp_deg == 0 && return 0
         base_deg = _monomial_simple(args[1], x, var_memo)
         base_deg === nothing && return nothing
+        exp_deg == 0 && return 0
         prod_deg = widemul(base_deg, exp_deg)
         return prod_deg <= typemax(Int) ? Int(prod_deg) : prod_deg
     end
