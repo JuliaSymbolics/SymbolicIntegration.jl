@@ -27,22 +27,28 @@ function is_exact_rational_const(node)
     return c isa Union{Integer, Rational} && !(c isa Bool) && isfinite(c)
 end
 
-function is_algebraic_radical_expr(f, x)
+function is_algebraic_radical_expr(f, x, seen = IdDict{Any, Bool}())::Bool
     f = unwrap_const(f)
     f isa Union{Integer, Rational} && !(f isa Bool) && return isfinite(f)
     isequal(f, x) && return true
     iscall(f) || return false
-    op, args = operation(f), arguments(f)
-    if op in (+, *, /)
-        return all(arg -> is_algebraic_radical_expr(arg, x), args)
-    elseif op === (^) && length(args) == 2
-        p = unwrap_const(args[2])
-        (p isa Integer && !(p isa Bool)) || (p isa Rational && isfinite(p)) || return false
-        return is_algebraic_radical_expr(args[1], x)
-    elseif (op === sqrt || op === cbrt) && length(args) == 1
-        return is_algebraic_radical_expr(args[1], x)
+    return get!(seen, f) do
+        op, args = operation(f), arguments(f)
+        if op in (+, *, /)
+            for arg in args
+                is_algebraic_radical_expr(arg, x, seen) || return false
+            end
+            return true
+        elseif op === (^) && length(args) == 2
+            p = unwrap_const(args[2])
+            (p isa Integer && !(p isa Bool)) || (p isa Rational && isfinite(p)) ||
+                return false
+            return is_algebraic_radical_expr(args[1], x, seen)
+        elseif (op === sqrt || op === cbrt) && length(args) == 1
+            return is_algebraic_radical_expr(args[1], x, seen)
+        end
+        return false
     end
-    return false
 end
 
 function expr_depends_on(f, x, seen = IdDict{Any, Bool}())

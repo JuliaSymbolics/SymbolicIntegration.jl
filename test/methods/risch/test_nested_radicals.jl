@@ -112,4 +112,16 @@
             end
         end
     end
+
+    @testset "Shared radical DAG predicate" begin
+        t = x + sqrt(x)
+        for _ in 1:24
+            t = t + sqrt(t)
+        end
+        ux, ut = Symbolics.unwrap(x), Symbolics.unwrap(t)
+        @test @inferred(SymbolicIntegration.is_algebraic_radical_expr(ut, ux)) isa Bool
+        @test SymbolicIntegration.is_algebraic_radical_expr(ut, ux) === true
+        @test (@elapsed SymbolicIntegration.is_algebraic_radical_expr(ut, ux)) < 1.0
+        @test !SymbolicIntegration.is_algebraic_radical_expr(ut + sin(x), ux)
+    end
 end
