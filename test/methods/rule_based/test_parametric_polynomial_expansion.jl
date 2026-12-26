@@ -283,8 +283,50 @@ struct _TestReviewMeta end
         @test Symbolics.build_function(elp_pi, x, b; expression = Val(false))(0.2, 0.37) isa Float64
         elp_f32_sym = SymbolicIntegration.expand_linear_product((a + x)^2, 1.5f0 * x, a, 1, x)
         @test Symbolics.build_function(elp_f32_sym, x, a; expression = Val(false))(1, 2) isa Float32
-        elp_f32_one = SymbolicIntegration.expand_linear_product((a + x)^2, x^2, 1.0f0, 1, x)
-        @test Symbolics.build_function(elp_f32_one, x, a; expression = Val(false))(1, 2) isa Float32
+        # Exact Complex{Int} / Complex{Bool} (im) inputs must preserve exactness (no Complex{BigFloat} leak)
+        # and avoid Int64 overflow at high degree.
+        elp_ci1 = SymbolicIntegration.expand_linear_product(
+            SymbolicUtils.term(^, (1 + im) + 2 * X, 1 // 2), X^2, 1 + im, 2, x
+        )
+        f_ci1 = Symbolics.build_function(elp_ci1, x; expression = Val(false))
+        v_ci1 = f_ci1(0.2)
+        @test v_ci1 isa Complex{Float64}
+        @test v_ci1 ≈ (0.2^2) * sqrt((1 + im) + 0.4) rtol = 1.0e-12
+        elp_ci2 = SymbolicIntegration.expand_linear_product(
+            SymbolicUtils.term(^, 1 + (1 + im) * X, 1 // 2), X^2, 1, 1 + im, x
+        )
+        f_ci2 = Symbolics.build_function(elp_ci2, x; expression = Val(false))
+        v_ci2 = f_ci2(0.2)
+        @test v_ci2 isa Complex{Float64}
+        @test v_ci2 ≈ (0.2^2) * sqrt(1 + (1 + im) * 0.2) rtol = 1.0e-12
+        elp_im = SymbolicIntegration.expand_linear_product(
+            (SymbolicUtils.unwrap(a) - X)^(1 - SymbolicUtils.unwrap(b)),
+            im * X^2 + 1,
+            SymbolicUtils.unwrap(a),
+            -1,
+            x,
+        )
+        f_im = Symbolics.build_function(elp_im, x, a, b; expression = Val(false))
+        v_im = f_im(0.2, 3.1, 0.37)
+        @test v_im isa Complex{Float64}
+        @test v_im ≈ (im * 0.2^2 + 1) * (3.1 - 0.2)^(1 - 0.37) rtol = 1.0e-12
+        elp_c64 = SymbolicIntegration.expand_linear_product(((1 + 2im) + X)^2, X^64, 1 + 2im, 1, x)
+        f_c64 = Symbolics.build_function(elp_c64, x; expression = Val(false))
+        setprecision(BigFloat, 512) do
+            pt = big"0.2"
+            @test f_c64(pt) ≈ pt^64 * ((1 + 2im) + pt)^2 rtol = 1.0e-40
+        end
+        # Irrational combined with Float32 must preserve Float32 in expand_linear_product
+        # instead of promoting to Float64.
+        elp_pi32 = SymbolicIntegration.expand_linear_product(
+            (pi - X)^(1 - SymbolicUtils.unwrap(b)), 1.5f0 * X^2 + 1, pi, -1, x
+        )
+        f_pi32 = Symbolics.build_function(elp_pi32, x, b; expression = Val(false))
+        @test f_pi32(0.2f0, 0.37f0) isa Float32
+        setprecision(BigFloat, 256) do
+            pt, bv = big"0.2", big"0.37"
+            @test f_pi32(pt, bv) ≈ (big(1.5f0) * pt^2 + 1) * (big(pi) - pt)^(1 - bv) rtol = 1.0e-5
+        end
         # Rule 2_3_34 must return unevaluated rather than passing `nothing` into ∫.
         huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
         r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())

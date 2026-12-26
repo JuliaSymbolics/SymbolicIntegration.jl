@@ -676,10 +676,22 @@ function _shifted_monomial_degree(mon, x)
     return nothing
 end
 
+const _ExactShiftNumber = Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}
+
 function _widen_exact(val)
     v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(val))
-    v isa Integer && !(v isa Bool) && return BigInt(v)
-    v isa Rational && return Rational{BigInt}(BigInt(numerator(v)), BigInt(denominator(v)))
+    if v isa Integer && !(v isa Bool)
+        return BigInt(v)
+    elseif v isa Rational
+        return Rational{BigInt}(BigInt(numerator(v)), BigInt(denominator(v)))
+    elseif v isa Complex{<:Integer}
+        return Complex(BigInt(real(v)), BigInt(imag(v)))
+    elseif v isa Complex{<:Rational}
+        return Complex(
+            Rational{BigInt}(BigInt(numerator(real(v))), BigInt(denominator(real(v)))),
+            Rational{BigInt}(BigInt(numerator(imag(v))), BigInt(denominator(imag(v)))),
+        )
+    end
     return v isa Number ? v : val
 end
 
@@ -702,19 +714,18 @@ end
 function _hw_float_type(vals...)
     any(v -> v isa BigFloat || (v isa Complex && real(v) isa BigFloat), vals) && return nothing
     T = nothing
+    has_irrational = false
     for v in vals
-        vt = if v isa AbstractFloat
-            typeof(v)
+        if v isa AbstractFloat
+            T = T === nothing ? typeof(v) : promote_type(T, typeof(v))
         elseif v isa Irrational
-            Float64
+            has_irrational = true
         elseif v isa Complex && real(v) isa AbstractFloat
-            typeof(real(v))
-        else
-            nothing
+            vt = typeof(real(v))
+            T = T === nothing ? vt : promote_type(T, vt)
         end
-        vt !== nothing && (T = T === nothing ? vt : promote_type(T, vt))
     end
-    return T
+    return T !== nothing ? T : (has_irrational ? Float64 : nothing)
 end
 
 function _narrow_shift_coeff(val, hw_T)
@@ -728,9 +739,15 @@ end
 function _exact_quotient_wide(num, den)
     num_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(num))
     den_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(den))
-    if num_c isa Union{Integer, Rational} && den_c isa Union{Integer, Rational}
+    if num_c isa _ExactShiftNumber && den_c isa _ExactShiftNumber
         q = _widen_exact(num_c) // _widen_exact(den_c)
-        return isone(denominator(q)) ? numerator(q) : q
+        if q isa Rational
+            return isone(denominator(q)) ? numerator(q) : q
+        elseif q isa Complex{<:Rational}
+            return isone(denominator(real(q))) && isone(denominator(imag(q))) ?
+                Complex(numerator(real(q)), numerator(imag(q))) : q
+        end
+        return q
     end
     return num / den
 end
