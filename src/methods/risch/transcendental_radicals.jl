@@ -1227,9 +1227,28 @@ function real_sample_value(expr, x, point)
     end
 end
 
+function has_unsafe_log_radical_denominator(f, x, result)
+    f = radical_unwrap(f)
+    iscall(f) && operation(f) === (/) || return false
+    x = radical_unwrap(x)
+    logx = log(x)
+    return SymbolicUtils.query(arguments(f)[2]) do node
+        iscall(node) && operation(node) === (+) || return false
+        return any(arguments(node)) do term
+            radicand = radical_radicand(term)
+            radicand === nothing && return false
+            slope, offset, affine = Symbolics.linear_expansion(radicand, logx)
+            a, b = as_rational_coeff(slope), as_rational_coeff(offset)
+            affine && a !== nothing && !iszero(a) && b !== nothing || return false
+            return !is_derivative_safe_substitution(result, f, radicand, radicand, x)
+        end
+    end
+end
+
 function candidate_matches_integrand(f, x, F)
     F === nothing && return false
     contains_int(F) && return false
+    has_unsafe_log_radical_denominator(f, x, F) && return false
     derivative = try
         Symbolics.expand_derivatives(Symbolics.derivative(Symbolics.wrap(F), Symbolics.wrap(x)))
     catch

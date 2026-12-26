@@ -532,6 +532,8 @@ must match, and a mismatch leaves the integral unevaluated.
 The Risch method, following Bronstein's book, does not handle:
 
 - **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
+  outside the supported substitution cases. A denominator with a logarithmic radical can leave the
+  integral unevaluated if a candidate derivative introduces a singularity at a real radicand zero.
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 - **Two-argument `atan(u, v)`**: Supported when `v` is exactly one (`1` or
