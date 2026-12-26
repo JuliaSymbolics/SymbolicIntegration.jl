@@ -81,10 +81,16 @@ file_rules = [
         :(((~!c) + (~!d) * (~x))^(~!m) / ((~a) + (~!b) * ((~F)^((~!g) * ((~!e) + (~!f) * (~x))))^(~!n))) => :(
             !contains_var((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~n), (~x)) &&
                 igt((~m), 0) ?
-                @something(
-                    removable_euler_quotient((~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x); weighted = false),
-                    ((~c) + (~d) * (~x))^((~m) + 1) ⨸ ((~a) * (~d) * ((~m) + 1)) - (~b) ⨸ (~a) * ∫(((~c) + (~d) * (~x))^(~m) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ ((~a) + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n)), (~x))
-                ) : nothing
+                let
+                    generic = () -> ((~c) + (~d) * (~x))^((~m) + 1) ⨸ ((~a) * (~d) * ((~m) + 1)) - (~b) ⨸ (~a) * ∫(((~c) + (~d) * (~x))^(~m) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n) ⨸ ((~a) + (~b) * ((~F)^((~g) * ((~e) + (~f) * (~x))))^(~n)), (~x))
+                    @something(
+                        removable_euler_quotient(
+                            (~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x);
+                            weighted = false, fallback = generic
+                        ),
+                        generic()
+                    )
+            end : nothing
         ),
     )
 
