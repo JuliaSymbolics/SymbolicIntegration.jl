@@ -181,7 +181,7 @@ const DIFFICULT_BASELINE = NTuple{2, Int}[
     (0, 2),  # 157  1 / sqrt(x + x^2)
     (0, 2),  # 158  sqrt(2 - x - (x^2)) / (x^2)
     (0, 2),  # 159  log(t) / (1 + t)
-    (0, 2),  # 160  log(exp(cos(x)))
+    (0, 0),  # 160  log(exp(cos(x)))
     (0, 2),  # 161  exp(t) / t
     (0, 2),  # 162  exp(a*t) / t
     (0, 2),  # 163  exp(t) / (t^2)
