@@ -1073,8 +1073,7 @@ function _quadratic_exp_quotient_integrand_impl(
         return -(lin / denom) * lin / expm
     end
     RW = typeof(u_primal)
-    sq = lin^2
-    q = sq / denom
+    q = (lin / denom) * lin
     eu = exp(exp_arg)
     q_abs = abs(_euler_primal(q))
     eu_abs = abs(_euler_primal(eu))

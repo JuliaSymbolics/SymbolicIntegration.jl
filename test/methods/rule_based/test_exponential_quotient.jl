@@ -806,6 +806,16 @@ end
         @test SymbolicIntegration.quadratic_exp_quotient_integrand(
             700.0, false, ℯ, -1.0e-200, 1.0e-200, 1.0e150, 0.0, 0.0, 1.0, 1.0
         ) ≈ ref_sq_ov rtol = 1.0e-12
+        # Subnormal lin^2 must not corrupt matched tiny-scale exponential branches.
+        for sc in (1.0e-158, 1.0e-160, 1.0e-161, 2.0e-162, 1.58e-162), (wv, xv) in ((false, 1.0), (true, -1.0))
+            ref_sub = setprecision(
+                () -> Float64((wv ? -1 : 1) * big(sc) * exp(-big(1)) / (-expm1(-big(1)))),
+                BigFloat, 256,
+            )
+            @test SymbolicIntegration.quadratic_exp_quotient_integrand(
+                xv, wv, ℯ, -sc, sc, 0.0, sc, 0.0, 1.0, 1.0
+            ) ≈ ref_sub rtol = 1.0e-12
+        end
         # No method collision with Risch's quadratic_euler_primitive.
         @test !hasmethod(
             SymbolicIntegration.quadratic_euler_primitive,
