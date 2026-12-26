@@ -378,7 +378,9 @@ end
 Match a symbolic quotient `n / d` against a binary product pattern `slot_rule * other_rule`
 by assigning `other_rule` to one numerator factor or reciprocal denominator factor and
 binding the remaining quotient to `slot_rule`. When `:x` is bound in `matches`, the
-remaining quotient must be free of that integration variable.
+remaining quotient must be free of that integration variable; when that variable is real-typed
+(`symtype(x) <: Real`), remainders whose `symtype` is not `<: Real` are declined so downstream
+real-typed rules do not receive abstract `Number` or complex coefficients.
 """
 function _match_quotient_as_product(
         n::SymsType, d::SymsType, slot_rule::Expr, other_rule, matches::MatchDict;
@@ -405,6 +407,7 @@ function _match_quotient_as_product(
             m1 === FAIL_DICT && continue
             rem = _symbolic_quotient(_product_excluding(n_factors, i), d)
             has_x && contains_var(rem, x_var) && continue
+            has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
             m2 = end_of_tree(slot_rule.args[2], rem, m1)
             m2 === FAIL_DICT && continue
             already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
@@ -423,6 +426,7 @@ function _match_quotient_as_product(
         m1 === FAIL_DICT && continue
         rem = _symbolic_quotient(symbolic_isone(n) ? nothing : n, _product_excluding(d_factors, i))
         has_x && contains_var(rem, x_var) && continue
+        has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
         m2 = end_of_tree(slot_rule.args[2], rem, m1)
         m2 === FAIL_DICT && continue
         already = tried !== nothing && any(m -> match_isequal(m2, m), tried)

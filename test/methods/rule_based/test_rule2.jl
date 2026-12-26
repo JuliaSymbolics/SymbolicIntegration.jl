@@ -220,6 +220,13 @@ end
     @test eq(SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(SymbolicUtils.Const{SymbolicUtils.SymReal}(~n)), b / (a * x^2), x), -2)
     @test SymbolicIntegration.rule3(:((~u) * ((~a) + (~!b) * (~x)^(~!n))^(~p)) => :(~u), (atan(x) * x^2) / (1 + x^2), x) === nothing
 
+    @variables vx_n vb_n vk_n
+    @variables nvar::Number
+    num_rem_expr = Symbolics.unwrap((vb_n * exp(vk_n * vx_n)) / Symbolics.Num(nvar))
+    @test SymbolicIntegration.rule3(:((~!b) * (~F)^((~!k) * (~x))) => :(~b), num_rem_expr, Symbolics.unwrap(vx_n)) === nothing
+    num_den_expr = Symbolics.unwrap(vb_n / (Symbolics.Num(nvar) * vx_n^2))
+    @test SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(~b), num_den_expr, Symbolics.unwrap(vx_n)) === nothing
+
     @variables sx sa sb sk
     h = 1.0e-6
     cases = (
