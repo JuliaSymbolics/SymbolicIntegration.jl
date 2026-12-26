@@ -253,6 +253,38 @@ struct _TestReviewMeta end
             f_t = Symbolics.build_function(res_t, ev_vars...; expression = Val(false))
             @test f_t(ev_args...) isa expected_T
         end
+        # Standalone Float64/Float32 polynomial coefficients must neither throw TypeError
+        # against symbolic linear factors nor leak BigFloat with numeric linear factors.
+        for (expr, ev_vars, ev_args, expected_T, rtol_d) in (
+                ((1.5 * x^2 + 1) * (a - x)^(1 - b), [x, a, b], (0.2, 3.1, 0.37), Float64, 1.0e-12),
+                ((1.5f0 * x^2 + 1) * (a - x)^(1 - b), [x, a, b], (0.2f0, 3.1f0, 0.37f0), Float32, 1.0e-5),
+                ((2.5 * x + 1) * (a - x)^(1 - b), [x, a, b], (0.2, 3.1, 0.37), Float64, 1.0e-12),
+                ((x^2 + 1.5 * x) * (1.5 + 2.5 * x)^(1 // 2), [x], (0.2,), Float64, 1.0e-12),
+                ((x^2 + 1.5f0 * x) * (1.5f0 + 2.5f0 * x)^(1 // 2), [x], (0.2f0,), Float32, 1.0e-5),
+                ((1.5 * x^2 + 1) * (1 + 2 * x)^(1 // 2), [x], (0.2,), Float64, 1.0e-12),
+                ((1.5f0 * x^2 + 1) * (1 + 2 * x)^(1 // 2), [x], (0.2f0,), Float32, 1.0e-5),
+                ((1.5 * x^2 + c * x) * (1.5 + 2.5 * x)^(1 // 2), [x, c], (0.2, 1.7), Float64, 1.0e-12),
+            )
+            res_f = integrate(expr, x, RuleBasedMethod())
+            @test !SymbolicIntegration.contains_int(res_f)
+            f_f = Symbolics.build_function(res_f, ev_vars...; expression = Val(false))
+            f_e = Symbolics.build_function(expr, ev_vars...; expression = Val(false))
+            @test f_f(ev_args...) isa expected_T
+            setprecision(BigFloat, 256) do
+                bargs = map(v -> big(Float64(v)), ev_args)
+                pt, rest, h = bargs[1], bargs[2:end], big"1e-20"
+                @test (f_f(pt + h, rest...) - f_f(pt - h, rest...)) / (2h) ≈ f_e(pt, rest...) rtol = rtol_d
+            end
+        end
+        # Direct expand_linear_product checks for wrapped Num floats, Irrational, and 1.0f0 factor.
+        elp_num = SymbolicIntegration.expand_linear_product((1.5 + 2.5x)^(1 // 2), x^2, Num(1.5), Num(2.5), x)
+        @test Symbolics.build_function(elp_num, x; expression = Val(false))(0.2) isa Float64
+        elp_pi = SymbolicIntegration.expand_linear_product((pi - x)^(1 - b), x^2, pi, -1, x)
+        @test Symbolics.build_function(elp_pi, x, b; expression = Val(false))(0.2, 0.37) isa Float64
+        elp_f32_sym = SymbolicIntegration.expand_linear_product((a + x)^2, 1.5f0 * x, a, 1, x)
+        @test Symbolics.build_function(elp_f32_sym, x, a; expression = Val(false))(1, 2) isa Float32
+        elp_f32_one = SymbolicIntegration.expand_linear_product((a + x)^2, x^2, 1.0f0, 1, x)
+        @test Symbolics.build_function(elp_f32_one, x, a; expression = Val(false))(1, 2) isa Float32
         # Rule 2_3_34 must return unevaluated rather than passing `nothing` into ∫.
         huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
         r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())

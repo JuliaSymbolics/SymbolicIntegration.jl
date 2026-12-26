@@ -680,9 +680,10 @@ function _widen_exact(val)
     v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(val))
     v isa Integer && !(v isa Bool) && return BigInt(v)
     v isa Rational && return Rational{BigInt}(BigInt(numerator(v)), BigInt(denominator(v)))
-    return val
+    return v isa Number ? v : val
 end
 
+# Keep Int32 headroom so downstream integer arithmetic in rules avoids Int64 overflow.
 function _narrow_exact(val)
     if val isa BigInt
         return typemin(Int32) < val <= typemax(Int32) ? Int(val) : val
@@ -692,24 +693,34 @@ function _narrow_exact(val)
             return Rational{Int}(Int(n), Int(d))
         end
         return val
+    elseif val isa Complex
+        return Complex(_narrow_exact(real(val)), _narrow_exact(imag(val)))
     end
     return val
 end
 
 function _hw_float_type(vals...)
-    any(v -> v isa BigFloat, vals) && return nothing
+    any(v -> v isa BigFloat || (v isa Complex && real(v) isa BigFloat), vals) && return nothing
     T = nothing
     for v in vals
-        if v isa AbstractFloat
-            T = T === nothing ? typeof(v) : promote_type(T, typeof(v))
+        vt = if v isa AbstractFloat
+            typeof(v)
+        elseif v isa Irrational
+            Float64
+        elseif v isa Complex && real(v) isa AbstractFloat
+            typeof(real(v))
+        else
+            nothing
         end
+        vt !== nothing && (T = T === nothing ? vt : promote_type(T, vt))
     end
     return T
 end
 
 function _narrow_shift_coeff(val, hw_T)
-    if hw_T !== nothing && val isa BigFloat
-        return convert(hw_T, val)
+    if hw_T !== nothing
+        val isa BigFloat && return convert(hw_T, val)
+        val isa Complex{BigFloat} && return Complex{hw_T}(convert(hw_T, real(val)), convert(hw_T, imag(val)))
     end
     return _narrow_exact(val)
 end
@@ -754,8 +765,8 @@ function expand_linear_product(v, u, a, b, x)
     b_val = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(b))
     a_num = a_val isa Number
     b_num = b_val isa Number
-    a_w = _widen_exact(a)
-    b_w = _widen_exact(b)
+    a_w = a_num ? _widen_exact(a_val) : nothing
+    b_w = b_num ? _widen_exact(b_val) : nothing
     linear = a + b * x
     result = nothing
     for j in 0:N
@@ -770,7 +781,7 @@ function expand_linear_product(v, u, a, b, x)
             if a_num && b_num && c_num
                 a_pow = k == j ? big(1) : (-a_w)^(k - j)
                 b_pow = k == 0 ? big(1) : b_w^k
-                term = _exact_quotient_wide(_widen_exact(c_k) * binom_c * a_pow, b_pow)
+                term = _exact_quotient_wide(_widen_exact(c_val) * binom_c * a_pow, b_pow)
                 num_acc = num_acc === nothing ? term : num_acc + term
                 push!(num_vals, a_val, b_val, c_val)
             else
@@ -780,7 +791,7 @@ function expand_linear_product(v, u, a, b, x)
                 sym_den = nothing
                 scalar_vals = Any[]
                 if c_num
-                    num_factor *= _widen_exact(c_k)
+                    num_factor *= _widen_exact(c_val)
                     push!(scalar_vals, c_val)
                 else
                     sym_num = c_k
@@ -805,7 +816,7 @@ function expand_linear_product(v, u, a, b, x)
                 scalar = _narrow_shift_coeff(num_factor, _hw_float_type(scalar_vals...))
                 term = if sym_num === nothing
                     scalar
-                elseif scalar == 1
+                elseif scalar isa Integer && scalar == 1
                     sym_num
                 elseif scalar isa Integer && scalar == -1 &&
                         sym_num isa SymbolicUtils.BasicSymbolic && isdiv(sym_num)
