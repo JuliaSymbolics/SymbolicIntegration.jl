@@ -60,7 +60,7 @@ end
 
     numeric_roots(T) = Rewriters.Postwalk() do expr
         iscall(expr) && isequal(operation(expr), SymbolicIntegration.Root) || return nothing
-        root = unwrap_const(only(arguments(expr)))
+        root = unwrap_const(only(arguments(expr))).value
         return T === Float64 ? Float64(root) : BigFloat(Nemo.ArbField(precision(BigFloat))(root))
     end
 
