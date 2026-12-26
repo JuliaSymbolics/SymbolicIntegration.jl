@@ -1,2 +1,3 @@
 [default.extend-words]
 numer = "numer"
+Celles = "Celles"  # OpenSymbolicRules author, in a copied license

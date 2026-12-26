@@ -435,6 +435,7 @@ function pretty_print_rule(rule, identifier)
     return s
 end
 function pretty_print_rule(identifier::String)
-    rule = RULES[findfirst(x -> x == identifier, IDENTIFIERS)]
+    rules, identifiers = RULE_TABLE[]
+    rule = rules[findfirst(x -> x == identifier, identifiers)]
     return pretty_print_rule(rule, identifier)
 end

@@ -47,6 +47,7 @@ module SymbolicIntegration
     using Symbolics: Symbolics, @register_derivative, @register_symbolic, @variables, Num
     using PrecompileTools: @compile_workload, @setup_workload
     using TermInterface: maketerm, metadata
+    using JSON: JSON
 
     # Include Risch method algorithm components
     include("methods/risch/general.jl")
@@ -69,6 +70,7 @@ module SymbolicIntegration
     include("methods/rule_based/rules_loader.jl")
     include("methods/rule_based/rule2.jl")
     include("methods/rule_based/one_var_predicates.jl")
+    include("methods/rule_based/osr.jl")
 
     # Add method dispatch system
     include("methods.jl")
@@ -93,7 +95,7 @@ module SymbolicIntegration
     end
 
     # Export method interface and integrate function
-    export AbstractIntegrationMethod, RischIntegrateMethod, RischMethod, RuleBasedMethod, integrate,
-        reload_rules
+    export AbstractIntegrationMethod, OSRRuleMethod, RischIntegrateMethod, RischMethod, RuleBasedMethod,
+        integrate, reload_rules
 
 end # module

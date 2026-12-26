@@ -121,6 +121,48 @@ struct RuleBasedMethod <: AbstractIntegrationMethod
 end
 
 """
+    OSRRuleMethod(; rules_dir=ENV["SYMBOLICINTEGRATION_OSR_DIR"], verbose=false)
+
+Integrate with RUBI's rules as published by
+[OpenSymbolicRules/Integration](https://github.com/OpenSymbolicRules/Integration)
+(MIT license), loaded from their JSON files into the rule engine of
+[`RuleBasedMethod`](@ref) in place of the package's own rule files. The rules are read
+from a local checkout of that repository, once per session (see
+[`load_osr_rules`](@ref)). The automatic method selection never uses this method.
+
+The method installs its rules in the rule engine's global rule table for the length
+of the call, so it must not run at the same time as another rule-based integration
+in a different task or thread.
+
+# Keyword Arguments
+
+- `rules_dir::AbstractString`: The OpenSymbolicRules Integration checkout. Defaults to
+  `ENV["SYMBOLICINTEGRATION_OSR_DIR"]`.
+- `verbose::Bool=false`: Print each rule application while integrating.
+
+# Fields
+
+- `rules_dir::String`: Value of `rules_dir`.
+- `verbose::Bool`: Value of `verbose`.
+
+# Examples
+
+```julia
+using SymbolicIntegration, Symbolics
+@variables x a b
+integrate((a + b * x)^3, x, OSRRuleMethod(rules_dir = "path/to/Integration"))
+```
+"""
+struct OSRRuleMethod <: AbstractIntegrationMethod
+    rules_dir::String
+    verbose::Bool
+
+    function OSRRuleMethod(; rules_dir::AbstractString = get(ENV, "SYMBOLICINTEGRATION_OSR_DIR", ""), verbose::Bool = false)
+        return new(String(rules_dir), verbose)
+    end
+end
+
+"""
     RischIntegrateMethod(; catch_errors=true)
 
 Integrate with [RischIntegrate.jl](https://github.com/jverzani/RischIntegrate.jl)
@@ -343,6 +385,38 @@ integrate(1 / sqrt(1 + x), x, method)
 """
 function integrate(f::Symbolics.Num, x::Symbolics.Num, method::RuleBasedMethod; kwargs...)
     result = integrate_rule_based(f.val, x.val; verbose = method.verbose, use_gamma = method.use_gamma, kwargs...)
+    return wrap_scalar_result(result)
+end
+
+"""
+    integrate(f, x, method::OSRRuleMethod; kwargs...)
+
+Compute the symbolic antiderivative of `f` with respect to `x` with the
+OpenSymbolicRules rules of `method.rules_dir`; see [`OSRRuleMethod`](@ref).
+
+# Arguments
+
+- `f::Symbolics.Num`: Symbolic integrand.
+- `x::Symbolics.Num`: Symbolic integration variable.
+- `method::OSRRuleMethod`: Rule source and options.
+
+# Keyword Arguments
+
+- `kwargs...`: Additional backend options forwarded to the rule engine.
+
+# Returns
+
+A symbolic antiderivative or an unevaluated integral.
+"""
+function integrate(f::Symbolics.Num, x::Symbolics.Num, method::OSRRuleMethod; kwargs...)
+    rs = osr_rules(method.rules_dir)
+    previous = RULE_TABLE[]
+    RULE_TABLE[] = (rs.rules, rs.identifiers)
+    result = try
+        integrate_rule_based(f.val, x.val; verbose = method.verbose, kwargs...)
+    finally
+        RULE_TABLE[] = previous
+    end
     return wrap_scalar_result(result)
 end
 

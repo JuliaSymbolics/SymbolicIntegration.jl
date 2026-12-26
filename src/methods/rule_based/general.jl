@@ -829,6 +829,10 @@ coshintegral(x::Any) = println("hyperbolic cosine integral Chi(z) function (http
 const RULES = Pair{Expr, Expr}[]
 const IDENTIFIERS = String[]
 
+# the rules and identifiers `apply_rule` tries: RULES and IDENTIFIERS, or the OSR rules
+# while an `OSRRuleMethod` integration runs
+const RULE_TABLE = Ref{Tuple{Vector{Pair{Expr, Expr}}, Vector{String}}}((RULES, IDENTIFIERS))
+
 # to use or not the gamma function in integration results
 USE_GAMMA = false # TODO make it work with revise and not just with reloading rules
 
