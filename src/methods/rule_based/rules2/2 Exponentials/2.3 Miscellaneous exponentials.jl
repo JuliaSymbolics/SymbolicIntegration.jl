@@ -353,7 +353,9 @@ file_rules = [
         :((~u) * (~F)^((~!a) + (~!b) * ((~!c) + (~!d) * (~x))^(~n))) => :(
             !contains_var((~F), (~a), (~b), (~c), (~d), (~n), (~x)) &&
                 poly((~u), (~x)) ?
-                ∫(expand_linear_product((~F)^((~a) + (~b) * ((~c) + (~d) * (~x))^(~n)), (~u), (~c), (~d), (~x)), (~x)) : nothing
+                let expanded = expand_linear_product((~F)^((~a) + (~b) * ((~c) + (~d) * (~x))^(~n)), (~u), (~c), (~d), (~x))
+                    expanded !== nothing ? ∫(expanded, (~x)) : nothing
+            end : nothing
         ),
     )
 

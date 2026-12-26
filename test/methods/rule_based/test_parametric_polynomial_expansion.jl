@@ -3,6 +3,8 @@ using SymbolicIntegration
 using Symbolics
 using SymbolicUtils
 
+struct _TestReviewMeta end
+
 @testset "Polynomials with parametric coefficients times a linear power" begin
     @variables x a b c d e
     vars = [x, a, b, c, d, e]
@@ -48,32 +50,68 @@ using SymbolicUtils
     end
 
     # Symbolic denominators and symbolic linear x-coefficients must never return a wrong closed form
+    function split_integral(expr)
+        u = Symbolics.unwrap(expr)
+        closed = Num(0)
+        rem = Num(0)
+        function walk(node, scale)
+            n = Symbolics.unwrap(node)
+            if SymbolicUtils.iscall(n) && SymbolicUtils.operation(n) === SymbolicIntegration.∫
+                rem += scale * Num(SymbolicUtils.arguments(n)[1])
+            elseif SymbolicUtils.iscall(n) && SymbolicUtils.operation(n) === (+)
+                for arg in SymbolicUtils.arguments(n)
+                    walk(arg, scale)
+                end
+            elseif SymbolicUtils.iscall(n) && SymbolicUtils.operation(n) === (*)
+                args = SymbolicUtils.arguments(n)
+                int_idx = findfirst(
+                    arg -> SymbolicUtils.iscall(arg) &&
+                        SymbolicUtils.operation(arg) === SymbolicIntegration.∫,
+                    args,
+                )
+                if int_idx !== nothing
+                    factor = prod(
+                        (Num(args[i]) for i in eachindex(args) if i != int_idx);
+                        init = Num(1),
+                    )
+                    walk(args[int_idx], scale * factor)
+                else
+                    closed += scale * Num(n)
+                end
+            else
+                closed += scale * Num(n)
+            end
+        end
+        walk(u, Num(1))
+        return closed, rem
+    end
+
     regression_cases = (
-        (x^2 / b + 1) * (a - x)^(1 - c),
-        (x^2 / (c + d) + 1) * (a - x)^(1 - b),
-        (x^2 / b + 1) / (a - x)^c,
-        (x^2 / b + x) * (a - x)^(1 - c),
-        (a * x^2 / b + c) * (d - x)^(1 - e),
-        (x^2 + 1) * (a + c * x)^(1 - b),
-        (x^2 + 1) / (a + c * x)^b,
-        (d + e * x)^2 * (a + c * x)^(1 - b),
-        (x^2 + d^2) * (a + c * x)^(1 - b),
-        x^2 * (a + c * x)^(1 - b),
-        x^2 / (a + c * x)^b,
+        ((x^2 / b + 1) * (a - x)^(1 - c), points),
+        ((x^2 / (c + d) + 1) * (a - x)^(1 - b), points),
+        ((x^2 / b + 1) / (a - x)^c, points),
+        ((x^2 / b + x) * (a - x)^(1 - c), points),
+        # Keep x < d = 0.6 so (d - x)^(1 - e) is real.
+        ((a * x^2 / b + c) * (d - x)^(1 - e), (big"0.2", big"0.35", big"0.5")),
+        ((x^2 + 1) * (a + c * x)^(1 - b), points),
+        ((x^2 + 1) / (a + c * x)^b, points),
+        ((d + e * x)^2 * (a + c * x)^(1 - b), points),
+        ((x^2 + d^2) * (a + c * x)^(1 - b), points),
+        (x^2 * (a + c * x)^(1 - b), points),
+        (x^2 / (a + c * x)^b, points),
     )
-    @testset "no wrong form: $f" for f in regression_cases
+    @testset "no wrong form: $f" for (f, case_points) in regression_cases
         integrand = compile(f)
         h = big"1.0e-25"
         for method_args in ((), (RuleBasedMethod(),))
             res = integrate(f, x, method_args...)
-            if SymbolicIntegration.contains_int(res)
-                @test SymbolicIntegration.contains_int(res)
-            else
-                F = compile(res)
-                for point in points
-                    slope = (F(point + h, params...) - F(point - h, params...)) / (2h)
-                    @test slope ≈ integrand(point, params...) rtol = 1.0e-25
-                end
+            closed, rem = split_integral(res)
+            F = compile(closed)
+            R = compile(rem)
+            for point in case_points
+                slope = (F(point + h, params...) - F(point - h, params...)) / (2h) +
+                    R(point, params...)
+                @test slope ≈ integrand(point, params...) rtol = 1.0e-25
             end
         end
     end
@@ -145,22 +183,82 @@ using SymbolicUtils
         end
     end
 
-    # Shared-DAG products must not cause exponential recursion in monomial
+    # Exact binomial-shift arithmetic must not overflow machine Int64 / Rational{Int64}
+    @testset "expand_linear_product overflow safety" begin
+        overflow_cases = (
+            (x^64, 1, 2, (1 + 2x)^(1 // 2), big"0.2"),
+            (x^25, 3, 6, (3 + 6x)^(1 // 2), big"0.2"),
+            (x^10, 10, 100, (10 + 100x)^(1 // 2), big"0.2"),
+            (x^4, 10^5, 10^5, (10^5 + 10^5 * x)^(1 // 2), big"0.2"),
+            ((1 + 1000x)^5, 1000, 1000, (1000 + 1000x)^(1 // 2), big"0.2"),
+            (x^3, 10^7, 1, (10^7 + x)^(1 // 2), big"0.2"),
+            (x^2, typemin(Int), 1, (big(typemin(Int)) + x)^2, big"0.2"),
+            (x^63, 1, 2, (1 + 2x)^0.5, big"0.2"),
+        )
+        for (u_case, a_case, b_case, v_case, pt) in overflow_cases
+            res = SymbolicIntegration.expand_linear_product(v_case, u_case, a_case, b_case, x)
+            @test res !== nothing
+            f_res = Symbolics.build_function(res, x; expression = Val(false))
+            f_ref = Symbolics.build_function(u_case * v_case, x; expression = Val(false))
+            setprecision(BigFloat, 512) do
+                @test f_res(pt) ≈ f_ref(pt) rtol = 1.0e-40
+            end
+        end
+        # End-to-end integration on previously overflowing/wrapping inputs
+        res64 = integrate(x^64 * (1 + 2x)^(1 // 2), x, RuleBasedMethod())
+        @test !SymbolicIntegration.contains_int(res64)
+        f64 = Symbolics.build_function(res64, x; expression = Val(false))
+        setprecision(BigFloat, 512) do
+            pt, h = big"0.2", big"1e-40"
+            @test (f64(pt + h) - f64(pt - h)) / (2h) ≈ pt^64 * sqrt(1 + 2pt) rtol = 1.0e-20
+        end
+    end
+
+    # Wide integral float exponents must not throw InexactError in _nonneg_degree
+    @testset "wide integral float exponents and guarded callers" begin
+        for val in (2.0^63, 1.0e20, 1.0e100, 1.0f20, SymbolicUtils.Const{SymbolicUtils.SymReal}(1.0e20))
+            @test SymbolicIntegration._nonneg_degree(val) == BigInt(SymbolicUtils.unwrap_const(val))
+        end
+        @test SymbolicIntegration.monomial(SymbolicUtils.term(^, X, 1.0e20), X) == BigInt(1.0e20)
+        @test SymbolicIntegration.poly_degree(SymbolicUtils.term(^, X, 1.0e20), X) == BigInt(1.0e20)
+        @test SymbolicIntegration.poly(SymbolicUtils.term(^, X, 1.0e20), X)
+        @test SymbolicIntegration.poly_quotient(x^2 + 1, 1 + x^1.0e20, x) == 0
+        @test isequal(
+            SymbolicIntegration.poly_remainder(x^2 + 1, 1 + x^1.0e20, x),
+            Symbolics.unwrap(x^2 + 1),
+        )
+        # Rule 2_3_34 must return unevaluated rather than passing `nothing` into ∫.
+        huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
+        r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())
+        @test SymbolicIntegration.contains_int(r_2334)
+    end
+
+    # Shared-DAG products and denominators must not blow up, and metadata-bearing vars must match via isequal
+    X_meta = SymbolicUtils.unwrap(Symbolics.setmetadata(x, _TestReviewMeta, 123))
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, X_meta), X) === nothing
+    @test SymbolicIntegration.poly_degree(SymbolicUtils.term(/, 1, X_meta), X) === nothing
+    @test !SymbolicIntegration.poly(SymbolicUtils.term(/, 1, X_meta), X)
+    @test SymbolicIntegration.poly_degree(SymbolicUtils.term(/, X, 0), X) === nothing
+    @test SymbolicIntegration.monomial(SymbolicUtils.term(/, X, 0), X) === nothing
+
     dag_x = SymbolicUtils.unwrap(x^2 * x^-2)
     dag_free = SymbolicUtils.unwrap(a)
-    for _ in 1:20
+    for _ in 1:22
         dag_x = SymbolicUtils.term(*, dag_x, dag_x)
         dag_free = SymbolicUtils.term(*, dag_free, dag_free)
     end
     free_times_x2 = SymbolicUtils.term(*, dag_free, SymbolicUtils.unwrap(x^2))
     dag_free_x_sq = SymbolicUtils.term(^, SymbolicUtils.term(*, dag_free, X), 2)
+    x_over_dag_free = SymbolicUtils.term(/, X, dag_free)
     SymbolicIntegration.monomial(Symbolics.unwrap(a * x^2), X)
+    SymbolicIntegration.poly_degree(Symbolics.unwrap(x / a), X)
     t_dag_x = @elapsed begin
         @test SymbolicIntegration.monomial(dag_x, X) === nothing
     end
     t_dag_free = @elapsed begin
         @test SymbolicIntegration.monomial(free_times_x2, X) == 2
         @test SymbolicIntegration.monomial(dag_free_x_sq, X) == 2
+        @test SymbolicIntegration.poly_degree(x_over_dag_free, X) == 1
     end
     @test t_dag_x < 0.5
     @test t_dag_free < 0.5

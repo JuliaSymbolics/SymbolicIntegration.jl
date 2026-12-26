@@ -676,11 +676,32 @@ function _shifted_monomial_degree(mon, x)
     return nothing
 end
 
-function _exact_quotient(num, den)
-    num_c = SymbolicUtils.unwrap_const(num)
-    den_c = SymbolicUtils.unwrap_const(den)
+function _widen_exact(val)
+    v = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(val))
+    v isa Integer && !(v isa Bool) && return BigInt(v)
+    v isa Rational && return Rational{BigInt}(BigInt(numerator(v)), BigInt(denominator(v)))
+    return val
+end
+
+function _narrow_exact(val)
+    if val isa BigInt
+        return typemin(Int32) < val <= typemax(Int32) ? Int(val) : val
+    elseif val isa Rational{BigInt}
+        n, d = numerator(val), denominator(val)
+        if typemin(Int32) < n <= typemax(Int32) && typemin(Int32) < d <= typemax(Int32)
+            return Rational{Int}(Int(n), Int(d))
+        end
+        return val
+    end
+    return val
+end
+
+function _exact_quotient_wide(num, den)
+    num_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(num))
+    den_c = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(den))
     if num_c isa Union{Integer, Rational} && den_c isa Union{Integer, Rational}
-        return num_c ⨸ den_c
+        q = _widen_exact(num_c) // _widen_exact(den_c)
+        return isone(denominator(q)) ? numerator(q) : q
     end
     return num / den
 end
@@ -711,19 +732,23 @@ function expand_linear_product(v, u, a, b, x)
     end
     isempty(deg_coeffs) && return zero(v)
 
+    a_w = _widen_exact(a)
+    b_w = _widen_exact(b)
     linear = a + b * x
     result = nothing
     for j in 0:N
         shifted_coeff = nothing
         for (k, c_k) in deg_coeffs
             k < j && continue
-            binom_c = k <= 60 ? binomial(k, j) : binomial(big(k), j)
-            a_pow = k == j ? 1 : (-a)^(k - j)
-            b_pow = k == 0 ? 1 : b^k
-            term = _exact_quotient(c_k * binom_c * a_pow, b_pow)
+            c_w = _widen_exact(c_k)
+            binom_c = binomial(big(k), j)
+            a_pow = k == j ? big(1) : (-a_w)^(k - j)
+            b_pow = k == 0 ? big(1) : b_w^k
+            term = _exact_quotient_wide(c_w * binom_c * a_pow, b_pow)
             shifted_coeff = shifted_coeff === nothing ? term : shifted_coeff + term
         end
         shifted_coeff === nothing && continue
+        shifted_coeff = _narrow_exact(shifted_coeff)
         simplified = simp(shifted_coeff, x)
         symbolic_iszero(simplified) && continue
         piece = j == 0 ? v * simplified : v * simplified * linear^j
@@ -1320,7 +1345,8 @@ function _nonneg_degree(degree)
         value >= 0 || return nothing
         return value <= typemax(Int) ? Int(value) : value
     elseif value isa Real && isfinite(value) && value >= 0 && isinteger(value)
-        return value <= typemax(Int) ? Int(value) : Integer(value)
+        return value <= typemax(Int) ? Int(value) :
+            (value isa AbstractFloat ? BigInt(value) : Integer(value))
     end
     return nothing
 end
@@ -1335,7 +1361,8 @@ function _monomial_simple(
     isequal(u, x) && return 1
     if isdiv(u)
         args = SymbolicUtils.arguments(u)
-        return !_contains_var_memo(args[2], x, var_memo) ? _monomial_simple(args[1], x, var_memo) : nothing
+        return !symbolic_iszero(args[2]) && !_contains_var_memo(args[2], x, var_memo) ?
+            _monomial_simple(args[1], x, var_memo) : nothing
     elseif isprod(u)
         x_factor = nothing
         for factor in SymbolicUtils.arguments(u)
@@ -1359,16 +1386,18 @@ function _monomial_simple(
     return nothing
 end
 
-# If u is a monomial in x (either b*x^m or (b*x)^m with integer m >= 0), monomial(u,x) returns m; else nothing.
-monomial(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
-monomial(u::Symbolics.Num, x::Symbolics.Num) = monomial(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
-function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
+_monomial(u::Number, x, var_memo::IdDict{Any, Bool}, simple_x::Bool) = 0
+function _monomial(
+        u::SymbolicUtils.BasicSymbolic,
+        x::SymbolicUtils.BasicSymbolic,
+        var_memo::IdDict{Any, Bool},
+        simple_x::Bool,
+    )
     # if u is a constant or a variable, it is a monomial
     !(s(u)) && return true
     !SymbolicUtils.iscall(u) && !eq(u, x) && return 0 # symbolic variables
-    var_memo = IdDict{Any, Bool}()
     # `contains_var` cannot decide dependence on a compound arithmetic form such as x^2
-    if _is_simple_poly_var(x)
+    if simple_x
         return _monomial_simple(u, x, var_memo)
     end
     f(p) = !_contains_var_memo(p, x, var_memo)
@@ -1380,15 +1409,24 @@ function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic
     return nothing
 end
 
-# If u is a polynomial in x of degree n >= 0, poly_degree(u,x) returns n, else nothing
-poly_degree(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
-poly_degree(u::Symbolics.Num, x::Symbolics.Num) = poly_degree(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
-function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
-    u = expand(u)
-    if _is_simple_poly_var(x) && isdiv(u)
+# If u is a monomial in x (either b*x^m or (b*x)^m with integer m >= 0), monomial(u,x) returns m; else nothing.
+monomial(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
+monomial(u::Symbolics.Num, x::Symbolics.Num) = monomial(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
+function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
+    return _monomial(u, x, IdDict{Any, Bool}(), _is_simple_poly_var(x))
+end
+
+_poly_degree(u::Number, x, var_memo::IdDict{Any, Bool}, simple_x::Bool) = 0
+function _poly_degree(
+        u::SymbolicUtils.BasicSymbolic,
+        x::SymbolicUtils.BasicSymbolic,
+        var_memo::IdDict{Any, Bool},
+        simple_x::Bool,
+    )
+    if simple_x && isdiv(u)
         args = SymbolicUtils.arguments(u)
-        if !contains_var(args[2], x)
-            return poly_degree(args[1], x)
+        if !symbolic_iszero(args[2]) && !_contains_var_memo(args[2], x, var_memo)
+            return _poly_degree(args[1], x, var_memo, simple_x)
         end
         return nothing
     end
@@ -1396,11 +1434,12 @@ function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbo
     if issum(u)
         max_degree = 0
         for term in SymbolicUtils.arguments(u)
-            degree = if _is_simple_poly_var(x) && isdiv(term)
+            degree = if simple_x && isdiv(term)
                 args = SymbolicUtils.arguments(term)
-                !contains_var(args[2], x) ? poly_degree(args[1], x) : nothing
+                !symbolic_iszero(args[2]) && !_contains_var_memo(args[2], x, var_memo) ?
+                    _poly_degree(args[1], x, var_memo, simple_x) : nothing
             else
-                monomial(term, x)
+                _monomial(term, x, var_memo, simple_x)
             end
             if degree === nothing
                 return nothing
@@ -1411,8 +1450,24 @@ function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbo
         # no term returned nothing, so it is a polynomial
         return max_degree
     else
-        return monomial(u, x)
+        return _monomial(u, x, var_memo, simple_x)
     end
+end
+
+# If u is a polynomial in x of degree n >= 0, poly_degree(u,x) returns n, else nothing
+poly_degree(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
+poly_degree(u::Symbolics.Num, x::Symbolics.Num) = poly_degree(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
+function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
+    var_memo = IdDict{Any, Bool}()
+    simple_x = _is_simple_poly_var(x)
+    while simple_x && u isa SymbolicUtils.BasicSymbolic && isdiv(u)
+        args = SymbolicUtils.arguments(u)
+        symbolic_iszero(args[2]) && return nothing
+        _contains_var_memo(args[2], x, var_memo) && break
+        u = args[1]
+    end
+    u isa Number && return 0
+    return _poly_degree(expand(u), x, var_memo, simple_x)
 end
 
 # quadratic(u,x) returns True iff u is a polynomial of degree 2 and not a monomial of the form x^2
@@ -1463,18 +1518,22 @@ function poly_quotient(p, q, x)
 
     (deg_p === nothing || deg_q === nothing) && throw("poly_quotient called with non-polynomials")
 
-    # find coefficients
-    p_coeffs = poly_coefficients(p, x)
-    q_coeffs = poly_coefficients(q, x)
-
     # Guard against division by the zero polynomial
-    if all(eq(c, 0) for c in q_coeffs)
+    if deg_q == 0 && eq(expand(q), 0)
         throw("poly_quotient division by zero polynomial")
     end
 
     # If degree of numerator is smaller, quotient is zero
     if deg_p < deg_q
         return 0
+    end
+
+    # find coefficients
+    p_coeffs = poly_coefficients(p, x)
+    q_coeffs = poly_coefficients(q, x)
+
+    if all(eq(c, 0) for c in q_coeffs)
+        throw("poly_quotient division by zero polynomial")
     end
 
     # Perform long division on coefficient arrays (ascending powers)
@@ -1524,18 +1583,22 @@ function poly_remainder(p, q, x)
 
     (deg_p === nothing || deg_q === nothing) && throw("poly_reminder called with non-polynomials")
 
-    # find coefficients
-    p_coeffs = poly_coefficients(p, x)
-    q_coeffs = poly_coefficients(q, x)
-
     # Guard against division by the zero polynomial
-    if all(eq(c, 0) for c in q_coeffs)
+    if deg_q == 0 && eq(expand(q), 0)
         throw("poly_remainder division by zero polynomial")
     end
 
     # If degree of numerator is smaller, remainder is p itself
     if deg_p < deg_q
         return p
+    end
+
+    # find coefficients
+    p_coeffs = poly_coefficients(p, x)
+    q_coeffs = poly_coefficients(q, x)
+
+    if all(eq(c, 0) for c in q_coeffs)
+        throw("poly_remainder division by zero polynomial")
     end
 
     # Long division to compute remainder
