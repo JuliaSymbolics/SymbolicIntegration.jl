@@ -18,7 +18,7 @@ function as_rational_coeff(c)
     # convertible through the usual BigInt path.
     try
         c isa Integer && return Rational{BigInt}(c)
-        c isa Rational && return Rational{BigInt}(c)
+        c isa Rational && !iszero(denominator(c)) && return Rational{BigInt}(c)
     catch
         return nothing
     end
@@ -480,13 +480,23 @@ function integer_power_base(base, n)
     return base^n
 end
 
-function normalize_radical_nodes(e)
+function normalize_radical_nodes(e, active = Set{SymbolicUtils.BasicSymbolic}())
     e = radical_unwrap(e)
     e isa Number && return e
     SymbolicUtils.issym(e) && return e
     iscall(e) || return e
+    e in active && return e
+    push!(active, e)
+    try
+        return normalize_radical_call(e, active)
+    finally
+        delete!(active, e)
+    end
+end
+
+function normalize_radical_call(e, active)
     op, args = operation(e), arguments(e)
-    newargs = map(normalize_radical_nodes, args)
+    newargs = map(arg -> normalize_radical_nodes(arg, active), args)
     node = rebuild_term(e, op, newargs)
     if op === (^)
         reduced_const = reduce_constant_sqrt_power(newargs[1], newargs[2])
@@ -497,9 +507,9 @@ function normalize_radical_nodes(e)
             if iscall(base)
                 inner_op = operation(base)
                 if inner_op === sqrt
-                    return normalize_radical_nodes(symbolic_power(only(arguments(base)), numerator(n) // 2))
+                    return normalize_radical_nodes(symbolic_power(only(arguments(base)), numerator(n) // 2), active)
                 elseif inner_op === cbrt
-                    return normalize_radical_nodes(symbolic_power(only(arguments(base)), numerator(n) // 3))
+                    return normalize_radical_nodes(symbolic_power(only(arguments(base)), numerator(n) // 3), active)
                 elseif inner_op === (^)
                     inner_expo = as_rational_coeff(arguments(base)[2])
                     if inner_expo !== nothing
@@ -507,7 +517,7 @@ function normalize_radical_nodes(e)
                             return node
                         end
                         return normalize_radical_nodes(
-                            symbolic_power(arguments(base)[1], inner_expo * numerator(n))
+                            symbolic_power(arguments(base)[1], inner_expo * numerator(n)), active
                         )
                     end
                 end
@@ -537,9 +547,9 @@ function normalize_radical_nodes(e)
     if iscall(radicand)
         inner_op = operation(radicand)
         if inner_op === sqrt
-            return normalize_radical_nodes(symbolic_power(only(arguments(radicand)), expo / 2))
+            return normalize_radical_nodes(symbolic_power(only(arguments(radicand)), expo / 2), active)
         elseif inner_op === cbrt
-            return normalize_radical_nodes(symbolic_power(only(arguments(radicand)), expo / 3))
+            return normalize_radical_nodes(symbolic_power(only(arguments(radicand)), expo / 3), active)
         elseif inner_op === (^)
             b, p = arguments(radicand)
             n = as_rational_coeff(p)
@@ -560,15 +570,15 @@ function normalize_radical_nodes(e)
                             # radical is a root of u rather than of u^2.
                             if isodd(denominator(expo))
                                 return normalize_radical_nodes(
-                                    symbolic_power(symbolic_power(b, expo), numerator(n))
+                                    symbolic_power(symbolic_power(b, expo), numerator(n)), active
                                 )
                             end
                             return node
                         end
                     end
-                    return normalize_radical_nodes(symbolic_power(b, combined))
+                    return normalize_radical_nodes(symbolic_power(b, combined), active)
                 end
-                return normalize_radical_nodes(symbolic_power(b, n * expo))
+                return normalize_radical_nodes(symbolic_power(b, n * expo), active)
             end
         elseif inner_op === (*)
             constants = Any[]
@@ -593,7 +603,7 @@ function normalize_radical_nodes(e)
                     Symbolics.wrap(symbolic_power(coeff, expo)) *
                         Symbolics.wrap(symbolic_power(leftover, expo))
                 )
-                return normalize_radical_nodes(distributed)
+                return normalize_radical_nodes(distributed, active)
             end
             # (a*b)^r = a^r * b^r, then flatten perfect powers such as
             # cbrt((1+u^2)^6) = (1+u^2)^2.
@@ -604,7 +614,7 @@ function normalize_radical_nodes(e)
                         Symbolics.wrap(distributed) * Symbolics.wrap(symbolic_power(factor, expo))
                     )
                 end
-                return normalize_radical_nodes(distributed)
+                return normalize_radical_nodes(distributed, active)
             end
         end
     end
@@ -612,8 +622,8 @@ function normalize_radical_nodes(e)
     # Clear a rational radicand: (P/Q)^r = P^r / Q^r.
     if iscall(radicand) && operation(radicand) === (/)
         num, den = arguments(radicand)
-        return normalize_radical_nodes(symbolic_power(num, expo)) /
-            normalize_radical_nodes(symbolic_power(den, expo))
+        return normalize_radical_nodes(symbolic_power(num, expo), active) /
+            normalize_radical_nodes(symbolic_power(den, expo), active)
     end
 
     # Pull a perfect square out of a square root when the leftover is a single factor.

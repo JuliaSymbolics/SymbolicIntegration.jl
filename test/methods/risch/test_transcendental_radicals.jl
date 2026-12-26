@@ -33,6 +33,20 @@
         return matches, mismatches
     end
 
+    @testset "Fractional powers of shifted cosines" begin
+        for k in (1, 2), s in (-1, 1)
+            integrand = (1 + s * cos(k * x))^(2 // 3)
+            @testset "$integrand" begin
+                @test_throws SymbolicIntegration.NotImplementedError integrate(
+                    integrand, x, RischMethod(catch_errors = false)
+                )
+                for result in (integrate(integrand, x), integrate(integrand, x, RischMethod(catch_errors = true)))
+                    @test SymbolicIntegration.contains_int(Symbolics.unwrap(result))
+                end
+            end
+        end
+    end
+
     default_points = (
         -3.0, -2.5, -2.2, -2.0, -1.3, -0.7, -0.3, -0.15, 0.15, 0.3, 0.4, 0.6,
         0.8, 1.1, 1.4, 1.7, 2.2, 2.8, 3.5, 4.2, 5.0,

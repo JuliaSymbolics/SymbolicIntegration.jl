@@ -178,6 +178,7 @@ using SymbolicUtils
 
     unsupported_cases = (
         ("1//0 exponent", (1 + x)^(1 // 0)),
+        ("1//0 exponent on a transcendental radical", sqrt(sin(x))^(1 // 0)),
         ("non-integer float exponent", (1 + x)^2.5),
         ("overflowing positive BigInt rational", (1 + x)^(big(2)^100 // 1)),
         ("typemin(Int) rational", (1 + x)^(big(typemin(Int)) // 1)),
