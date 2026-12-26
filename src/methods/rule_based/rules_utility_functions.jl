@@ -558,7 +558,7 @@ function negative_definite_binomial(a, b, n)
 end
 
 # Quadratics with `π` or `ℯ` have their own primitive, `named_quadratic_log_integral`.
-function negative_definite_composed_quadratic(q, x)
+function negative_definite_composed_quadratic(q, x)::Bool
     contains_named_constant(q) && return false
     degree = poly_degree(q, x)
     degree isa Integer && !(degree isa Bool) && degree > 0 && iseven(degree) || return false
@@ -567,7 +567,13 @@ function negative_definite_composed_quadratic(q, x)
     symbolic_iszero(residual) || return false
     terms = (x^0, x^n, x^degree)
     all(term -> any(t -> isequal(term, t), terms), keys(coeffs)) || return false
-    return negative_definite_quadratic((get(coeffs, term, 0) for term in terms)...)
+    a, b, c = (SymbolicUtils.unwrap_const(get(coeffs, term, 0)) for term in terms)
+    # Guard against two's-complement negation wraparound (e.g. `-typemin(Int64) === typemin(Int64)`).
+    all(v -> !(v isa Union{Integer, Rational} && numerator(v) < 0 && -numerator(v) <= 0), (a, b, c)) || return false
+    negative_definite_quadratic(a, b, c) && return true
+    # u = x^n is non-negative for even n, so the inner quadratic may have negative roots
+    return iseven(n) && negative_definite_quadratic(a, 0, c) &&
+        b isa Union{Integer, Rational, AbstractFloat} && isfinite(b) && b < 0
 end
 
 function eq(a, b)

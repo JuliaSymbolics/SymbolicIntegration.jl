@@ -287,6 +287,57 @@ end
     end
 end
 
+@testset "Even-power quadratic with negative inner roots" begin
+    @variables x a
+    for q in (-1 - 3x^2 - x^4, -2 - 5x^4 - x^8, -3 // 2 - 3x^2 - x^4 / 2, -1 - 2x^2 - x^4)
+        @test SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+        integrand = Symbolics.expand_derivatives(Differential(x)(q)) / q
+        magnitude = Symbolics.build_function(-q, x; expression = Val(false), nanmath = false)
+        expected = Symbolics.build_function(integrand, x; expression = Val(false), nanmath = false)
+        for args in ((), (RuleBasedMethod(),))
+            result = integrate(integrand, x, args...)
+            derivative = Symbolics.expand_derivatives(Differential(x)(result))
+            f = Symbolics.build_function(result, x; expression = Val(false), nanmath = false)
+            df = Symbolics.build_function(derivative, x; expression = Val(false), nanmath = false)
+            for T in (Float32, Float64, BigFloat), point in (-2, -1 // 2, 0, 1 // 2, 2)
+                v = T(point)
+                @test f(v) ≈ log(magnitude(v))
+                @test df(v) ≈ expected(v)
+                @test ForwardDiff.derivative(f, v) ≈ expected(v)
+            end
+        end
+    end
+    # inner roots of both signs, positive inner roots, odd powers, zero constant, non-finite/symbolic b
+    for q in (
+            1 - 3x^2 - x^4, -1 + 2x^2 - x^4, -1 - 3x - x^2, -1 - 3x^3 - x^6,
+            -3x^2 - x^4, -1 - Inf * x^2 - x^4, -1 - NaN * x^2 - x^4, -1 - a * x^2 - x^4,
+        )
+        @test !SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+    end
+    # fixed-width typemin coefficients must be rejected so `log(-q)` does not wrap signs
+    for q in (
+            typemin(Int64) - 7_000_000_000 * x^2 - x^4,
+            -1 + typemin(Int64) * x^2 - x^4,
+            -1 - 7_000_000_000 * x^2 + typemin(Int64) * x^4,
+            typemin(Int128) - Int128(10)^20 * x^2 - x^4,
+            -1 + typemin(Int128) * x^2 - x^4,
+            -1 - Int128(10)^20 * x^2 + typemin(Int128) * x^4,
+        )
+        @test !SymbolicIntegration.negative_definite_composed_quadratic(Symbolics.value(q), Symbolics.value(x))
+    end
+    q_tm = typemin(Int64) - 7_000_000_000 * x^2 - x^4
+    integrand_tm = Symbolics.expand_derivatives(Differential(x)(q_tm)) / q_tm
+    expected_tm = Symbolics.build_function(integrand_tm, x; expression = Val(false))
+    for args in ((), (RuleBasedMethod(),))
+        result_tm = integrate(integrand_tm, x, args...)
+        df_tm = Symbolics.build_function(
+            Symbolics.expand_derivatives(Differential(x)(result_tm)), x; expression = Val(false)
+        )
+        @test df_tm(1.0) ≈ expected_tm(1.0)
+        @test df_tm(big"1.0") ≈ expected_tm(big"1.0")
+    end
+end
+
 function contains_abs(u)
     u = Symbolics.unwrap(u)
     return Symbolics.iscall(u) && (Symbolics.operation(u) === abs || any(contains_abs, Symbolics.arguments(u)))
