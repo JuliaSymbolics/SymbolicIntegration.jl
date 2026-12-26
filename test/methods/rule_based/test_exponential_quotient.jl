@@ -685,6 +685,71 @@ end
         end
         @test precision(ad512) == 512
         @test abs(ad512 - ref_ad512) <= 1.0e-150 * abs(ref_ad512)
+        # ForwardDiff at lin == 0 when exp(-|u|) underflows must return 0.0, never NaN.
+        F_uf_ad = integrate(x^2 / (exp(x + 750) - 1), x, RuleBasedMethod())
+        D_uf_ad = Symbolics.expand_derivatives(Differential(x)(F_uf_ad); throw_no_derivative = true)
+        f_uf_ad = Symbolics.build_function(F_uf_ad, x; expression = Val(false))
+        d_uf_ad = Symbolics.build_function(D_uf_ad, x; expression = Val(false))
+        @test iszero(ForwardDiff.derivative(f_uf_ad, 0.0))
+        @test iszero(ForwardDiff.derivative(d_uf_ad, 0.0))
+        @test iszero(
+            ForwardDiff.derivative(
+                t -> SymbolicIntegration.quadratic_exp_quotient_primitive(
+                    t, true, ℯ, -1.0, 1.0, 0.0, 1.0, -750.0, 1.0, 1.0
+                ),
+                0.0,
+            ),
+        )
+        # Integrand overflow/underflow guards on removable series, exponential, and tiny-lin branches.
+        @test SymbolicIntegration.quadratic_exp_quotient_integrand(
+            1.0, false, ℯ, -1.0, 1.0, 0.0, 1.0, 0.0, 1.0e-200, 1.0
+        ) ≈ 1.0e200 rtol = 1.0e-12
+        @test iszero(
+            SymbolicIntegration.quadratic_exp_quotient_integrand(
+                0.0, false, ℯ, -1.0, 1.0, 0.0, 1.0, 0.0, 1.0e-200, 1.0
+            ),
+        )
+        ref_exp_ov = setprecision(() -> Float64(big"1e200"^2 * exp(-big(1)) / (-expm1(-big(1))) / big"1e200"), BigFloat, 256)
+        @test SymbolicIntegration.quadratic_exp_quotient_integrand(
+            1.0, false, ℯ, -1.0e200, 1.0e200, 1.0e200, 0.0, 0.0, 1.0, 1.0
+        ) ≈ ref_exp_ov rtol = 1.0e-12
+        @test SymbolicIntegration.quadratic_exp_quotient_integrand(
+            -1.0, true, ℯ, -1.0e200, 1.0e200, 1.0e200, 0.0, 0.0, 1.0, 1.0
+        ) ≈ -ref_exp_ov rtol = 1.0e-12
+        ref_uf_ig_tiny = setprecision(() -> Float64(-big"1e-200"^2 / expm1(-big(1)) / (-big"1e-200")), BigFloat, 256)
+        @test SymbolicIntegration.quadratic_exp_quotient_integrand(
+            -1.0, false, ℯ, -1.0e-200, 1.0e-200, 1.0e-200, 0.0, 0.0, 1.0, 1.0
+        ) ≈ ref_uf_ig_tiny rtol = 1.0e-12
+        # Extreme scaling in weighted, negative-u, and |u| <= 1/2 series branches.
+        for (wv, xv) in ((true, 1.0e110), (false, -1.0e110), (false, 0.2e110), (true, 0.2e110))
+            got_s = SymbolicIntegration.quadratic_exp_quotient_primitive(
+                xv, wv, ℯ, -1.0e100, 1.0e100, 0.0, 1.0, 0.0, 1.0e-110, 1.0
+            )
+            ref_s = setprecision(BigFloat, 256) do
+                Float64(
+                    SymbolicIntegration.quadratic_exp_quotient_primitive(
+                        big(xv), wv, big(ℯ), -big"1e100", big"1e100", big(0), big(1), big(0), big"1e-110", big(1)
+                    ),
+                )
+            end
+            @test isfinite(got_s)
+            @test got_s ≈ ref_s rtol = 1.0e-12
+        end
+        @test SymbolicIntegration.quadratic_exp_quotient_primitive(
+            1.0e110, false, ℯ, -1.0, 1.0, 0.0, 1.0e-200, 0.0, 1.0e-200, 1.0
+        ) ≈ 5.0e19 rtol = 1.0e-12
+        # Second ForwardDiff derivative at removable u = 0 must equal 1.0.
+        F_rem0 = integrate(x^2 / (exp(x) - 1), x, RuleBasedMethod())
+        f_rem0 = Symbolics.build_function(F_rem0, x; expression = Val(false))
+        @test ForwardDiff.derivative(t -> ForwardDiff.derivative(f_rem0, t), 0.0) ≈ 1.0 rtol = 1.0e-12
+        # Asymptotic term1/term2 at |u| >= 746 keeps ForwardDiff sign correct when d != 0.
+        ref_d_uf = setprecision(() -> Float64((big"1e150")^2 * exp(-big(746))), BigFloat, 256)
+        @test ForwardDiff.derivative(
+            t -> SymbolicIntegration.quadratic_exp_quotient_primitive(
+                t, false, ℯ, -1.0, 1.0, 0.0, 1.0e150, 745.0, 1.0, 1.0
+            ),
+            1.0,
+        ) ≈ ref_d_uf rtol = 1.0e-12
         # No method collision with Risch's quadratic_euler_primitive.
         @test !hasmethod(
             SymbolicIntegration.quadratic_euler_primitive,
