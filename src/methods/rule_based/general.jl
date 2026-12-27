@@ -262,6 +262,20 @@ function removable_euler_primitive(x::Real, rate::Real, weighted::Bool, d::Real,
 end
 @register_symbolic removable_euler_primitive(x, rate, weighted::Bool, d, b)
 
+function _real_euler_parameter(parameter)
+    value = SymbolicUtils.unwrap_const(parameter)
+    return value isa Real ? isfinite(value) && !iszero(value) :
+        SymbolicUtils.symtype(parameter) <: Real
+end
+
+function _opposite_coefficients_guard(a, b, rate)
+    return Symbolics.unwrap(
+        (Symbolics.Num(a) + Symbolics.Num(b) == 0) &
+            (Symbolics.Num(b) != 0) &
+            (Symbolics.Num(rate) != 0)
+    )
+end
+
 function euler_mul_exp_neg(x, u)
     iszero(x) && return zero(x) * zero(u)
     return copysign(exp(log(abs(x)) - u), x)
@@ -309,8 +323,9 @@ _euler_arb(R::Nemo.ArbField, x::Real) = R(Float64(x))
 function _euler_target_precision(args...)
     prec = 0
     for a in args
-        if a isa BigFloat
-            p = precision(a)
+        p_val = _euler_primal(a)
+        if p_val isa BigFloat
+            p = precision(p_val)
             p > prec && (prec = p)
         end
     end
@@ -790,23 +805,239 @@ end
     )
 end
 
-function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+function removable_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted, fallback = nothing)
     SymbolicUtils.unwrap_const(base) === ℯ || return nothing
     eq(m, 1) && eq(n, 1) && eq(c, 0) && eq(e, 0) || return nothing
+    rate = f * g
+    all(_real_euler_parameter, (a, d, b, rate)) || return nothing
+
     constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
     if constant isa Real && exponential isa Real
         constant != exponential && constant == -exponential || return nothing
-    else
-        eq(a, -b) || return nothing
+        return removable_euler_primitive(x, rate, weighted, d, b)
+    elseif eq(a, -b)
+        return removable_euler_primitive(x, rate, weighted, d, b)
     end
-    rate = f * g
-    all((d, b, rate)) do parameter
-        value = SymbolicUtils.unwrap_const(parameter)
-        return value isa Real ? isfinite(value) && !iszero(value) :
-            SymbolicUtils.symtype(parameter) <: Real
-    end || return nothing
 
-    return removable_euler_primitive(x, rate, weighted, d, b)
+    fallback === nothing && return nothing
+    sum_value = SymbolicUtils.unwrap_const(simplify(a + b))
+    sum_value isa Real && return nothing
+    ratio = SymbolicUtils.unwrap_const(simplify(b ⨸ a))
+    ratio isa Real && isfinite(ratio) && ratio != -1 && return nothing
+
+    generic = fallback isa Function ? fallback() : fallback
+    generic === nothing && return nothing
+    removable = removable_euler_primitive(x, rate, weighted, d, b)
+    guard = _opposite_coefficients_guard(a, b, rate)
+    guard isa Bool && return (guard ? removable : generic)
+    return Symbolics.unwrap(ifelse(Symbolics.Num(guard), Symbolics.Num(removable), Symbolics.Num(generic)))
+end
+
+function _real_euler_scalar(parameter)
+    value = SymbolicUtils.unwrap_const(parameter)
+    return value isa Real ? isfinite(value) :
+        SymbolicUtils.symtype(parameter) <: Real
+end
+
+function _quadratic_euler_series_sums(u, prec::Int)
+    w = _euler_primal(u)
+    T = typeof(w)
+    s0 = zero(u)
+    s1 = one(u)
+    s2 = one(u) / 2
+    term_pow = one(u)
+    tol = eps(T) / 2
+    maxn = max(64, 2 * prec + 16)
+    u_zero = iszero(w)
+    for n in 1:maxn
+        term_pow = (term_pow * u) / n
+        if u_zero && iszero(term_pow)
+            break
+        end
+        coeff = n == 1 ? one(T) / 2 : _euler_bernoulli(T, n, prec)
+        iszero(coeff) && continue
+        base = coeff * term_pow
+        t0 = base / n
+        t1 = base / (n + 1)
+        t2 = base / (n + 2)
+        s0 += t0
+        s1 += t1
+        s2 += t2
+        if !u_zero && n >= 4 && iseven(n)
+            c0 = abs(_euler_primal(t0)) <= tol * max(abs(_euler_primal(s0)), floatmin(T))
+            c1 = abs(_euler_primal(t1)) <= tol * max(abs(_euler_primal(s1)), floatmin(T))
+            c2 = abs(_euler_primal(t2)) <= tol * max(abs(_euler_primal(s2)), floatmin(T))
+            c0 && c1 && c2 && break
+        end
+    end
+    return s0, s1, s2
+end
+
+# Use a common working type for both evaluators. Widen extreme binary64
+# inputs before forming products or exponentials, and round only the result.
+function _quadratic_euler_evaluate(evaluate, x, weighted, base, a, b, c, d, e, f, g)
+    args = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, args)..., Float64))
+    primal = _euler_primal(zero(W))
+    if primal isa BigFloat
+        return setprecision(BigFloat, _euler_target_precision(args...)) do
+            _quadratic_euler_normalized(evaluate, weighted, map(v -> convert(W, v), args)...)
+        end
+    end
+    values = map(v -> convert(W, v), args)
+    if any(v -> _quadratic_euler_wide(_euler_primal(v)), values[2:end])
+        return _quadratic_euler_widen(W, args...) do wide_args...
+            _quadratic_euler_normalized(evaluate, weighted, wide_args...)
+        end
+    end
+    return _quadratic_euler_normalized(evaluate, weighted, values...)
+end
+
+_quadratic_euler_wide(v) = isfinite(v) && !iszero(v) && !(2.0^-80 <= abs(v) <= 2.0^80)
+
+function _quadratic_euler_widen(evaluate, ::Type{T}, args...) where {T}
+    return setprecision(BigFloat, 128) do
+        B = promote_type(T, BigFloat)
+        convert(T, evaluate(map(v -> convert(B, v), args)...))
+    end
+end
+
+# Both forms become (c + d*x)^2 / (denom * (1 - exp(u))).
+function _quadratic_euler_normalized(evaluate, weighted, x, base, a, b, c, d, e, f, g)
+    log_base = log(base)
+    rate = g * f * log_base
+    offset = g * e * log_base + (log(abs(b)) - log(abs(a)))
+    if weighted
+        rate, offset = -rate, -offset
+    end
+    u = rate * x + offset
+    root = -offset / rate
+    c0 = c + d * root
+    w = _euler_primal(u)
+    c0_primal = _euler_primal(c0)
+    if iszero(w) && !iszero(c0_primal) &&
+            abs(c0_primal) <= 4 * eps(typeof(w)) * (abs(_euler_primal(c)) + abs(_euler_primal(d * root)))
+        c0 -= c0_primal
+    end
+    denom = weighted ? b : a
+    if !(w isa BigFloat) && (abs(w) > 650 || _quadratic_euler_wide(_euler_primal(x)))
+        return _quadratic_euler_widen(typeof(u), x, c, c0, d, rate, offset, denom) do x, c, c0, d, rate, offset, denom
+            evaluate(rate * x + offset, c0, c + d * x, d, rate, denom)
+        end
+    end
+    return evaluate(u, c0, c + d * x, d, rate, denom)
+end
+
+function _quadratic_euler_log_term(lin, u, w, v, denom, rate)
+    if !(_euler_primal(lin) isa BigFloat) &&
+            (abs(_euler_primal(u)) > 650 || any(_quadratic_euler_wide, map(_euler_primal, (lin, denom, rate))))
+        W = promote_type(typeof(lin), typeof(u))
+        return _quadratic_euler_widen(W, lin, u, v, denom, rate) do l, u, v, b, r
+            _quadratic_euler_log_term(l, u, exp(v), v, b, r)
+        end
+    end
+    log1mw = _euler_primal(w) > 0.5 ? log(-expm1(v)) : log1p(-w)
+    return (lin / denom) * (lin / rate) * log1mw
+end
+
+function _quadratic_euler_reli23(w)
+    # PolyLog's Dual derivative of Li₂ uses -log(1-w). For small w,
+    # evaluate both polylogarithms by their convergent power series.
+    p = _euler_primal(w)
+    p > 0.125 && return PolyLog.reli(2, w), PolyLog.reli(3, w)
+    p <= eps(typeof(p)) && return w, w
+    li2 = li3 = wk = w
+    for k in 2:precision(p)
+        wk *= w
+        t2 = (wk / k) / k
+        li2 += t2
+        li3 += t2 / k
+        abs(_euler_primal(t2)) <= eps(typeof(p)) * p / 4 && break
+    end
+    return li2, li3
+end
+
+function _quadratic_euler_primitive(u, c0, lin, d, rate, denom)
+    p = _euler_primal(u)
+    t = u / rate
+    if abs(p) <= 0.5
+        s0, s1, s2 = _quadratic_euler_series_sums(u, precision(p))
+        constant = iszero(c0) ? zero(u) : (c0 / denom) * (c0 / rate) * (u - log(abs(u)) - s0)
+        return constant + (c0 / denom) * (d / rate) * t * (u - 2 * s1) +
+            (d * t / denom) * (d / rate) * t * (u / 3 - s2)
+    end
+
+    v = -abs(u)
+    w = exp(v)
+    li2, li3 = _quadratic_euler_reli23(w)
+    sign_u = p > 0 ? 1 : -1
+    first = _quadratic_euler_log_term(lin, u, w, v, denom, rate)
+    second = 2 * sign_u * (d / rate / denom) * (c0 / rate * (convert(typeof(p), π)^2 / 6) - lin / rate * li2)
+    third = 2 * (d / rate / denom) * (d / rate / rate) * (PolyLog.reli(3, one(p)) - li3)
+    poly = p > 0 ? zero(u) : t * (c0 * (c0 / denom) + t * (c0 * (d / denom) + (t * d) * (d / denom) / 3))
+    return poly - first - second - third
+end
+
+function _quadratic_euler_integrand(u, c0, lin, d, rate, denom)
+    p = _euler_primal(u)
+    if abs(p) <= 0.5 && iszero(c0)
+        return -(d * (u / rate)) * (d / rate / denom) * euler_bernoulli_series_derivative(0, u)
+    end
+    v = p > 0 ? -u : u
+    q = (lin / denom) * lin
+    return (p > 0 ? q * exp(v) : -q) / expm1(v)
+end
+
+function quadratic_exp_quotient_primitive(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    return _quadratic_euler_evaluate(_quadratic_euler_primitive, x, weighted, base, a, b, c, d, e, f, g)
+end
+
+function quadratic_exp_quotient_integrand(
+        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
+        c::Real, d::Real, e::Real, f::Real, g::Real
+    )
+    return _quadratic_euler_evaluate(_quadratic_euler_integrand, x, weighted, base, a, b, c, d, e, f, g)
+end
+
+# Not `@register_symbolic`, which would define a method for every mix of symbolic and
+# numeric arguments. The rule-based frontend rebuilds terms, so these must be defined.
+SymbolicUtils.promote_symtype(::typeof(quadratic_exp_quotient_primitive), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_exp_quotient_primitive), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+SymbolicUtils.promote_symtype(::typeof(quadratic_exp_quotient_integrand), args...) = Real
+function SymbolicUtils.promote_shape(::typeof(quadratic_exp_quotient_integrand), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
+@register_derivative quadratic_exp_quotient_primitive(x, weighted, base, a, b, c, d, e, f, g) 1 begin
+    SymbolicUtils.term(
+        quadratic_exp_quotient_integrand, x, SymbolicUtils.unwrap_const(weighted),
+        base, a, b, c, d, e, f, g
+    )
+end
+
+function quadratic_euler_quotient(base, a, b, c, d, e, f, g, m, n, x; weighted)
+    eq(m, 2) && eq(n, 1) || return nothing
+    value = SymbolicUtils.unwrap_const(base)
+    value isa Real && isfinite(value) && value > 0 && value != 1 || return nothing
+    all(_real_euler_parameter, (a, b, f, g)) || return nothing
+    all(_real_euler_scalar, (c, d, e)) || return nothing
+
+    # The logarithm and polylogarithms are real only for coefficients of opposite sign.
+    constant, exponential = SymbolicUtils.unwrap_const(a), SymbolicUtils.unwrap_const(b)
+    if constant isa Real && exponential isa Real
+        sign(constant) * sign(exponential) < 0 || return nothing
+    elseif !eq(a, -b)
+        ratio = SymbolicUtils.unwrap_const(simplify(b ⨸ a))
+        ratio isa Real && isfinite(ratio) && ratio < 0 || return nothing
+    end
+
+    return SymbolicUtils.term(
+        quadratic_exp_quotient_primitive, x, weighted, base, a, b, c, d, e, f, g
+    )
 end
 
 using FresnelIntegrals: FresnelIntegrals
