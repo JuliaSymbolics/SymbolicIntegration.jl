@@ -1245,7 +1245,16 @@ function has_unsafe_log_radical_denominator(f, x, result)
     end
 end
 
-function candidate_matches_integrand(f, x, F)
+function derivative_equals_integrand(f, derivative)
+    residual = try
+        Symbolics.simplify(Symbolics.wrap(derivative) - Symbolics.wrap(f); expand = true)
+    catch
+        return false
+    end
+    return isequal(Symbolics.unwrap(residual), 0)
+end
+
+function candidate_matches_integrand(f, x, F; proof = false)
     F === nothing && return false
     contains_int(F) && return false
     has_unsafe_log_radical_denominator(f, x, F) && return false
@@ -1254,6 +1263,7 @@ function candidate_matches_integrand(f, x, F)
     catch
         return false
     end
+    proof && return derivative_equals_integrand(f, derivative)
     matches = 0
     for point in _VERIFY_POINTS
         iv = real_sample_value(f, x, point)
@@ -1320,13 +1330,13 @@ function exactify_inexact_constants(e)
     return rebuild_term(e, op, newargs)
 end
 
-function verified_candidate(f, x, F)
+function verified_candidate(f, x, F; proof = false)
     F = realify_if_needed(F)
-    candidate_matches_integrand(f, x, F) || return nothing
+    candidate_matches_integrand(f, x, F; proof) || return nothing
     if contains_inexact_float(F)
         exact = exactify_inexact_constants(F)
         if !isequal(radical_unwrap(exact), radical_unwrap(F)) &&
-                candidate_matches_integrand(f, x, exact)
+                candidate_matches_integrand(f, x, exact; proof)
             return exact
         end
     end
@@ -2461,7 +2471,7 @@ function try_one_plus_trig_radical(f, x; useQQBar, max_residue_degree, radical_s
         F = radical_unwrap(Symbolics.wrap(F) + Symbolics.wrap(rq) * Symbolics.wrap(term))
     end
     isequal(F, 0) && return nothing
-    return verified_candidate(f, xu, F)
+    return verified_candidate(f, xu, F; proof = true)
 end
 
 function realify_if_needed(F)
@@ -2560,7 +2570,7 @@ function try_mixed_radical_ansatz(f, x; useQQBar, max_residue_degree, radical_su
         F = radical_unwrap(Symbolics.wrap(F) + Symbolics.wrap(rq) * Symbolics.wrap(term))
     end
     isequal(F, 0) && return nothing
-    return verified_candidate(f, xu, F)
+    return verified_candidate(f, xu, F; proof = true)
 end
 
 function try_weierstrass_after_hyperbolic(g, w; useQQBar, max_residue_degree, radical_subst_depth)
