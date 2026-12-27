@@ -499,11 +499,26 @@ end
         end
         @test iszero(ForwardDiff.derivative(f, 0.0))
         @test ForwardDiff.derivative(f, 1.0e-12) ≈ 1.0e-12 rtol = 1.0e-12
-        # Rounding mismatch between u == 0 and c + d * x ≈ -1.11e-16.
-        fr = primitive((49x - 1)^2 / (exp(x - 1 // 49) - 1), args)
-        @test isfinite(fr(1.0 / 49.0))
-        @test iszero(fr(1.0 / 49.0))
-        @test iszero(ForwardDiff.derivative(fr, 1.0 / 49.0))
+        # Rounding mismatch between u == 0 and c + d * x ≈ -1.11e-16 must preserve AD slopes.
+        for expr_r in (
+                (49x - 1)^2 / (exp(x - 1 // 49) - 1),
+                (49x - 1)^2 * exp(x - 1 // 49) / (exp(x - 1 // 49) - 1),
+            )
+            F_r = integrate(expr_r, x, RuleBasedMethod())
+            fr = Symbolics.build_function(F_r, x; expression = Val(false))
+            dFr = Symbolics.build_function(Symbolics.derivative(F_r, x), x; expression = Val(false))
+            x0 = 1.0 / 49.0
+            @test isfinite(fr(x0))
+            @test iszero(fr(x0))
+            @test iszero(ForwardDiff.derivative(fr, x0))
+            @test ForwardDiff.derivative(dFr, x0) ≈ 2401.0 rtol = 1.0e-12
+            @test ForwardDiff.derivative(t -> ForwardDiff.derivative(fr, t), x0) ≈ 2401.0 rtol = 1.0e-12
+            setprecision(BigFloat, 256) do
+                xb = BigFloat(1) / BigFloat(49)
+                @test ForwardDiff.derivative(dFr, xb) ≈ big"2401.0" rtol = big"1e-70"
+                @test ForwardDiff.derivative(t -> ForwardDiff.derivative(fr, t), xb) ≈ big"2401.0" rtol = big"1e-70"
+            end
+        end
     end
 
     @testset "Continuity constant across u = 0 and shifted integrands" begin
