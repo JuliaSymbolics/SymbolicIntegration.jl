@@ -388,6 +388,19 @@ struct _TestReviewMeta end
         end
     end
 
+    @testset "polynomial degree cache isolation" begin
+        shared = Symbolics.unwrap((a + x^2) / b)
+        unchanged = deepcopy(shared)
+        degrees = (
+            SymbolicIntegration.poly_degree(shared, X),
+            SymbolicIntegration.poly_degree(shared, A),
+            SymbolicIntegration.poly_degree(shared, B),
+            SymbolicIntegration.poly_degree(shared, X),
+        )
+        @test degrees == (2, 1, nothing, 2)
+        @test isequal(shared, unchanged)
+    end
+
     # Shared-DAG products and denominators must not blow up, and metadata-bearing vars must match via isequal
     X_meta = SymbolicUtils.unwrap(Symbolics.setmetadata(x, _TestReviewMeta, 123))
     @test SymbolicIntegration.monomial(SymbolicUtils.term(/, 1, X_meta), X) === nothing
