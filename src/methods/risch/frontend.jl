@@ -75,7 +75,17 @@ function transform_mpoly_to_tower(f::F, gs::Vector) where
     return numerator(f)(gs...) // denominator(f)(gs...)
 end
 
-@syms Root(x::QQBarFieldElem)
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+@syms Root(x::AlgebraicRoot)
 
 to_symb(t::Number) = t
 
@@ -127,7 +137,7 @@ function to_symb(t::QQBarFieldElem)
         s = coeff(f, 1) // (2 * coeff(f, 2))
         return to_symb(t + s) - to_symb(s)
     else
-        return Root(t)
+        return Root(AlgebraicRoot(t))
     end
 end
 
@@ -277,16 +287,6 @@ end
 function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
-
-# Symbolic expressions sort constant arguments, including nonreal roots.
-struct AlgebraicRoot
-    value::QQBarFieldElem
-end
-
-Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
-Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
-Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
-Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
 
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
@@ -442,6 +442,15 @@ function exact_float_coefficient(node)
         return Rational{BigInt}(coefficient)
     end
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
+end
+
+# SymbolicUtils 4.58.4 and later keep a power such as `3^(1//2)` symbolic. The tower has no
+# generator for it, so use the float that earlier versions return.
+function constant_rational_power(node)
+    iscall(node) && operation(node) === (^) || return nothing
+    base, exponent = map(unwrap_const, arguments(node))
+    base isa Union{Integer, Rational, AbstractFloat} && base > 0 && is_fractional_exponent(exponent) || return nothing
+    return base^exponent
 end
 
 function exact_integer_value(value)
@@ -2468,7 +2477,18 @@ function integrate_risch(
         end
         filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
         options = (; filter, maketerm = preserve_fractional_power_term)
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; options...)(f)
+        has_constant_power = Ref(false)
+        exact_f = SymbolicUtils.Rewriters.Postwalk(; options...) do node
+            has_constant_power[] |= constant_rational_power(node) !== nothing
+            return exact_float_coefficient(node)
+        end(f)
+        if has_constant_power[]
+            return integrate_risch(
+                SymbolicUtils.Rewriters.Postwalk(constant_rational_power; options...)(f), x;
+                useQQBar, max_radical_residue_degree, non_symbol_coordinate,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+        end
         rewrite = if non_symbol_coordinate
             collapse_log_exp
         else
