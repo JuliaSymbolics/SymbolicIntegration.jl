@@ -1245,13 +1245,109 @@ function has_unsafe_log_radical_denominator(f, x, result)
     end
 end
 
-function derivative_equals_integrand(f, derivative)
-    residual = try
-        Symbolics.simplify(Symbolics.wrap(derivative) - Symbolics.wrap(f); expand = true)
-    catch
-        return false
+function radical_node_exponent(node)
+    op = operation(node)
+    op === sqrt && return 1 // 2
+    op === cbrt && return 1 // 3
+    return as_rational_coeff(arguments(node)[2])
+end
+
+# Replace each radical by a power of a fresh symbol s with s^n = radicand,
+# innermost radicals first, and return the relations (s, n, radicand).
+function eliminate_radicals(e)
+    relations = Tuple{Any, Int, Any}[]
+    while true
+        target = nothing
+        walk_nodes(
+            e, function (node)
+                if target === nothing && radical_radicand(node) !== nothing &&
+                        !contains_radical_node(radical_radicand(node))
+                    target = radical_radicand(node)
+                end
+                return nothing
+            end
+        )
+        target === nothing && return e, relations
+        n = 1
+        walk_nodes(
+            e, function (node)
+                radicand = radical_radicand(node)
+                if radicand !== nothing && isequal(radicand, target)
+                    n = lcm(n, Int(denominator(radical_node_exponent(node))))
+                end
+                return nothing
+            end
+        )
+        s = fresh_radical_symbol()
+        e = map_expr(
+            e, function (node)
+                radicand = radical_radicand(node)
+                (radicand !== nothing && isequal(radicand, target)) || return node
+                m = radical_node_exponent(node) * n
+                q, rem = fldmod(Int(numerator(m)), n)
+                return radical_unwrap(Symbolics.wrap(target)^q * Symbolics.wrap(s)^rem)
+            end
+        )
+        push!(relations, (s, n, target))
     end
-    return isequal(Symbolics.unwrap(residual), 0)
+    return e, relations
+end
+
+function reduce_radical_relations(e, relations)
+    e = radical_unwrap(Symbolics.expand(Symbolics.wrap(e)))
+    present = Set{Tuple{Any, Any}}()
+    walk_nodes(
+        e, function (node)
+            iscall(node) && length(arguments(node)) == 1 &&
+                push!(present, (operation(node), only(arguments(node))))
+            return nothing
+        end
+    )
+    return map_expr(
+        e, function (node)
+            iscall(node) && operation(node) === (^) || return node
+            base, expo = arguments(node)
+            k = as_rational_coeff(expo)
+            (k !== nothing && isone(denominator(k)) && k >= 2) || return node
+            k = Int(numerator(k))
+            for (s, n, radicand) in relations
+                if isequal(base, s) && k >= n
+                    return radical_unwrap(
+                        Symbolics.wrap(radicand)^(k ÷ n) * Symbolics.wrap(s)^(k % n)
+                    )
+                end
+            end
+            if iscall(base) && length(arguments(base)) == 1 && operation(base) in (cos, cosh)
+                arg = only(arguments(base))
+                sin_like, sign = operation(base) === cos ? (sin, -1) : (sinh, 1)
+                any(p -> p[1] === sin_like && isequal(p[2], arg), present) || return node
+                partner = radical_unwrap(sin_like(Symbolics.wrap(arg)))
+                return radical_unwrap(
+                    (1 + sign * Symbolics.wrap(partner)^2)^(k ÷ 2) * Symbolics.wrap(base)^(k % 2)
+                )
+            end
+            return node
+        end
+    )
+end
+
+function derivative_equals_integrand(f, derivative)
+    return try
+        residual = radical_unwrap(Symbolics.wrap(derivative) - Symbolics.wrap(f))
+        is_symbolic_zero(Symbolics.simplify(Symbolics.wrap(residual); expand = true)) && return true
+        reduced, relations = eliminate_radicals(residual)
+        for _ in 1:8
+            previous = reduced
+            fraction = radical_unwrap(Symbolics.simplify_fractions(Symbolics.wrap(reduced)))
+            numerator_part = iscall(fraction) && operation(fraction) === (/) ? arguments(fraction)[1] : fraction
+            reduced = reduce_radical_relations(numerator_part, relations)
+            is_symbolic_zero(reduced) && return true
+            isequal(reduced, previous) && break
+        end
+        false
+    catch
+        false
+    end
 end
 
 function candidate_matches_integrand(f, x, F; proof = false)
