@@ -2438,7 +2438,7 @@ function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T,
     if !SymbolicUtils.default_substitute_filter(node)
         return cache[node] = node
     end
-    args = arguments(node)
+    args = @inline arguments(node)
     replaced = nothing
     for i in eachindex(args)
         arg = args[i]
