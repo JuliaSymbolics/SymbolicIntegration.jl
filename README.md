@@ -93,7 +93,7 @@ Complete symbolic integration using the Risch algorithm from Manuel Bronstein's 
 
 ### RuleBasedMethod
 
-This method uses a large number of integration rules that specify how to integrate various mathematical expressions. There are now more than 3400 rules impelmented.
+This method uses a large number of integration rules that specify how to integrate various mathematical expressions. There are now more than 3400 rules implemented.
 
 # Documentation
 

@@ -106,7 +106,7 @@ file_rules = [
         :((~F)^((~!c) * ((~!a) + (~!b) * (~x))) * cot((~!d) + (~!e) * (~x))^(~!n)) => :(
             !contains_var((~F), (~a), (~b), (~c), (~d), (~e), (~x)) &&
                 ext_isinteger((~n)) ?
-                (-(~I))^(~n) * ∫(ext_expand((~F)^((~c) * ((~a) + (~b) * (~x))) * (1 + ℯ^(2 * (~I) * ((~d) + (~e) * (~x))))^(~n) ⨸ (1 - ℯ^(2 * (~I) * ((~d) + (~e) * (~x))))^(~n), (~x)), (~x)) : nothing
+                DECLINED : nothing
         ),
     )
 

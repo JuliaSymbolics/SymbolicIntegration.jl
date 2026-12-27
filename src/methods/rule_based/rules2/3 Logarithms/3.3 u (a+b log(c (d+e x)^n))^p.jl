@@ -1,4 +1,12 @@
 file_rules = [
+    (
+        "3_3_affine_abs_log",
+        :(log(abs((~a) + (~!b) * (~x)))) => :(
+            !contains_var((~a), (~b), (~x)) && !eq((~b), 0) &&
+                real_after_substitution((~a) + (~b) * (~x)) ?
+                ((~a) + (~b) * (~x)) ⨸ (~b) * (log(abs((~a) + (~b) * (~x))) - 1) : nothing
+        ),
+    )
     #(* ::Subsection::Closed:: *)
     #(* 3.3 u (a+b log(c (d+e x)^n))^p *)
     (
@@ -23,7 +31,10 @@ file_rules = [
         :(log((~!c) * ((~d) + (~!e) * (~x)^(~!n))) / (~x)) => :(
             !contains_var((~c), (~d), (~e), (~n), (~x)) &&
                 eq((~c) * (~d), 1) ?
-                -PolyLog.reli(2, -(~c) * (~e) * (~x)^(~n)) ⨸ (~n) : nothing
+                let
+                    argument = -(~c) * (~e) * (~x)^(~n)
+                    SymbolicUtils.symtype(argument) <: Real ? -PolyLog.reli(2, argument) ⨸ (~n) : nothing
+            end : nothing
         ),
     )
 

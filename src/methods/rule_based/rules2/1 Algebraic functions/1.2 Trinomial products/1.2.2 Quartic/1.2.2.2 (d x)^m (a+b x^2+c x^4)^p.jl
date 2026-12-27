@@ -265,7 +265,12 @@ file_rules = [
             !contains_var((~a), (~b), (~c), (~x)) &&
                 lt((~b)^2 - 4 * (~a) * (~c), 0) &&
                 pos((~a) * (~c)) ?
-                1 ⨸ 2 * ∫((rt((~a) ⨸ (~c), 2) + (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x)) - 1 ⨸ 2 * ∫((rt((~a) ⨸ (~c), 2) - (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x)) : nothing
+                let q = rt((~a) ⨸ (~c), 2)
+                    # The rounded split can incorrectly cancel a factor in the first integral.
+                    rounds_to_zero(2 * q - (~b) ⨸ (~c)) ?
+                    integrate_rational_quartic((~a), (~b), (~c), 0, 1, (~x)) :
+                    1 ⨸ 2 * ∫((q + (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x)) - 1 ⨸ 2 * ∫((q - (~x)^2) ⨸ ((~a) + (~b) * (~x)^2 + (~c) * (~x)^4), (~x))
+            end : nothing
         ),
     )
 
@@ -277,7 +282,7 @@ file_rules = [
                 ge((~m), 3) &&
                 lt((~m), 4) &&
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
-                1 ⨸ (2 * (~c) * rt(2 * (~q) - (~b) ⨸ (~c), 2)) * ∫((~x)^((~m) - 3) * (rt((~a) ⨸ (~c), 2) + rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x)) ⨸ (rt((~a) ⨸ (~c), 2) + rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x) + (~x)^2), (~x)) - 1 ⨸ (2 * (~c) * rt(2 * (~q) - (~b) ⨸ (~c), 2)) * ∫((~x)^((~m) - 3) * (rt((~a) ⨸ (~c), 2) - rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x)) ⨸ (rt((~a) ⨸ (~c), 2) - rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x) + (~x)^2), (~x)) : nothing
+                DECLINED : nothing
         ),
     )
 
@@ -289,7 +294,7 @@ file_rules = [
                 ge((~m), 1) &&
                 lt((~m), 3) &&
                 neg((~b)^2 - 4 * (~a) * (~c)) ?
-                1 ⨸ (2 * (~c) * rt(2 * (~q) - (~b) ⨸ (~c), 2)) * ∫((~x)^((~m) - 1) ⨸ (rt((~a) ⨸ (~c), 2) - rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x) + (~x)^2), (~x)) - 1 ⨸ (2 * (~c) * rt(2 * (~q) - (~b) ⨸ (~c), 2)) * ∫((~x)^((~m) - 1) ⨸ (rt((~a) ⨸ (~c), 2) + rt(2 * (~q) - (~b) ⨸ (~c), 2) * (~x) + (~x)^2), (~x)) : nothing
+                DECLINED : nothing
         ),
     )
 

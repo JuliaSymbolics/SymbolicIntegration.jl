@@ -43,6 +43,17 @@ const MatchDict = Base.ImmutableDict{Symbol, SymsType}
 const FAIL_DICT = MatchDict(:_fail, 0)
 const op_map = Dict{Symbol, SymsType}(:+ => 0, :* => 1, :^ => 1)
 
+const SPECIAL_RULE_OPERATIONS = Dict(nameof(op) => op for op in SPECIAL_FUNCTION_OPERATIONS)
+
+function matches_rule_operation(op, name)
+    name isa Symbol || return false
+    if isdefined(@__MODULE__, name)
+        return op === getglobal(@__MODULE__, name)
+    end
+    expected = get(SPECIAL_RULE_OPERATIONS, name, nothing)
+    return expected !== nothing && op === expected
+end
+
 function match_isequal(a::MatchDict, b::MatchDict)
     length(a) != length(b) && return false
     for (k, v) in a
@@ -159,7 +170,7 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
     elseif length(rule.args) == 2 && isa(rule.args[2], Expr) && rule.args[2].args[1] == :~ && isa(rule.args[2].args[2], Expr) && rule.args[2].args[2].args[1] == :~
         # check operations
         !iscall(data) && return FAIL_DICT::MatchDict
-        (Symbol(operation(data)) !== rule.args[1]) && return FAIL_DICT::MatchDict
+        matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
         # return the whole data (not only vector of arguments as in rule1)
         return MatchDict(matches, rule.args[2].args[2].args[2], data)::MatchDict
     end
@@ -267,8 +278,30 @@ function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = no
         #        printdb(4,"Applying neim trick, new arg_data is $arg_data")
     end
 
-    ((Symbol(operation(data)) !== rule.args[1]) && !neim_pass) && return FAIL_DICT::MatchDict # :):):)
-    (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
+    neim_pass || matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
+    if neim_pass && length(arg_data) > length(arg_rule) && length(arg_rule) == 2
+        s1 = _is_bare_slot(arg_rule[1])
+        s2 = _is_bare_slot(arg_rule[2])
+        if s1 != s2
+            slot_rule, other_rule = s1 ? (arg_rule[1], arg_rule[2]) : (arg_rule[2], arg_rule[1])
+            return _match_quotient_as_product(
+                arguments(data)[1], arguments(data)[2], slot_rule, other_rule, matches;
+                tried = tried
+            )
+        end
+    end
+    if (rule.args[1] === :* || rule.args[1] === :+) && length(arg_data) > length(arg_rule)
+        # Bind the whole constant of a product such as -sqrt(2)*x or a sum such as 2 - sqrt(2) + x^2.
+        constants = SymsType[]
+        others = SymsType[]
+        for arg in arg_data
+            push!(is_constant(arg) ? constants : others, arg)
+        end
+        length(others) + 1 == length(arg_rule) || return FAIL_DICT
+        pushfirst!(others, reduce(operation(data) === (+) ? (+) : (*), constants))
+        arg_data = others
+    end
+    length(arg_data) == length(arg_rule) || return FAIL_DICT
 
     # ((7))
     if (rule.args[1] === :+) || (rule.args[1] === :*)
@@ -298,6 +331,109 @@ function _reciprocal(f)
     c = SymbolicUtils.unwrap_const(f)
     c isa Integer && return SymbolicUtils.Const{SymbolicUtils.SymReal}(1 // c)
     return f^-1
+end
+
+"""
+Return `true` when `r` is a single-argument pattern slot `~name` (or `~name::pred`),
+excluding segment slots (`~~name`) and default slots (`~!name`).
+"""
+function _is_bare_slot(r)
+    return isa(r, Expr) && r.head === :call && r.args[1] === :~ &&
+        !(isa(r.args[2], Expr) && r.args[2].head === :call && (r.args[2].args[1] === :~ || r.args[2].args[1] === :!))
+end
+
+"""
+Multiply all elements of `factors` except the one at index `skip`, returning `nothing`
+when no factors remain.
+"""
+function _product_excluding(factors, skip::Int)
+    acc = nothing
+    for i in eachindex(factors)
+        i == skip && continue
+        acc = acc === nothing ? factors[i] : acc * factors[i]
+    end
+    return acc
+end
+
+"""
+Form the symbolic quotient `num / den`, treating `nothing` as multiplicative identity `1`
+and avoiding `Int / Int` float conversion.
+"""
+function _symbolic_quotient(num, den)::SymsType
+    if den === nothing
+        return num === nothing ? SymbolicUtils.Const{SymbolicUtils.SymReal}(1) : num
+    elseif num === nothing
+        return _reciprocal(den)
+    end
+    num_c = SymbolicUtils.unwrap_const(num)
+    den_c = SymbolicUtils.unwrap_const(den)
+    if num_c isa Union{Integer, Rational} && den_c isa Union{Integer, Rational}
+        return SymbolicUtils.Const{SymbolicUtils.SymReal}(num_c ⨸ den_c)
+    end
+    q = num / den
+    return q isa SymsType ? q : SymbolicUtils.Const{SymbolicUtils.SymReal}(q)
+end
+
+"""
+Match a symbolic quotient `n / d` against a binary product pattern `slot_rule * other_rule`
+by assigning `other_rule` to one numerator factor or reciprocal denominator factor and
+binding the remaining quotient to `slot_rule`. When `:x` is bound in `matches`, the
+remaining quotient must be free of that integration variable; when that variable is real-typed
+(`symtype(x) <: Real`), remainders whose `symtype` is not `<: Real` are declined so downstream
+real-typed rules do not receive abstract `Number` or complex coefficients.
+"""
+function _match_quotient_as_product(
+        n::SymsType, d::SymsType, slot_rule::Expr, other_rule, matches::MatchDict;
+        tried = nothing
+    )::MatchDict
+    has_x = haskey(matches, :x)
+    x_var = has_x ? matches[:x] : nothing
+    n_factors = if iscall(n) && operation(n) === *
+        arguments(n)
+    elseif symbolic_isone(n)
+        SymsType[]
+    else
+        SymsType[n]
+    end
+    d_factors = if iscall(d) && operation(d) === *
+        arguments(d)
+    else
+        SymsType[d]
+    end
+
+    if !(has_x && contains_var(d, x_var))
+        for i in eachindex(n_factors)
+            m1 = check_expr_r(n_factors[i], other_rule, matches; tried = tried)
+            m1 === FAIL_DICT && continue
+            rem = _symbolic_quotient(_product_excluding(n_factors, i), d)
+            has_x && contains_var(rem, x_var) && continue
+            has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
+            m2 = end_of_tree(slot_rule.args[2], rem, m1)
+            m2 === FAIL_DICT && continue
+            already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+            !already && return m2::MatchDict
+        end
+    end
+
+    for i in eachindex(d_factors)
+        f = d_factors[i]
+        inv_f = if iscall(f) && (operation(f) === ^) && !(SymbolicUtils.unwrap_const(arguments(f)[1]) isa Integer)
+            arguments(f)[1]^(-arguments(f)[2])
+        else
+            _reciprocal(f)
+        end
+        m1 = check_expr_r(inv_f, other_rule, matches; tried = tried)
+        m1 === FAIL_DICT && continue
+        rem = _symbolic_quotient(symbolic_isone(n) ? nothing : n, _product_excluding(d_factors, i))
+        has_x && contains_var(rem, x_var) && continue
+        has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
+        m2 = end_of_tree(slot_rule.args[2], rem, m1)
+        m2 === FAIL_DICT && continue
+        already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+        !already && return m2::MatchDict
+    end
+
+    return FAIL_DICT::MatchDict
 end
 
 """
@@ -399,6 +535,9 @@ function rewrite(matches::MatchDict, rhs::Expr)
     end
     # otherwise call recursively on arguments and then reconstruct expression
     args = [rewrite(matches, a) for a in rhs.args]
+    if rhs.head === :call && rhs.args[1] === :sqrt
+        args[1] = :rubi_sqrt
+    end
     return Expr(rhs.head, args...)::Expr
 end
 
@@ -449,7 +588,7 @@ integration variable. So every rule is written assuming ~x is the integration va
 - integrand: the input integration expression
 - integration_var: the input integration variable
 """
-function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType)::Union{SymsType, Nothing}
+function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType)::Union{SymsType, Nothing, Declined}
     # global indentation_zero = length(stacktrace())
     #    printdb(1, "Applying $rule on $integrand")
     # a matched binding whose condition fails can still have another valid
