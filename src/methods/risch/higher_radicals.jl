@@ -2141,16 +2141,31 @@ function poly_from_quadratic_coeffs(pcs, d, x)
     return s
 end
 
-function split_quadratic_real_imag(pcs, x)
-    Ar, Br = Num(0), Num(0)
-    for (j, ab) in enumerate(pcs)
-        Ar += Num(ab[1]) * Num(x)^(j - 1)
-        Br += Num(ab[2]) * Num(x)^(j - 1)
+function real_axis_angle(coordinates_at, U, W, axis_poly, is_pole)
+    iszero(axis_poly) && return nothing
+    K = Nemo.algebraic_closure(Nemo.QQ)
+    negative_axis = positive_axis = false
+    for r in unique(Nemo.roots(K, axis_poly))
+        Nemo.isreal(r) && !is_pole(r) || continue
+        coordinates = coordinates_at(r)
+        coordinates === nothing && continue
+        u, w = coordinates
+        iszero(w) || continue
+        iszero(u) && return nothing
+        negative_axis |= u < 0
+        positive_axis |= u > 0
     end
-    return Ar, Br
+    # Rotating by π moves the cut while preserving the derivative of the angle.
+    !negative_axis && return atan(W, U)
+    !positive_axis && return atan(-W, -U)
+    return nothing
 end
 
-function hyperelliptic_class_term(found, entries, d, y, x)
+function radical_pole_at(r, P, N, D)
+    return iszero(peval_qqbar(D, r)) || (iszero(peval_qqbar(P, r)) && !iszero(peval_qqbar(N, r)))
+end
+
+function hyperelliptic_class_term(found, entries, d, P, Nn, Dd, y, x)
     N, b, pcs_p, pcs_q, ns = found
     G = Num(1)
     for (i, (F, _, _)) in enumerate(entries)
@@ -2164,11 +2179,21 @@ function hyperelliptic_class_term(found, entries, d, y, x)
         return Num(λscale) * sd * log(abs((p + q * y) / G))
     end
     δ = d == -1 ? Num(1) : sqrt(Num(-d))
-    Ap, Bp = split_quadratic_real_imag(pcs_p, x)
-    Aq, Bq = isempty(pcs_q) ? (Num(0), Num(0)) : split_quadratic_real_imag(pcs_q, x)
-    A = Ap + Aq * y
-    B = Bp + Bq * y
-    return -Num(λscale) * atan(δ * B, A)
+    R = parent(P)
+    Ap, Bp = R(first.(pcs_p)), R(last.(pcs_p))
+    Aq, Bq = R(first.(pcs_q)), R(last.(pcs_q))
+    U = poly_to_num(Ap, x) + poly_to_num(Aq, x) * y
+    W = δ * (poly_to_num(Bp, x) + poly_to_num(Bq, x) * y)
+    iszero(Bp) && iszero(Bq) && return Num(0)
+    angle = real_axis_angle(U, W, Bp^2 - P * Bq^2, r -> radical_pole_at(r, P, Nn, Dd)) do r
+        p = peval_qqbar(P, r)
+        p < 0 && return nothing
+        s = sqrt(p)
+        return peval_qqbar(Ap, r) + peval_qqbar(Aq, r) * s,
+            peval_qqbar(Bp, r) + peval_qqbar(Bq, r) * s
+    end
+    angle === nothing && return nothing
+    return -Num(λscale) * angle
 end
 
 function hyperelliptic_log_part(f, x)
@@ -2194,7 +2219,9 @@ function hyperelliptic_log_part(f, x)
     for d in sort(collect(keys(classes)))
         found = search_hyperelliptic_unit(a, classes[d], d)
         found === nothing && return nothing
-        F += hyperelliptic_class_term(found, classes[d], d, y, x)
+        term = hyperelliptic_class_term(found, classes[d], d, a, Nn, Dd, y, x)
+        term === nothing && return nothing
+        F += term
     end
     return accept_higher_primitive(F, f, x)
 end
@@ -2204,7 +2231,7 @@ function actual_cube_radical(f, x, P)
     found === nothing && return cbrt(Num(P))
     _, radicals = found
     for (radical, (base, exponent)) in radicals
-        denominator(exponent) == 3 || continue
+        exponent == 1 // 3 || continue
         bp = qq_poly(base, x)
         Pp = qq_poly(P, x)
         (bp === nothing || Pp === nothing) && continue
@@ -2213,53 +2240,38 @@ function actual_cube_radical(f, x, P)
     return cbrt(Num(P))
 end
 
-function real_cube_root_qqbar(n::Integer)
-    K = Nemo.algebraic_closure(Nemo.QQ)
-    n == 0 && return K(0)
-    T, t = polynomial_ring(K, :t)
-    croots = Nemo.roots(K, t^3 - K(n))
-    for r in croots
-        Nemo.isreal(r) && Float64(real(r)) * sign(n) > 0 && return r
-    end
-    for r in croots
-        Nemo.isreal(r) && return r
+function qqbar_to_cube_coeff(c, γ)
+    for k in 0:2
+        r = qqbar_to_rational(c / γ^k)
+        r === nothing || return r, k
     end
     return nothing
 end
 
-function qqbar_to_cube_coeff(c)
-    r = qqbar_to_rational(c)
-    r !== nothing && return Num(r)
-    Nemo.isreal(c) || return nothing
+function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd)
     K = Nemo.algebraic_closure(Nemo.QQ)
-    for (n, expr) in (
-            (2, cbrt(Num(2))),
-            (4, cbrt(Num(4))),
-        )
-        root = real_cube_root_qqbar(n)
-        root === nothing && continue
-        try
-            q = c / root
-            rq = qqbar_to_rational(q)
-            rq !== nothing && return Num(rq) * expr
-        catch
+    Pp = lift_poly_qqbar(P)
+    R = parent(Pp)
+    n = deg + 1
+    poly(block, γ) = R([K(c) * γ^k for (c, k) in @view coeffs[(1:n) .+ (block * n)]])
+    γ = Nemo.root(K(2), 3)
+    A, B, C = poly(0, γ), poly(1, γ), poly(2, γ)
+
+    # W vanishes only when y = 0 or B = C*y. Take the field norm of B³ - P*C³.
+    axis_poly = B^3 - Pp * C^3
+    if any(c -> Nemo.degree(c) != 1, Nemo.coefficients(axis_poly))
+        ω = Nemo.root_of_unity(K, 3)
+        for shift in (γ * ω, γ * ω^2)
+            axis_poly *= poly(1, shift)^3 - Pp * poly(2, shift)^3
         end
     end
-    cf = Float64(real(c))
-    rr = Base.rationalize(BigInt, cf; tol = 1.0e-10)
-    abs(Float64(rr) - cf) <= 1.0e-10 * max(1, abs(cf)) && return Num(Rational{BigInt}(rr))
-    return nothing
-end
-
-function cube_real_pieces(A, B, C, y)
-    v = A + B * y + C * y^2
-    U = A - B * y / 2 - C * y^2 / 2
-    W = (sqrt(Num(3)) / 2) * (B * y - C * y^2)
-    return (
-        log(abs(v)),
-        (1 // 2) * log(Symbolics.simplify(U^2 + W^2; expand = true)),
-        atan(W, U),
-    )
+    Q = parent(P)(Rational{BigInt}.(collect(Nemo.coefficients(axis_poly))))
+    return real_axis_angle(U, W, P * Q, r -> radical_pole_at(r, P, Nn, Dd)) do r
+        p = Pp(r)
+        y = p < 0 ? -Nemo.root(-p, 3) : Nemo.root(p, 3)
+        by, cy2 = B(r) * y, C(r) * y^2
+        return 2A(r) - by - cy2, by - cy2
+    end
 end
 
 function recognize_scaled_rational(cf, scale, expr; maxden = 64, tol = 1.0e-8)
@@ -2294,8 +2306,13 @@ function recognize_cube_scale(c)
     return nothing
 end
 
-function fit_cube_real_form(A, B, C, y, f, x)
-    pieces = cube_real_pieces(A, B, C, y)
+function fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, P, Nn, Dd)
+    v = A + B * y + C * y^2
+    U = A - B * y / 2 - C * y^2 / 2
+    W = (sqrt(Num(3)) / 2) * (B * y - C * y^2)
+    l1 = log(abs(v))
+    l2 = (1 // 2) * log(Symbolics.simplify(U^2 + W^2; expand = true))
+    pieces = (l1, l2, atan(W, U))
     pts = Float64[]
     for pt in higher_sample_points(f, x)
         push!(pts, pt)
@@ -2324,25 +2341,32 @@ function fit_cube_real_form(A, B, C, y, f, x)
     cs = [recognize_cube_scale(c) for c in sol]
     any(c -> c === nothing, cs) && return nothing
     F = cs[1] * pieces[1] + cs[2] * pieces[2] + cs[3] * pieces[3]
-    return accept_higher_primitive(F, f, x)
+    accepted = accept_higher_primitive(F, f, x)
+    accepted === nothing && return nothing
+    isequal(cs[3], 0) && return accepted
+    angle = cube_real_angle(U, W, coeffs, deg, P, Nn, Dd)
+    angle === nothing && return nothing
+    return isequal(angle, pieces[3]) ? accepted : accept_higher_primitive(cs[1] * l1 + cs[2] * l2 + cs[3] * angle, f, x)
 end
 
 function cube_kernel_polys(v, deg, x; cube_field = false)
-    coeffs = Any[]
-    for c in v
-        if cube_field
-            rc = qqbar_to_cube_coeff(c)
+    if cube_field
+        γ = Nemo.root(Nemo.algebraic_closure(Nemo.QQ)(2), 3)
+        exact = Tuple{Rational{BigInt}, Int}[]
+        for c in v
+            rc = qqbar_to_cube_coeff(c, γ)
             rc === nothing && return nothing
-            push!(coeffs, rc)
-        else
-            rc = c isa Number ? c : Rational{BigInt}(c)
-            push!(coeffs, rc)
+            push!(exact, rc)
         end
+    else
+        exact = [(Rational{BigInt}(c), 0) for c in v]
     end
+    scales = (Num(1), cbrt(Num(2)), cbrt(Num(4)))
+    coeffs = [r * scales[k + 1] for (r, k) in exact]
     A = sum(coeffs[j + 1] * Num(x)^j for j in 0:deg)
     B = sum(coeffs[deg + 1 + j + 1] * Num(x)^j for j in 0:deg)
     C = sum(coeffs[2 * (deg + 1) + j + 1] * Num(x)^j for j in 0:deg)
-    return A, B, C
+    return A, B, C, exact
 end
 
 function cube_is_rational_only(B, C)
@@ -2373,9 +2397,9 @@ function try_cube_divisor_qq(f, P, y, Nn, Dd, x; maxN = 6, maxdeg = 8)
             for v in ker
                 polys = cube_kernel_polys(v, deg, x; cube_field = false)
                 polys === nothing && continue
-                A, B, C = polys
+                A, B, C, coeffs = polys
                 cube_is_rational_only(B, C) && continue
-                Ftry = fit_cube_real_form(A, B, C, y, f, x)
+                Ftry = fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, Pp, Nn, Dd)
                 Ftry !== nothing && return Ftry
             end
         end
@@ -2383,10 +2407,11 @@ function try_cube_divisor_qq(f, P, y, Nn, Dd, x; maxN = 6, maxdeg = 8)
     return nothing
 end
 
-function try_cube_divisor_qqbar(f, P, y, Dd, x; maxN = 4, maxdeg = 6)
+function try_cube_divisor_qqbar(f, P, y, Nn, Dd, x; maxN = 4, maxdeg = 6)
     K = Nemo.algebraic_closure(Nemo.QQ)
     R, z = polynomial_ring(K, :z)
-    Pp = lift_poly_qqbar(qq_poly(P, x))
+    Pq = qq_poly(P, x)
+    Pp = lift_poly_qqbar(Pq)
     Dp = lift_poly_qqbar(Dd)
     rts = unique(Nemo.roots(K, Dp))
     isempty(rts) && return nothing
@@ -2420,9 +2445,9 @@ function try_cube_divisor_qqbar(f, P, y, Dd, x; maxN = 4, maxdeg = 6)
                     all(Nemo.isreal, v) || continue
                     polys = cube_kernel_polys(v, deg, x; cube_field = true)
                     polys === nothing && continue
-                    A, B, C = polys
+                    A, B, C, coeffs = polys
                     cube_is_rational_only(B, C) && continue
-                    Ftry = fit_cube_real_form(A, B, C, y, f, x)
+                    Ftry = fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, Pq, Nn, Dd)
                     Ftry !== nothing && return Ftry
                 end
             end
@@ -2450,7 +2475,7 @@ function cube_divisor_log(f, x)
     Nemo.degree(Dd) <= 0 && return nothing
     F = try_cube_divisor_qq(f, P, y, Nn, Dd, x)
     F !== nothing && return F
-    return try_cube_divisor_qqbar(f, P, y, Dd, x)
+    return try_cube_divisor_qqbar(f, P, y, Nn, Dd, x)
 end
 
 # ---------------------------------------------------------------------------

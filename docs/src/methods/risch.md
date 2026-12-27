@@ -446,8 +446,8 @@ The reductions include a monomial substitution `u = x^k` when the integrand is
 `x^(k-1)` times a function of `x^k`, Chebyshev binomial substitutions, a
 linear-factor substitution `t = y / L`, Hermite reduction of a square-root
 integrand with a repeated pole, and algebraic logarithmic or arctangent
-primitives. A returned closed form is accepted only when its derivative
-matches the integrand at sample points.
+primitives. At sampled real points the primitive must be finite and its
+derivative must match the integrand.
 
 ```julia
 integrate(x / sqrt(1 - x^4), x, RischMethod())
@@ -456,7 +456,10 @@ integrate(x / sqrt(-71 - 96x + 10x^2 + x^4), x, RischMethod())
 ```
 
 Non-elementary algebraic integrals, cube roots of quadratics, and radicals of
-distinct radicands remain unsupported.
+distinct radicands remain unsupported. The search is limited to radicand
+degrees up to 24. It samples a fixed grid from `-2.2` to `4.6`, including zero
+when the integrand is finite there, and also checks rational radicand roots.
+Real domains that miss the grid can be declined.
 
 ### Exponential Functions
 ```julia
