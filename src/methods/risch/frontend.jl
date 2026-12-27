@@ -2462,6 +2462,12 @@ function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T,
     end
 end
 
+function substitute_risch_coordinate(expr, from, to)
+    # Keep explicitly shaped algebraic residues intact.
+    filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
+    return substitute(expr, Dict(from => to); fold = Val(false), filterer)
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
@@ -2483,9 +2489,7 @@ function integrate_risch(
                 catchNotImplementedError = false, catchAlgorithmFailedError = false,
                 skip_higher_radicals
             )
-            # Keep explicitly shaped algebraic residues intact.
-            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
-            return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
+            return substitute_risch_coordinate(result, coordinate, x)
         end
         filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
         options = (; filter, maketerm = preserve_fractional_power_term)

@@ -1004,7 +1004,7 @@ function chebyshev_tback(P, x, n, s)
     return real_nth_root(P / Num(x)^n, s)
 end
 
-function reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+function reciprocal_binomial_primitive(g, t, f, x, P, a, b, n, s; max_residue_degree)
     n % s == 0 || return nothing
     rational = qq_rational(g, t)
     rational === nothing && return nothing
@@ -1018,7 +1018,13 @@ function reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degre
     transformed = (-one(z) // z^2) * (num(reciprocal) // den(reciprocal))
 
     u = Num(x)^(n ÷ s)
-    back = u / (real_nth_root(P, s) + shift * u)
+    y = real_nth_root(P, s)
+    back = if iszero(shift)
+        u / y
+    else
+        shifted = shift * u
+        u * (y^2 - y * shifted + shifted^2) / a
+    end
     F = try
         integrate_rational_parameter(transformed, back; max_residue_degree)
     catch e
@@ -1049,7 +1055,7 @@ function chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth)
         k = Int(k3)
         integrand = Num(t)^(r + s - 1) / (Num(t)^s - b)^(k + 1)
         g = (-c * s * a^k / n) * integrand
-        F = reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+        F = reciprocal_binomial_primitive(g, t, f, x, P, a, b, n, s; max_residue_degree)
         F === nothing || return F
         F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
         F_t === nothing && return nothing
@@ -1110,7 +1116,7 @@ function generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth)
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    F = reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+    F = reciprocal_binomial_primitive(g, t, f, x, P, a, b, n, s; max_residue_degree)
     F === nothing || return F
     F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
     F_t === nothing && return nothing
@@ -2617,10 +2623,10 @@ function integrate_higher_radicals(
         has_higher_polynomial_radical(fu, xu) || return nothing
         # Symbolics temporarily replaces product arguments during differentiation.
         u = fresh_higher_symbol(:radical)
-        local_f = substitute(fu, Dict(xu => u); fold = Val(false))
+        local_f = substitute_risch_coordinate(fu, xu, u)
         F = try_higher_radical_reductions(local_f, u; useQQBar, max_residue_degree, depth)
         F === nothing && return nothing
-        return substitute(F, Dict(u => xu); fold = Val(false))
+        return substitute_risch_coordinate(F, u, xu)
     end
     found = find_radicals(fu, xu)
     if found !== nothing
