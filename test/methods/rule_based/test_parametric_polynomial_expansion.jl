@@ -168,6 +168,32 @@ struct _TestReviewMeta end
     @test SymbolicIntegration.monomial(Symbolics.unwrap(1 / w[1]), Symbolics.unwrap(w[1])) === nothing
     @test !SymbolicIntegration.poly(1 / w[1], w[1])
 
+
+    @testset "raw Term division polynomial coefficients" begin
+        x2 = SymbolicUtils.term(^, X, 2; type = Real)
+        x4 = SymbolicUtils.term(^, X, 4; type = Real)
+        q = SymbolicUtils.term(
+            +,
+            SymbolicUtils.term(/, x2, A; type = Real),
+            x2;
+            type = Real,
+        )
+        raw = SymbolicUtils.term(/, x4, q; type = Real)
+
+        coeffs = SymbolicIntegration.poly_coefficients(q, X)
+        @test length(coeffs) == 3
+        @test SymbolicIntegration.eq(coeffs[3], 1 + 1 / a)
+        quotient = SymbolicIntegration.poly_quotient(x4, q, X)
+        @test SymbolicIntegration.eq(quotient, a * x^2 / (1 + a))
+
+        expanded = SymbolicIntegration.ext_expand(raw, X)
+        f_expanded = Symbolics.build_function(expanded, x, a; expression = Val(false))
+        f_raw = Symbolics.build_function(raw, x, a; expression = Val(false))
+        for point in (0.2, 0.5, 0.9)
+            @test f_expanded(point, 3.1) ≈ f_raw(point, 3.1) rtol = 1.0e-14
+        end
+    end
+
     # Cancelling negative powers must not drop terms during rational integration
     cancelling_integrands = (
         (a + x^4 * x^-2) / (a + b * x^2),
@@ -331,6 +357,35 @@ struct _TestReviewMeta end
         huge_u = Num(SymbolicUtils.term(^, X, big(typemax(Int)) + 1))
         r_2334 = integrate(huge_u * 2^(1 + 3 * (a + b * x)^2), x, RuleBasedMethod())
         @test SymbolicIntegration.contains_int(r_2334)
+    end
+
+
+    @testset "floating-point affine shift overflow" begin
+        @variables p
+        for (s, k, z, rtol_d) in (
+                (10.0f0, 40, big"-0.9875", 2eps(Float32)),
+                (100000.0, 64, big"-0.99998", 1.0e-14),
+            )
+            u = x^k
+            v = (s + s * x)^p
+            expanded = SymbolicIntegration.expand_linear_product(v, u, s, s, x)
+            @test expanded !== nothing
+            f_expanded = Symbolics.build_function(expanded, x, p; expression = Val(false))
+            f_original = Symbolics.build_function(u * v, x, p; expression = Val(false))
+            pval = big"0.37"
+            value = f_expanded(z, pval)
+            reference = f_original(z, pval)
+            @test isfinite(value)
+            @test value ≈ reference rtol = rtol_d
+
+            res = integrate(u * v, x)
+            @test !SymbolicIntegration.contains_int(res)
+            F = Symbolics.build_function(res, x, p; expression = Val(false))
+            h = big"1.0e-30"
+            slope = (F(z + h, pval) - F(z - h, pval)) / (2h)
+            @test isfinite(slope)
+            @test slope ≈ reference rtol = rtol_d
+        end
     end
 
     # Shared-DAG products and denominators must not blow up, and metadata-bearing vars must match via isequal
