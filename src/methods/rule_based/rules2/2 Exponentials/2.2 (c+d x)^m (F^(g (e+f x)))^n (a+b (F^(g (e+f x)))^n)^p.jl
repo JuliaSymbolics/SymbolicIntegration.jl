@@ -41,6 +41,10 @@ file_rules = [
                             (~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x);
                             weighted = true, fallback = generic
                         ),
+                        quadratic_euler_quotient(
+                            (~F), (~a), (~b), (~c), (~d), (~e), (~f), (~g), (~m), (~n), (~x);
+                            weighted = true
+                        ),
                         generic()
                     )
             end : nothing
