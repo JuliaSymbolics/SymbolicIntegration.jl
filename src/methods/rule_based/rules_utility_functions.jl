@@ -1428,6 +1428,7 @@ end
 
 poly_degree(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
 poly_degree(u::Symbolics.Num, x::Symbolics.Num) = poly_degree(SymbolicUtils.unwrap(u), Symbolics.unwrap(x))
+_poly_degree_canonical(u::Number, x::SymbolicUtils.BasicSymbolic) = 0
 function _poly_degree_canonical(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
     if _is_simple_poly_var(x)
         memo = IdDict{typeof(x), Bool}()
