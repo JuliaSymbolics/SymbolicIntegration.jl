@@ -1023,6 +1023,13 @@ function chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth)
         return finish_higher_subst(F_t, real_nth_root(P, s), t, f, x)
     elseif k3 isa Integer || (k3 isa Rational && isone(denominator(k3)))
         k = Int(k3)
+        if n % s == 0 && m >= 0
+            # Use the reciprocal parameter when the integrand is regular at x = 0.
+            g = (c * s * a^k / n) * Num(t)^(s * k - r - 1) / (1 - b * Num(t)^s)^(k + 1)
+            F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
+            F = finish_higher_subst(F_t, Num(x)^(n ÷ s) / real_nth_root(P, s), t, f, x)
+            F === nothing || return F
+        end
         integrand = Num(t)^(r + s - 1) / (Num(t)^s - b)^(k + 1)
         g = (-c * s * a^k / n) * integrand
         F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
@@ -1084,6 +1091,12 @@ function generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth)
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
+    if n % s == 0
+        reciprocal = -substitute(g, Dict(t => 1 / Num(t)); fold = Val(true)) / Num(t)^2
+        F_t = try_higher_integrate(reciprocal, t; useQQBar, max_residue_degree, depth)
+        F = finish_higher_subst(F_t, Num(x)^(n ÷ s) / real_nth_root(P, s), t, f, x)
+        F === nothing || return F
+    end
     F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
     F_t === nothing && return nothing
     return finish_higher_subst(F_t, chebyshev_tback(P, x, n, s), t, f, x)
@@ -2248,12 +2261,12 @@ function qqbar_to_cube_coeff(c, γ)
     return nothing
 end
 
-function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd)
+function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd; signed_root)
     K = Nemo.algebraic_closure(Nemo.QQ)
     Pp = lift_poly_qqbar(P)
     R = parent(Pp)
     n = deg + 1
-    poly(block, γ) = R([K(c) * γ^k for (c, k) in @view coeffs[(1:n) .+ (block * n)]])
+    poly(block, γ) = R([K(c) * γ^k for (c, k) in @view coeffs[(block * n + 1):((block + 1) * n)]])
     γ = Nemo.root(K(2), 3)
     A, B, C = poly(0, γ), poly(1, γ), poly(2, γ)
 
@@ -2268,6 +2281,7 @@ function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd)
     Q = parent(P)(Rational{BigInt}.(collect(Nemo.coefficients(axis_poly))))
     return real_axis_angle(U, W, P * Q, r -> radical_pole_at(r, P, Nn, Dd)) do r
         p = Pp(r)
+        p < 0 && !signed_root && return nothing
         y = p < 0 ? -Nemo.root(-p, 3) : Nemo.root(p, 3)
         by, cy2 = B(r) * y, C(r) * y^2
         return 2A(r) - by - cy2, by - cy2
@@ -2344,7 +2358,8 @@ function fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, P, Nn, Dd)
     accepted = accept_higher_primitive(F, f, x)
     accepted === nothing && return nothing
     isequal(cs[3], 0) && return accepted
-    angle = cube_real_angle(U, W, coeffs, deg, P, Nn, Dd)
+    signed_root = operation(higher_unwrap(y)) === cbrt
+    angle = cube_real_angle(U, W, coeffs, deg, P, Nn, Dd; signed_root)
     angle === nothing && return nothing
     return isequal(angle, pieces[3]) ? accepted : accept_higher_primitive(cs[1] * l1 + cs[2] * l2 + cs[3] * angle, f, x)
 end
