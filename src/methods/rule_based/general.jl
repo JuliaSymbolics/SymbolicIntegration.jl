@@ -873,233 +873,132 @@ function _quadratic_euler_series_sums(u, prec::Int)
     return s0, s1, s2
 end
 
-function _quadratic_euler_reli23(w)
-    w_primal = abs(_euler_primal(w))
-    T = typeof(w_primal)
-    if w_primal <= one(T) / 8
-        # Direct series avoids PolyLog.reli(2, ::Dual) cancelling inside -log(1 - w).
-        tol = eps(T) / 2
-        li2 = zero(w)
-        li3 = zero(w)
-        wk = one(w)
-        w_zero = iszero(w_primal)
-        for k in 1:max(64, precision(w_primal) + 16)
-            wk *= w
-            w_zero && iszero(wk) && break
-            kb = convert(T, k)
-            t2 = wk / (kb * kb)
-            t3 = t2 / kb
-            li2 += t2
-            li3 += t3
-            if !w_zero && k >= 2
-                c2 = abs(_euler_primal(t2)) <= tol * max(abs(_euler_primal(li2)), floatmin(T))
-                c3 = abs(_euler_primal(t3)) <= tol * max(abs(_euler_primal(li3)), floatmin(T))
-                c2 && c3 && break
-            end
+# Use a common working type for both evaluators. Widen extreme binary64
+# inputs before forming products or exponentials, and round only the result.
+function _quadratic_euler_evaluate(evaluate, x, weighted, base, a, b, c, d, e, f, g)
+    args = (x, base, a, b, c, d, e, f, g)
+    W = float(promote_type(map(typeof, args)..., Float64))
+    primal = _euler_primal(zero(W))
+    if primal isa BigFloat
+        return setprecision(BigFloat, _euler_target_precision(args...)) do
+            _quadratic_euler_normalized(evaluate, weighted, map(v -> convert(W, v), args)...)
         end
-        return li2, li3
     end
-    return PolyLog.reli(2, w), PolyLog.reli(3, w)
+    values = map(v -> convert(W, v), args)
+    if any(v -> _quadratic_euler_wide(_euler_primal(v)), values[2:end])
+        return _quadratic_euler_widen(W, args...) do wide_args...
+            _quadratic_euler_normalized(evaluate, weighted, wide_args...)
+        end
+    end
+    return _quadratic_euler_normalized(evaluate, weighted, values...)
 end
 
-function _quadratic_euler_log_term(lin, u, w, v, denom, rate)
-    RW = typeof(_euler_primal(u))
-    w_abs = abs(_euler_primal(w))
-    if iszero(_euler_primal(lin))
-        return w_abs < floatmin(RW) ? zero(lin) * zero(u) :
-            (lin / denom) * (lin / rate) * (w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w))
+_quadratic_euler_wide(v) = isfinite(v) && !iszero(v) && !(2.0^-80 <= abs(v) <= 2.0^80)
+
+function _quadratic_euler_widen(evaluate, ::Type{T}, args...) where {T}
+    return setprecision(BigFloat, 128) do
+        B = promote_type(T, BigFloat)
+        convert(T, evaluate(map(v -> convert(B, v), args)...))
     end
-    q = (lin / denom) * (lin / rate)
-    q_abs = abs(_euler_primal(q))
-    if w_abs >= floatmin(RW) && isfinite(q_abs) && q_abs >= floatmin(RW)
-        log1mw = w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w)
-        return q * log1mw
-    end
-    sgn = signbit(_euler_primal(denom)) ⊻ signbit(_euler_primal(rate)) ?
-        -one(RW) : one(RW)
-    if w_abs < floatmin(RW)
-        return -sgn * exp(2 * log(abs(lin)) - log(abs(denom)) - log(abs(rate)) - abs(u))
-    end
-    log1mw = w_abs > one(RW) / 2 ? log(-expm1(v)) : log1p(-w)
-    return -sgn * exp(2 * log(abs(lin)) - log(abs(denom)) - log(abs(rate)) + log(abs(log1mw)))
 end
 
-function _quadratic_euler_is_removable_zero(c, d, root, c0)
-    primal_c0 = abs(_euler_primal(c0))
-    scale = abs(_euler_primal(c)) + abs(_euler_primal(d * root))
-    return iszero(primal_c0) || primal_c0 <= 4 * eps(typeof(primal_c0)) * scale
-end
-
-function _quadratic_exp_quotient_primitive_impl(
-        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
-        c::Real, d::Real, e::Real, f::Real, g::Real, prec::Int
-    )
-    inputs = (x, base, a, b, c, d, e, f, g)
-    W = float(promote_type(map(typeof, inputs)..., Float64))
-    x, base, a, b, c, d, e, f, g = map(v -> convert(W, v), inputs)
-
-    # With `z = -b * E / a = exp(u)`, anchor the primitive at `root = -offset / rate` (`u = 0`)
-    # and evaluate the log/polylog tail in terms of `w = exp(-|u|) <= 1`.
+# Both forms become (c + d*x)^2 / (denom * (1 - exp(u))).
+function _quadratic_euler_normalized(evaluate, weighted, x, base, a, b, c, d, e, f, g)
     log_base = log(base)
     rate = g * f * log_base
     offset = g * e * log_base + (log(abs(b)) - log(abs(a)))
+    if weighted
+        rate, offset = -rate, -offset
+    end
     u = rate * x + offset
     root = -offset / rate
-    t = u / rate
     c0 = c + d * root
-    u_primal = _euler_primal(u)
-    RW = typeof(u_primal)
+    w = _euler_primal(u)
+    if iszero(w) && !iszero(c0) &&
+            abs(_euler_primal(c0)) <= 4 * eps(typeof(w)) * (abs(_euler_primal(c)) + abs(_euler_primal(d * root)))
+        return zero(u)
+    end
     denom = weighted ? b : a
-    d_over_rate = d / rate
-    d_over_rate_denom = d_over_rate / denom
+    if !(w isa BigFloat) && (abs(w) > 650 || _quadratic_euler_wide(_euler_primal(x)))
+        return _quadratic_euler_widen(typeof(u), x, c, c0, d, rate, offset, denom) do x, c, c0, d, rate, offset, denom
+            evaluate(rate * x + offset, c0, c + d * x, d, rate, denom)
+        end
+    end
+    return evaluate(u, c0, c + d * x, d, rate, denom)
+end
 
-    if abs(u_primal) <= one(RW) / 2
-        if !iszero(c0) && iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0)
-            return zero(W)
+function _quadratic_euler_log_term(lin, u, w, v, denom, rate)
+    if !(_euler_primal(lin) isa BigFloat) &&
+            (abs(_euler_primal(u)) > 650 || any(_quadratic_euler_wide, map(_euler_primal, (lin, denom, rate))))
+        W = promote_type(typeof(lin), typeof(u))
+        return _quadratic_euler_widen(W, lin, u, v, denom, rate) do l, u, v, b, r
+            _quadratic_euler_log_term(l, u, exp(v), v, b, r)
         end
-        s0, s1, s2 = _quadratic_euler_series_sums(u, prec)
-        t0 = if iszero(c0)
-            zero(W)
-        elseif weighted
-            (c0 / denom) * (c0 / rate) * (log(abs(u)) + s0)
-        else
-            (c0 / denom) * (c0 / rate) * (u - log(abs(u)) - s0)
-        end
-        if weighted
-            t1 = 2 * c0 * (d_over_rate_denom * t) * s1
-            t2 = (d * t) * (d_over_rate_denom * t) * s2
-            return t0 + t1 + t2
-        else
-            t1 = c0 * (d_over_rate_denom * t) * (u - 2 * s1)
-            t2 = (d * t) * (d_over_rate_denom * t) * (u / 3 - s2)
-            return t0 + t1 + t2
-        end
+    end
+    log1mw = _euler_primal(w) > 0.5 ? log(-expm1(v)) : log1p(-w)
+    return (lin / denom) * (lin / rate) * log1mw
+end
+
+function _quadratic_euler_reli23(w)
+    # PolyLog's Dual derivative of Li₂ uses -log(1-w). For small w,
+    # evaluate both polylogarithms by their convergent power series.
+    p = _euler_primal(w)
+    p > 0.125 && return PolyLog.reli(2, w), PolyLog.reli(3, w)
+    p <= eps(typeof(p)) && return w, w
+    li2 = li3 = wk = w
+    for k in 2:precision(p)
+        wk *= w
+        t2 = (wk / k) / k
+        li2 += t2
+        li3 += t2 / k
+        abs(_euler_primal(t2)) <= eps(typeof(p)) * p / 4 && break
+    end
+    return li2, li3
+end
+
+function _quadratic_euler_primitive(u, c0, lin, d, rate, denom)
+    p = _euler_primal(u)
+    t = u / rate
+    if abs(p) <= 0.5
+        s0, s1, s2 = _quadratic_euler_series_sums(u, precision(p))
+        constant = iszero(c0) ? zero(u) : (c0 / denom) * (c0 / rate) * (u - log(abs(u)) - s0)
+        return constant + (c0 / denom) * (d / rate) * t * (u - 2 * s1) +
+            (d * t / denom) * (d / rate) * t * (u / 3 - s2)
     end
 
     v = -abs(u)
     w = exp(v)
-    u_pos = u_primal > 0
-    s = u_pos ? one(RW) : -one(RW)
-    lin = c + d * x
-    term0 = _quadratic_euler_log_term(lin, u, w, v, denom, rate)
-    term1 = zero(W)
-    term2 = zero(W)
-    if abs(_euler_primal(w)) >= floatmin(RW)
-        li2, li3 = _quadratic_euler_reli23(w)
-        term1 = -s * 2 * d_over_rate_denom * (lin / rate) * li2
-        term2 = -2 * d_over_rate_denom * (d_over_rate / rate) * li3
-    elseif !iszero(_euler_primal(d_over_rate_denom))
-        log2_d = log(2) + log(abs(d_over_rate_denom)) - log(abs(rate)) - abs(u)
-        sgn2 = signbit(_euler_primal(denom)) ⊻ signbit(_euler_primal(rate)) ?
-            -one(RW) : one(RW)
-        term2 = -sgn2 * exp(log2_d + log(abs(d_over_rate)))
-        if iszero(_euler_primal(lin))
-            term1 = isfinite(term2) ? s * (lin / d) * rate * term2 : zero(W)
-        else
-            sgn1 = signbit(_euler_primal(d)) ⊻ signbit(_euler_primal(denom)) ⊻
-                signbit(_euler_primal(lin)) ? -one(RW) : one(RW)
-            term1 = -s * sgn1 * exp(log2_d + log(abs(lin)))
-        end
-    end
-    const1 = s * 2 * c0 * (d_over_rate_denom / rate) * (convert(RW, π)^2 / 6)
-    const2 = 2 * d_over_rate_denom * (d_over_rate / rate) * PolyLog.reli(3, one(RW))
-    k1 = term0 + term1 + term2 + const1 + const2
-    if weighted
-        poly = u_pos ?
-            t * (c0 * (c0 / denom) + t * (c0 * (d / denom) + (t * d) * (d / denom) / 3)) :
-            zero(W)
-        return poly + k1
-    else
-        poly = u_pos ? zero(W) :
-            t * (c0 * (c0 / denom) + t * (c0 * (d / denom) + (t * d) * (d / denom) / 3))
-        return poly - k1
-    end
+    li2, li3 = _quadratic_euler_reli23(w)
+    sign_u = p > 0 ? 1 : -1
+    first = _quadratic_euler_log_term(lin, u, w, v, denom, rate)
+    second = 2 * sign_u * (d / rate / denom) * (c0 / rate * (convert(typeof(p), π)^2 / 6) - lin / rate * li2)
+    third = 2 * (d / rate / denom) * (d / rate / rate) * (PolyLog.reli(3, one(p)) - li3)
+    poly = p > 0 ? zero(u) : t * (c0 * (c0 / denom) + t * (c0 * (d / denom) + (t * d) * (d / denom) / 3))
+    return poly - first - second - third
 end
 
-# Antiderivative of `(c + d * x)^2 / (a + b * E)`, or of `(c + d * x)^2 * E / (a + b * E)`
-# when `weighted`, where `E = base^(g * (e + f * x))` and `b / a < 0`. Anchored at the root
-# `u = 0` so definite integrals near `u = 0` or at large shifts do not suffer O(root^3)
-# cancellation, and expanded via a Bernoulli series for `|u| <= 1/2`.
+function _quadratic_euler_integrand(u, c0, lin, d, rate, denom)
+    p = _euler_primal(u)
+    if abs(p) <= 0.5 && iszero(c0)
+        return -(d * (u / rate)) * (d / rate / denom) * euler_bernoulli_series_derivative(0, u)
+    end
+    v = p > 0 ? -u : u
+    q = (lin / denom) * lin
+    return (p > 0 ? q * exp(v) : -q) / expm1(v)
+end
+
 function quadratic_exp_quotient_primitive(
         x::Real, weighted::Bool, base::Real, a::Real, b::Real,
         c::Real, d::Real, e::Real, f::Real, g::Real
     )
-    inputs = (x, base, a, b, c, d, e, f, g)
-    W = float(promote_type(map(typeof, inputs)..., Float64))
-    if _euler_primal(zero(W)) isa BigFloat
-        target_prec = _euler_target_precision(inputs...)
-        return setprecision(BigFloat, target_prec) do
-            _quadratic_exp_quotient_primitive_impl(
-                x, weighted, base, a, b, c, d, e, f, g, target_prec
-            )
-        end
-    end
-    return _quadratic_exp_quotient_primitive_impl(
-        x, weighted, base, a, b, c, d, e, f, g, precision(_euler_primal(zero(W)))
-    )
-end
-
-function _quadratic_exp_quotient_integrand_impl(
-        x::Real, weighted::Bool, base::Real, a::Real, b::Real,
-        c::Real, d::Real, e::Real, f::Real, g::Real
-    )
-    inputs = (x, base, a, b, c, d, e, f, g)
-    W = float(promote_type(map(typeof, inputs)..., Float64))
-    x, base, a, b, c, d, e, f, g = map(v -> convert(W, v), inputs)
-    log_base = log(base)
-    rate = g * f * log_base
-    offset = g * e * log_base + (log(abs(b)) - log(abs(a)))
-    u = rate * x + offset
-    root = -offset / rate
-    c0 = c + d * root
-    u_primal = _euler_primal(u)
-    denom = weighted ? b : a
-    if abs(u_primal) <= one(typeof(u_primal)) / 2
-        if iszero(c0)
-            # (d * u / rate)^2 / (denom * (1 - exp(±u))) = -(d * signed_t) * ((d / rate) / denom) * (arg / expm1(arg))
-            arg = weighted ? -u : u
-            signed_t = arg / rate
-            return -(d * signed_t) * ((d / rate) / denom) *
-                euler_bernoulli_series_derivative(0, arg)
-        elseif iszero(u_primal) && _quadratic_euler_is_removable_zero(c, d, root, c0)
-            return zero(W)
-        end
-    end
-    lin = c + d * x
-    iszero(lin) && return zero(W)
-    exp_arg = u_primal > 0 ? -u : u
-    expm = expm1(exp_arg)
-    if (u_primal > 0) == weighted
-        return -(lin / denom) * lin / expm
-    end
-    RW = typeof(u_primal)
-    q = (lin / denom) * lin
-    eu = exp(exp_arg)
-    q_abs = abs(_euler_primal(q))
-    eu_abs = abs(_euler_primal(eu))
-    if iszero(_euler_primal(lin))
-        return eu_abs < floatmin(RW) ? zero(lin) * zero(u) : (lin / denom) * lin * eu / expm
-    end
-    if isfinite(q_abs) && q_abs >= floatmin(RW) && eu_abs >= floatmin(RW)
-        return q * eu / expm
-    end
-    sgn = signbit(_euler_primal(denom)) ? -one(RW) : one(RW)
-    return sgn * exp(2 * log(abs(lin)) - log(abs(denom)) + exp_arg) / expm
+    return _quadratic_euler_evaluate(_quadratic_euler_primitive, x, weighted, base, a, b, c, d, e, f, g)
 end
 
 function quadratic_exp_quotient_integrand(
         x::Real, weighted::Bool, base::Real, a::Real, b::Real,
         c::Real, d::Real, e::Real, f::Real, g::Real
     )
-    inputs = (x, base, a, b, c, d, e, f, g)
-    W = float(promote_type(map(typeof, inputs)..., Float64))
-    if _euler_primal(zero(W)) isa BigFloat
-        target_prec = _euler_target_precision(inputs...)
-        return setprecision(BigFloat, target_prec) do
-            _quadratic_exp_quotient_integrand_impl(x, weighted, base, a, b, c, d, e, f, g)
-        end
-    end
-    return _quadratic_exp_quotient_integrand_impl(x, weighted, base, a, b, c, d, e, f, g)
+    return _quadratic_euler_evaluate(_quadratic_euler_integrand, x, weighted, base, a, b, c, d, e, f, g)
 end
 
 # Not `@register_symbolic`, which would define a method for every mix of symbolic and
