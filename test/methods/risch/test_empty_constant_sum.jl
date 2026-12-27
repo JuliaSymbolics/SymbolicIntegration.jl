@@ -12,7 +12,7 @@ using SymbolicUtils
         derivative = Symbolics.derivative(result, x)
         numeric_roots = SymbolicUtils.Postwalk() do term
             if SymbolicUtils.iscall(term) && isequal(SymbolicUtils.operation(term), SymbolicIntegration.Root)
-                return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))))
+                return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))).value)
             end
             return term
         end
