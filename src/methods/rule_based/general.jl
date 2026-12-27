@@ -914,9 +914,10 @@ function _quadratic_euler_normalized(evaluate, weighted, x, base, a, b, c, d, e,
     root = -offset / rate
     c0 = c + d * root
     w = _euler_primal(u)
-    if iszero(w) && !iszero(c0) &&
-            abs(_euler_primal(c0)) <= 4 * eps(typeof(w)) * (abs(_euler_primal(c)) + abs(_euler_primal(d * root)))
-        c0 = zero(c0)
+    c0_primal = _euler_primal(c0)
+    if iszero(w) && !iszero(c0_primal) &&
+            abs(c0_primal) <= 4 * eps(typeof(w)) * (abs(_euler_primal(c)) + abs(_euler_primal(d * root)))
+        c0 -= c0_primal
     end
     denom = weighted ? b : a
     if !(w isa BigFloat) && (abs(w) > 650 || _quadratic_euler_wide(_euler_primal(x)))
