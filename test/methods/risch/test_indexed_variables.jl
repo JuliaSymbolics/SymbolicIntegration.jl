@@ -244,7 +244,7 @@ end
         base = 1 + u^2
         scaled = exp(2.0 * log(base))
         unsupported_cases = (
-            ("opaque callback", 1 / (1 + x^2) + cb(scaled) - cb(base^2), x),
+            ("opaque callback depending on x", 1 / (1 + x^2) + cb(x), x),
             ("Differential with indexed coordinate", 1 / (1 + xs[1]^2) + D(scaled) - D(base^2), xs[1]),
             ("extra indexed variable", 1 / (1 + xs[1]^2) + xs[2], xs[1]),
             ("extra scalar symbol", 1 / (1 + xs[1]^2) + a, xs[1]),
