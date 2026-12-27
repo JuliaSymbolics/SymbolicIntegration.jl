@@ -616,13 +616,23 @@ function collapse_log_exp(node)
     return branch_preserving_power(only(arguments(l)), c)
 end
 
+function is_risch_callback_call(node)
+    iscall(node) || return false
+    op = operation(node)
+    SymbolicUtils.issym(op) || return false
+    # A declared dependent variable such as `u(t)` tags the call, while
+    # a callback declared as `cb(..)` tags the callable symbol as well.
+    source = Symbolics.VariableSource
+    return SymbolicUtils.hasmetadata(op, source) || !SymbolicUtils.hasmetadata(node, source)
+end
+
 function split_callback_summands(f, x)
     SymbolicUtils.isadd(f) || return nothing
     constants, remainder = typeof(f)[], typeof(f)[]
     callbacks, dependent = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}(), SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     for term in arguments(f)
         has_callback = SymbolicUtils.query(
-            node -> iscall(node) && SymbolicUtils.issym(operation(node)), term;
+            is_risch_callback_call, term;
             recurse = node -> is_inert_risch_operation(operation(node)), cache = callbacks
         )
         if has_callback && !SymbolicUtils.query(isequal(x), term; cache = dependent)
