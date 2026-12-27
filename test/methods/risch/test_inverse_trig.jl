@@ -64,6 +64,33 @@
         end
     end
 
+    @testset "Unsupported inverse-trigonometric radical quotients terminate" begin
+        for radicand in (2 - x^2, 1 // 4 - x^2, 9 - 4x^2, 1 // 3 - x^2)
+            integrand = asin(x) / sqrt(radicand)
+            @test isequal(integrate(integrand, x, RischMethod()), SymbolicIntegration.∫(integrand, x))
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+        end
+    end
+
+    @testset "Complex logarithms in inverse-trigonometric sums" begin
+        method = RischMethod(use_algebraic_closure = true, catch_errors = false)
+        for (integrand, point) in (
+                (asin(x) + 1 / (x^2 + 1), 0.0),
+                (acos(x) + 1 / (x^2 + 2), 0.3),
+                (asin(x) + 1 / (x^2 + x + 1), -0.3),
+                (asec(x) + 1 / (x^2 + 1), 2.0),
+            )
+            primitive = integrate(integrand, x, method)
+            F = Symbolics.build_function(primitive, x; expression = Val(false))
+            f = Symbolics.build_function(integrand, x; expression = Val(false))
+            h = 1.0e-5
+            @test isapprox((F(point + h) - F(point - h)) / (2h), f(point); rtol = 1.0e-8)
+            derivative = Symbolics.expand_derivatives(Differential(x)(primitive))
+            dF = Symbolics.build_function(derivative, x; expression = Val(false))
+            @test isapprox(dF(point), f(point); rtol = 1.0e-8)
+        end
+    end
+
     @testset "Radical helpers keep square-root and cube-root semantics" begin
         radicand = 1 + x^2
         unwrapped = Symbolics.unwrap(radicand)

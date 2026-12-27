@@ -2483,7 +2483,7 @@ function integrate_risch(
             return integrate_risch(
                 SymbolicUtils.Rewriters.Postwalk(constant_rational_power; options...)(f), x;
                 useQQBar, max_radical_residue_degree, non_symbol_coordinate,
-                catchNotImplementedError = false, catchAlgorithmFailedError = false
+                catchNotImplementedError = false, catchAlgorithmFailedError = false, inverse_trig_depth
             )
         end
         rewrite = if non_symbol_coordinate

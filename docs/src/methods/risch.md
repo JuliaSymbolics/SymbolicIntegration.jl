@@ -356,9 +356,10 @@ integrate(x^2 * asin(x), x, RischMethod())
 `RischMethod` integrates integrands built from `asin`, `acos`, `asec` and
 `acsc`. A single inverse-trigonometric atom of the integration variable is
 rewritten by the matching trigonometric substitution, including square roots
-of `1 - x^2` or `x^2 - 1` that appear with it. Powers such as `asin(x^2)`
-are reduced by substituting the monomial argument. Remaining products use
-integration by parts when the differentiated remainder can be integrated.
+of `1 - x^2` or `x^2 - 1` that appear with it. Compositions such as
+`asin(x^2)` are reduced by substituting the monomial argument. Remaining
+products use integration by parts when the differentiated remainder can be
+integrated. Quotients such as `asin(x) / sqrt(2 - x^2)` stay unevaluated.
 
 ```julia
 integrate(asin(x), x, RischMethod())

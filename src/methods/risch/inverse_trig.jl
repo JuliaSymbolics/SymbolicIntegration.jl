@@ -177,6 +177,7 @@ function real_log_form(node)
             iscall(current) || return nothing
             operation(current) === log || return nothing
             arg = only(arguments(current))
+            SymbolicUtils.symtype(arg) <: Real || return nothing
             iscall(arg) && operation(arg) === abs && return nothing
             return log(abs(arg))
         end
@@ -275,7 +276,7 @@ function reciprocal_radical(kind, x)
     return x^2 - 1
 end
 
-function try_risch_integral(f, x; useQQBar, max_residue_degree, inverse_trig_depth)
+function try_risch_integral(f, x; useQQBar, max_residue_degree)
     f = Symbolics.unwrap(f)
     x = Symbolics.unwrap(x)
     if f isa Number
@@ -285,7 +286,7 @@ function try_risch_integral(f, x; useQQBar, max_residue_degree, inverse_trig_dep
         result = integrate_risch(
             f, x; useQQBar, max_radical_residue_degree = max_residue_degree,
             catchNotImplementedError = false, catchAlgorithmFailedError = false,
-            inverse_trig_depth
+            inverse_trig_depth = INVERSE_TRIG_MAX_DEPTH + 1
         )
         result = Symbolics.unwrap(result)
         contains_int(result) && return nothing
@@ -297,14 +298,14 @@ function try_risch_integral(f, x; useQQBar, max_residue_degree, inverse_trig_dep
 end
 
 function integrate_solved(f, x; useQQBar, max_residue_degree, inverse_trig_depth)
-    result = try_risch_integral(f, x; useQQBar, max_residue_degree, inverse_trig_depth)
+    result = try_risch_integral(f, x; useQQBar, max_residue_degree)
     result !== nothing && return result
     rewritten = rewrite_inverse_remainder(f, x)
     if !isequal(Symbolics.unwrap(rewritten), Symbolics.unwrap(f))
-        result = try_risch_integral(rewritten, x; useQQBar, max_residue_degree, inverse_trig_depth)
+        result = try_risch_integral(rewritten, x; useQQBar, max_residue_degree)
         result !== nothing && return result
     end
-    result = integrate_circle_radical(rewritten, x; useQQBar, max_residue_degree, inverse_trig_depth)
+    result = integrate_circle_radical(rewritten, x; useQQBar, max_residue_degree)
     result !== nothing && return result
     if inverse_trig_depth < INVERSE_TRIG_MAX_DEPTH && contains_inverse_trig(rewritten)
         return integrate_inverse_trig(
@@ -539,7 +540,7 @@ function collect_circle_radicands!(radicands, node, x)
     return radicands
 end
 
-function integrate_circle_radical(f, x; useQQBar, max_residue_degree, inverse_trig_depth)
+function integrate_circle_radical(f, x; useQQBar, max_residue_degree)
     radicands = collect_circle_radicands!(Tuple{Rational{BigInt}, Rational{BigInt}}[], f, x)
     length(radicands) == 1 || return nothing
     constant, quadratic = only(radicands)
@@ -563,9 +564,7 @@ function integrate_circle_radical(f, x; useQQBar, max_residue_degree, inverse_tr
     rewritten = Symbolics.unwrap(simplify(rewritten))
     contains_inverse_trig(rewritten) && return nothing
     integrand = Symbolics.unwrap(simplify(rewritten * Symbolics.unwrap(scale * cos(th))))
-    primitive = try_risch_integral(
-        integrand, th; useQQBar, max_residue_degree, inverse_trig_depth
-    )
+    primitive = try_risch_integral(integrand, th; useQQBar, max_residue_degree)
     primitive === nothing && return nothing
     back = substitute(primitive, Dict(th => asin(x / scale)); fold = Val(false))
     return real_log_form(back)
@@ -577,7 +576,7 @@ function unique_inverse_atom(f)
     return inverse_trig_atom(only(atoms)), only(atoms)
 end
 
-function integrate_by_inverse_substitution(f, x, kind; useQQBar, max_residue_degree, inverse_trig_depth)
+function integrate_by_inverse_substitution(f, x, kind; useQQBar, max_residue_degree)
     u = fresh_inverse_trig_symbol()
     data = substitution_data(kind, u)
     data === nothing && return nothing
@@ -586,9 +585,7 @@ function integrate_by_inverse_substitution(f, x, kind; useQQBar, max_residue_deg
     rewritten = rewrite_substituted_radicals(substituted, kind, u)
     contains_inverse_trig(rewritten) && return nothing
     integrand = rewritten * jacobian
-    primitive = try_risch_integral(
-        integrand, u; useQQBar, max_residue_degree, inverse_trig_depth
-    )
+    primitive = try_risch_integral(integrand, u; useQQBar, max_residue_degree)
     primitive === nothing && return nothing
     back = substitute(primitive, Dict(u => kind(x)); fold = Val(false))
     back = real_log_form(back)
@@ -728,9 +725,7 @@ function integrate_inverse_trig_sum(f, x; useQQBar, max_residue_degree, inverse_
     iscall(f) && operation(f) === (+) || return nothing
     total = 0
     for term in arguments(f)
-        primitive = try_risch_integral(
-            term, x; useQQBar, max_residue_degree, inverse_trig_depth = inverse_trig_depth + 1
-        )
+        primitive = try_risch_integral(term, x; useQQBar, max_residue_degree)
         if primitive === nothing && contains_inverse_trig(term)
             primitive = integrate_inverse_trig(
                 term, x; useQQBar, max_residue_degree, inverse_trig_depth = inverse_trig_depth + 1
@@ -760,7 +755,7 @@ function integrate_inverse_trig(
     summed = integrate_inverse_trig_sum(
         f, x; useQQBar, max_residue_degree, inverse_trig_depth
     )
-    summed !== nothing && return real_log_form(summed)
+    summed !== nothing && return summed
 
     unique = unique_inverse_atom(f)
     if unique !== nothing
@@ -771,7 +766,7 @@ function integrate_inverse_trig(
         powered !== nothing && return real_log_form(powered)
         if isequal(arg, x)
             substituted = integrate_by_inverse_substitution(
-                f, x, kind; useQQBar, max_residue_degree, inverse_trig_depth
+                f, x, kind; useQQBar, max_residue_degree
             )
             substituted !== nothing && return substituted
         end
