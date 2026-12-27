@@ -637,22 +637,47 @@ end
 const trig_functions = [sin, cos, tan, cot, sec, csc]
 istrig(funct) = in(funct, trig_functions)
 
-function ext_coeff(u, x)
-    try
-        coeffs, _ = Symbolics.polynomial_coeffs(u, [x])
-        return get(coeffs, x, zero(u))
-    catch
-        return 0
+function _canonicalize_raw_term_divisions(u, cache)
+    SymbolicUtils.iscall(u) || return u
+    return get!(cache, u) do
+        op = SymbolicUtils.operation(u)
+        if !(op === (+) || op === (-) || op === (*) || op === (/) || op === (^))
+            u
+        else
+            args = SymbolicUtils.arguments(u)
+            changed = false
+            newargs = map(args) do arg
+                rewritten = _canonicalize_raw_term_divisions(arg, cache)
+                changed |= rewritten !== arg
+                rewritten
+            end
+            if SymbolicUtils.isterm(u) && op === (/)
+                symbolic_iszero(newargs[2]) ? u : newargs[1] / newargs[2]
+            elseif changed
+                maketerm(typeof(u), op, newargs, metadata(u); type = SymbolicUtils.symtype(u))
+            else
+                u
+            end
+        end
     end
 end
 
+function _canonicalize_raw_term_divisions(u)
+    u = SymbolicUtils.unwrap(u)
+    u isa SymbolicUtils.BasicSymbolic || return u
+    return _canonicalize_raw_term_divisions(u, IdDict{typeof(u), typeof(u)}())
+end
+
+function ext_coeff(u, x)
+    u = _canonicalize_raw_term_divisions(u)
+    coeffs, _ = Symbolics.polynomial_coeffs(u, [x])
+    return get(coeffs, x, zero(u))
+end
+
 function ext_coeff(u, x, n)
-    try
-        coeffs, _ = Symbolics.polynomial_coeffs(u, [x])
-        return get(coeffs, x^n, zero(u))
-    catch
-        return 0
-    end
+    u = _canonicalize_raw_term_divisions(u)
+    coeffs, _ = Symbolics.polynomial_coeffs(u, [x])
+    return get(coeffs, x^n, zero(u))
 end
 
 # SimplifyIntegrand[u,x] simplifies u and returns the result in a standard form recognizable by integration rules
@@ -669,6 +694,8 @@ end
 const _ExactShiftNumber = Union{Integer, Rational, Complex{<:Union{Integer, Rational}}}
 
 _widen_exact(v::_ExactShiftNumber) = big(v)
+_widen_exact(v::AbstractFloat) = big(v)
+_widen_exact(v::Complex{<:AbstractFloat}) = big(v)
 _widen_exact(v) = v
 
 # Leave headroom for downstream arithmetic in the rules.
@@ -708,7 +735,7 @@ function expand_linear_product(v, u, a, b, x)
     contains_var(a, b, x) && throw(ArgumentError("a and b must be constants (free of x)"))
     symbolic_iszero(b) && return nothing
 
-    u_unwrapped = SymbolicUtils.unwrap(u)
+    u_unwrapped = _canonicalize_raw_term_divisions(u)
     x_unwrapped = SymbolicUtils.unwrap(x)
     coeffs_map, residual = try
         Symbolics.polynomial_coeffs(u_unwrapped, [x_unwrapped])
@@ -1390,7 +1417,7 @@ end
 monomial(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
 monomial(u::Symbolics.Num, x::Symbolics.Num) = monomial(SymbolicUtils.unwrap(u), SymbolicUtils.unwrap(x))
 function monomial(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
-    _is_simple_poly_var(x) && return _degree(u, x, IdDict{typeof(x), Bool}(), false)
+    _is_simple_poly_var(x) && return _degree(_canonicalize_raw_term_divisions(u), x, IdDict{typeof(x), Bool}(), false)
     !SymbolicUtils.iscall(u) && !eq(u, x) && return 0
     f(p) = !contains_var(p, x)
     degree = (@rule (~!b::f) * x^(~!m::(y -> f(y) && ext_isinteger(y))) => ~m)(u)
@@ -1401,7 +1428,7 @@ end
 
 poly_degree(u::Number, x::Union{SymbolicUtils.BasicSymbolic, Symbolics.Num}) = 0
 poly_degree(u::Symbolics.Num, x::Symbolics.Num) = poly_degree(SymbolicUtils.unwrap(u), Symbolics.unwrap(x))
-function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
+function _poly_degree_canonical(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
     if _is_simple_poly_var(x)
         memo = IdDict{typeof(x), Bool}()
         # Keep x-free denominators out of expansion, which can duplicate shared subtrees.
@@ -1422,6 +1449,10 @@ function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbo
         degree = max(degree, d)
     end
     return degree
+end
+
+function poly_degree(u::SymbolicUtils.BasicSymbolic, x::SymbolicUtils.BasicSymbolic)
+    return _poly_degree_canonical(_canonicalize_raw_term_divisions(u), x)
 end
 
 # quadratic(u,x) returns True iff u is a polynomial of degree 2 and not a monomial of the form x^2
@@ -1451,12 +1482,16 @@ function poly(u, x, n)
 end
 
 function poly_coefficients(p, x)
-    deg = poly_degree(p, x)
+    p = _canonicalize_raw_term_divisions(p)
+    x = SymbolicUtils.unwrap(x)
+    deg = _poly_degree_canonical(p, x)
     deg === nothing && throw("first argument is not a polynomial")
     p = expand(p)
+    coeffs_map, residual = Symbolics.polynomial_coeffs(p, [x])
+    symbolic_iszero(residual) || throw("first argument is not a polynomial")
     coeffs = Num[]
     for i in 0:deg
-        push!(coeffs, ext_coeff(p, x, i))
+        push!(coeffs, get(coeffs_map, x^i, zero(p)))
     end
     return coeffs
 end
