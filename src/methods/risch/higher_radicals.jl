@@ -226,13 +226,15 @@ function higher_sample_points(f, x)
         try
             v = evaluate_higher_big(f, x, t)
             v isa Real && isfinite(v) || continue
+            if t == 0
+                at_zero = true
+                continue
+            end
             abs(v) > big(10)^20 && continue
             if t < 0
                 length(neg) < 4 && push!(neg, t)
-            elseif t > 0
-                length(pos) < 4 && push!(pos, t)
             else
-                at_zero = true
+                length(pos) < 4 && push!(pos, t)
             end
         catch e
             e isa Union{DomainError, DivideError} || rethrow()
@@ -1004,6 +1006,30 @@ function chebyshev_tback(P, x, n, s)
     return real_nth_root(P / Num(x)^n, s)
 end
 
+function reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+    n % s == 0 || return nothing
+    rational = qq_rational(g, t)
+    rational === nothing && return nothing
+    num, den = numerator(rational), denominator(rational)
+    z = gen(parent(num))
+
+    # If b = -shift³, y + shift*x^(n/3) is nonzero since y³ + (shift*x^(n/3))³ = P(0).
+    shift = s == 3 ? rational_cube_root(-b) : nothing
+    shift = shift === nothing ? 0 // 1 : Rational{BigInt}(shift)
+    reciprocal = (one(z) // z) - shift
+    transformed = (-one(z) // z^2) * (num(reciprocal) // den(reciprocal))
+
+    u = Num(x)^(n ÷ s)
+    back = u / (real_nth_root(P, s) + shift * u)
+    F = try
+        integrate_rational_parameter(transformed, back; max_residue_degree)
+    catch e
+        e isa Union{NotImplementedError, AlgorithmFailedError, DomainError, DivideError} || rethrow()
+        return nothing
+    end
+    return accept_higher_primitive(F, f, x)
+end
+
 function chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth)
     matched = match_binomial_power(f, x)
     matched === nothing && return nothing
@@ -1023,15 +1049,10 @@ function chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth)
         return finish_higher_subst(F_t, real_nth_root(P, s), t, f, x)
     elseif k3 isa Integer || (k3 isa Rational && isone(denominator(k3)))
         k = Int(k3)
-        if n % s == 0 && m >= 0
-            # Use the reciprocal parameter when the integrand is regular at x = 0.
-            g = (c * s * a^k / n) * Num(t)^(s * k - r - 1) / (1 - b * Num(t)^s)^(k + 1)
-            F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
-            F = finish_higher_subst(F_t, Num(x)^(n ÷ s) / real_nth_root(P, s), t, f, x)
-            F === nothing || return F
-        end
         integrand = Num(t)^(r + s - 1) / (Num(t)^s - b)^(k + 1)
         g = (-c * s * a^k / n) * integrand
+        F = reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+        F === nothing || return F
         F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
         F_t === nothing && return nothing
         return finish_higher_subst(F_t, chebyshev_tback(P, x, n, s), t, f, x)
@@ -1091,12 +1112,8 @@ function generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth)
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    if n % s == 0
-        reciprocal = -substitute(g, Dict(t => 1 / Num(t)); fold = Val(true)) / Num(t)^2
-        F_t = try_higher_integrate(reciprocal, t; useQQBar, max_residue_degree, depth)
-        F = finish_higher_subst(F_t, Num(x)^(n ÷ s) / real_nth_root(P, s), t, f, x)
-        F === nothing || return F
-    end
+    F = reciprocal_binomial_primitive(g, t, f, x, P, b, n, s; max_residue_degree)
+    F === nothing || return F
     F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
     F_t === nothing && return nothing
     return finish_higher_subst(F_t, chebyshev_tback(P, x, n, s), t, f, x)
@@ -1866,14 +1883,8 @@ function rational_square_root(c)
 end
 
 function integer_cube_root(z)
-    z == 0 && return big(0)
-    s = sign(z)
-    a = abs(z)
-    r = round(BigInt, Float64(a)^(1 / 3))
-    for t in (r - 2):(r + 2)
-        t >= 0 && t^3 == a && return s * t
-    end
-    return nothing
+    exact, r = Nemo.is_power(Nemo.ZZ(z), 3)
+    return exact ? BigInt(r) : nothing
 end
 
 function rational_cube_root(q)
@@ -2154,10 +2165,10 @@ function poly_from_quadratic_coeffs(pcs, d, x)
     return s
 end
 
-function real_axis_angle(coordinates_at, U, W, axis_poly, is_pole)
+function real_axis_angle(coordinates_at, U, W, x, axis_poly, is_pole)
     iszero(axis_poly) && return nothing
     K = Nemo.algebraic_closure(Nemo.QQ)
-    negative_axis = positive_axis = false
+    crossings = Tuple{Nemo.QQBarFieldElem, Bool}[]
     for r in unique(Nemo.roots(K, axis_poly))
         Nemo.isreal(r) && !is_pole(r) || continue
         coordinates = coordinates_at(r)
@@ -2165,13 +2176,31 @@ function real_axis_angle(coordinates_at, U, W, axis_poly, is_pole)
         u, w = coordinates
         iszero(w) || continue
         iszero(u) && return nothing
-        negative_axis |= u < 0
-        positive_axis |= u > 0
+        push!(crossings, (r, u < 0))
     end
-    # Rotating by π moves the cut while preserving the derivative of the angle.
-    !negative_axis && return atan(W, U)
-    !positive_axis && return atan(-W, -U)
-    return nothing
+    all(c -> !last(c), crossings) && return atan(W, U)
+    all(last, crossings) && return atan(-W, -U)
+
+    # Switch cuts between intersections on opposite rays. Both angles are smooth at the switch.
+    sort!(crossings; by = first)
+    principal, rotated = atan(W, U), atan(-W, -U)
+    prev = first(crossings)
+    angle = last(prev) ? rotated : principal
+    offset = 0
+    for crossing in Iterators.drop(crossings, 1)
+        if last(crossing) != last(prev)
+            threshold = (first(prev) + first(crossing)) / 2
+            coordinates = coordinates_at(threshold)
+            if coordinates !== nothing && !is_pole(threshold)
+                w = last(coordinates)
+                offset += (last(crossing) ? 1 : -1) * (w > 0 ? 1 : -1)
+            end
+            next_angle = last(crossing) ? rotated : principal
+            angle = ifelse(Num(x) < Num(euler_coefficient(threshold)), angle, next_angle + offset * Num(π))
+        end
+        prev = crossing
+    end
+    return angle
 end
 
 function radical_pole_at(r, P, N, D)
@@ -2198,7 +2227,7 @@ function hyperelliptic_class_term(found, entries, d, P, Nn, Dd, y, x)
     U = poly_to_num(Ap, x) + poly_to_num(Aq, x) * y
     W = δ * (poly_to_num(Bp, x) + poly_to_num(Bq, x) * y)
     iszero(Bp) && iszero(Bq) && return Num(0)
-    angle = real_axis_angle(U, W, Bp^2 - P * Bq^2, r -> radical_pole_at(r, P, Nn, Dd)) do r
+    angle = real_axis_angle(U, W, x, Bp^2 - P * Bq^2, r -> radical_pole_at(r, P, Nn, Dd)) do r
         p = peval_qqbar(P, r)
         p < 0 && return nothing
         s = sqrt(p)
@@ -2261,7 +2290,7 @@ function qqbar_to_cube_coeff(c, γ)
     return nothing
 end
 
-function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd; signed_root)
+function cube_real_angle(U, W, x, coeffs, deg, P, Nn, Dd; signed_root)
     K = Nemo.algebraic_closure(Nemo.QQ)
     Pp = lift_poly_qqbar(P)
     R = parent(Pp)
@@ -2279,7 +2308,7 @@ function cube_real_angle(U, W, coeffs, deg, P, Nn, Dd; signed_root)
         end
     end
     Q = parent(P)(Rational{BigInt}.(collect(Nemo.coefficients(axis_poly))))
-    return real_axis_angle(U, W, P * Q, r -> radical_pole_at(r, P, Nn, Dd)) do r
+    return real_axis_angle(U, W, x, P * Q, r -> radical_pole_at(r, P, Nn, Dd)) do r
         p = Pp(r)
         p < 0 && !signed_root && return nothing
         y = p < 0 ? -Nemo.root(-p, 3) : Nemo.root(p, 3)
@@ -2359,7 +2388,7 @@ function fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, P, Nn, Dd)
     accepted === nothing && return nothing
     isequal(cs[3], 0) && return accepted
     signed_root = operation(higher_unwrap(y)) === cbrt
-    angle = cube_real_angle(U, W, coeffs, deg, P, Nn, Dd; signed_root)
+    angle = cube_real_angle(U, W, x, coeffs, deg, P, Nn, Dd; signed_root)
     angle === nothing && return nothing
     return isequal(angle, pieces[3]) ? accepted : accept_higher_primitive(cs[1] * l1 + cs[2] * l2 + cs[3] * angle, f, x)
 end

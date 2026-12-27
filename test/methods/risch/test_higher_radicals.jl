@@ -78,7 +78,7 @@
         ((-1 + x^4) / (sqrt(1 + x^2 + x^4) * x^2), (0.3, 0.7, 1.4)),
         (1 / (x * (1 - x^3)^(1 // 3)), (-0.6, 0.3, 0.7)),
         (1 / (-5 + 7x - 3x^2 + x^3)^(1 // 3), (1.4, 2.0, 2.8)),
-        (x * (1 - x^3)^(1 // 3), (-0.6, 0.3, 0.7)),
+        (x * (1 - x^3)^(1 // 3), (-0.6, 0.0, 0.3, 0.7)),
         ((1 - x^3)^(1 // 3) / x, (-0.6, 0.3, 0.7)),
         (sqrt(1 + x^4) / (1 - x^4), (-0.3, 0.0, 0.3, 0.7, 1.4)),
         (x / (sqrt(-1 + x^3) * (8 + x^3)), (1.4, 2.0, 2.8)),
@@ -87,7 +87,7 @@
         (1 / ((2 + x^3)^(1 // 3) * (1 + x)), (0.3, 0.8, 1.4)),
         (x^2 / ((1 - x^3)^(1 // 3) * (1 + x^3)), (-0.6, 0.3, 0.7)),
         ((1 - x) / ((1 + x^3)^(1 // 3) * (1 + x + x^2)), (0.3, 0.8, 1.4)),
-        ((1 - x^3)^(2 // 3), (-0.6, 0.3, 0.7)),
+        ((1 - x^3)^(2 // 3), (-0.6, 0.0, 0.3, 0.7)),
         ((1 - x^3)^(2 // 3) / x, (-0.6, 0.3, 0.7)),
     )
 
@@ -135,6 +135,16 @@
             value = evaluate(point)
             @test value isa Real && isfinite(value)
         end
+    end
+
+    @testset "Binomial primitives at a vanishing cube root" begin
+        for f in (x * (1 - x^3)^(1 // 3), (1 - x^3)^(2 // 3))
+            F = integrate(f, x, method)
+            value = evaluate_numeric(F, 1.0)
+            @test value isa Real && isfinite(value)
+        end
+        root = big(10)^18 + 3
+        @test SymbolicIntegration.integer_cube_root(root^3) == root
     end
 
     @testset "Concurrent higher-radical integrations" begin
