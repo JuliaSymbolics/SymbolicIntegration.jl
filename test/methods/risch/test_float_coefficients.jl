@@ -22,6 +22,22 @@
         end
     end
 
+    @testset "Rational powers of constants: $f" for (f, exact_integrand) in (
+            (Num(3)^(1 // 2) * x, y -> sqrt(3) * y),
+            (Num(2)^(1 // 3) * x * exp(x), y -> cbrt(2) * y * exp(y)),
+            (Num(5)^(-3 // 2) * log(x), y -> 5^(-1.5) * log(y)),
+            (Num(2 // 3)^(1 // 2) / (1 + x^2), y -> sqrt(2 / 3) / (1 + y^2)),
+            (1 / (Num(3)^(1 // 2) + x), y -> 1 / (sqrt(3) + y)),
+            (sin(Num(3)^(1 // 2) * x), y -> sin(sqrt(3) * y)),
+            ((1 + Num(3)^(1 // 2))^(1 // 2) * exp(x), y -> sqrt(1 + sqrt(3)) * exp(y)),
+        )
+        derivative = expand_derivatives(D(integrate(f, x, method)))
+        evaluate = Symbolics.build_function(derivative, x; expression = Val(false))
+        for value in (0.5, 1.0, 2.25)
+            @test isapprox(evaluate(value), exact_integrand(value); rtol = 1.0e-12)
+        end
+    end
+
     setprecision(BigFloat, 256) do
         rate = Rational{BigInt}(0.1)
         left, right = BigFloat("0.25"), BigFloat("1.25")
