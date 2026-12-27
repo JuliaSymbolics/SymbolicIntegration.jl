@@ -5,6 +5,7 @@
             op = SymbolicUtils.operation(term)
             if isequal(op, SymbolicIntegration.Root)
                 arg = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term)))
+                arg = arg isa SymbolicIntegration.AlgebraicRoot ? arg.value : arg
                 return SymbolicIntegration.algebraic_root_value(arg)
             elseif op === SymbolicIntegration.algebraic_real ||
                     op === SymbolicIntegration.algebraic_imag
@@ -16,8 +17,8 @@
     end
     function evaluate_numeric(f, point)
         return setprecision(BigFloat, 256) do
-            value = substitute(f, Dict(x => BigFloat(point)); fold = Val(true))
-            value = numeric_roots(Symbolics.unwrap(value))
+            f = numeric_roots(Symbolics.unwrap(f))
+            value = substitute(f, Dict(Symbolics.unwrap(x) => BigFloat(point)); fold = Val(true))
             return Symbolics.value(value)
         end
     end
@@ -30,8 +31,8 @@
         (1 / (sqrt(1 - x^3) * x), (-0.6, 0.3, 0.7)),
         (x / sqrt(-71 - 96x + 10x^2 + x^4), (-2.0, -1.3, 4.6)),
         (sqrt(1 + x^3) / x, (-0.6, 0.4, 1.2)),
-        ((1 + x^2) / (sqrt(1 + x^4) * (1 - x^2)), (0.3, 0.7, 1.4)),
-        ((1 - x^2) / (sqrt(1 + x^4) * (1 + x^2)), (0.3, 0.7, 1.4)),
+        ((1 + x^2) / (sqrt(1 + x^4) * (1 - x^2)), (-0.3, 0.0, 0.3, 0.7, 1.4)),
+        ((1 - x^2) / (sqrt(1 + x^4) * (1 + x^2)), (-0.3, 0.0, 0.3, 0.7, 1.4)),
         (x / sqrt(1 - x^4), (-0.6, 0.0, 0.6)),
         (1 / (sqrt(1 + x^4) * x), (0.4, 0.8, 1.3)),
         (x / sqrt(1 + x^2 + x^4), (-1.2, 0.0, 1.2)),
@@ -72,14 +73,14 @@
         ((-1 + x^3) / (2 + x^3)^(1 // 3), (0.3, 0.8, 1.4)),
         ((1 + x^4)^(3 // 4) / (2 + x^4)^2, (0.3, 0.8, 1.4)),
         (1 / ((3 + 3x + 3x^2 + x^3)^(1 // 3) * (3x + 3x^2 + x^3)), (0.3, 0.8, 1.4)),
-        ((1 + x^2) / (sqrt(1 + x^2 + x^4) * (1 - x^2)), (0.3, 0.7, 1.4)),
-        ((1 - x^2) / (sqrt(1 + x^2 + x^4) * (1 + x^2)), (0.3, 0.7, 1.4)),
+        ((1 + x^2) / (sqrt(1 + x^2 + x^4) * (1 - x^2)), (-0.3, 0.0, 0.3, 0.7, 1.4)),
+        ((1 - x^2) / (sqrt(1 + x^2 + x^4) * (1 + x^2)), (-0.3, 0.0, 0.3, 0.7, 1.4)),
         ((-1 + x^4) / (sqrt(1 + x^2 + x^4) * x^2), (0.3, 0.7, 1.4)),
         (1 / (x * (1 - x^3)^(1 // 3)), (-0.6, 0.3, 0.7)),
         (1 / (-5 + 7x - 3x^2 + x^3)^(1 // 3), (1.4, 2.0, 2.8)),
         (x * (1 - x^3)^(1 // 3), (-0.6, 0.3, 0.7)),
         ((1 - x^3)^(1 // 3) / x, (-0.6, 0.3, 0.7)),
-        (sqrt(1 + x^4) / (1 - x^4), (0.3, 0.7, 1.4)),
+        (sqrt(1 + x^4) / (1 - x^4), (-0.3, 0.0, 0.3, 0.7, 1.4)),
         (x / (sqrt(-1 + x^3) * (8 + x^3)), (1.4, 2.0, 2.8)),
         ((1 + x) / (sqrt(1 + x^3) * (-2 + x)), (-0.6, 0.3, 1.2)),
         ((-1 + x) / ((2 + x^3)^(1 // 3) * (1 + x)), (0.3, 0.8, 1.4)),
@@ -97,12 +98,54 @@
             @test !SymbolicIntegration.contains_int(Symbolics.unwrap(result))
             derivative = Symbolics.expand_derivatives(Differential(x)(result))
             for point in points
+                primitive_value = evaluate_numeric(result, point)
+                @test primitive_value isa Real && isfinite(primitive_value)
                 value = evaluate_numeric(derivative, point)
                 expected = evaluate_numeric(integrand, point)
                 @test value isa Number && expected isa Number
                 @test isfinite(real(value)) && isfinite(real(expected))
                 @test isapprox(value, expected; rtol = big(1.0e-10), atol = big(1.0e-12))
             end
+        end
+    end
+
+    @testset "Primitive increments on smooth real intervals" begin
+        for (integrand, a, b) in (
+                (1 / ((1 + x) * (2 + x^3)^(1 // 3)), -1.24, -1.23),
+                ((1 - x) / ((1 + x^3)^(1 // 3) * (1 + x + x^2)), -0.642, -0.641),
+                (sqrt(1 + x^4) / (1 - x^4), -0.05, 0.05),
+                ((1 - x^2) / (sqrt(1 + x^4) * (1 + x^2)), -0.05, 0.05),
+            )
+            F = integrate(integrand, x, method)
+            h = (b - a) / 32
+            expected = h / 3 * (
+                evaluate_numeric(integrand, a) + evaluate_numeric(integrand, b) +
+                    sum((isodd(i) ? 4 : 2) * evaluate_numeric(integrand, a + i * h) for i in 1:31)
+            )
+            @test evaluate_numeric(F, b) - evaluate_numeric(F, a) ≈ expected rtol = 1.0e-8
+        end
+    end
+
+    @testset "Concurrent higher-radical integrations" begin
+        f = x / sqrt(1 - x^4)
+        for integrate_f in (
+                () -> SymbolicIntegration.integrate_higher_radicals(f, x),
+                () -> Symbolics.unwrap(integrate(f, x, method)),
+            )
+            expected = integrate_f()
+            @test expected !== nothing && !SymbolicIntegration.contains_int(expected)
+            start = Base.Event()
+            tasks = [
+                Threads.@spawn(
+                    begin
+                        wait(start)
+                        integrate_f()
+                    end
+                ) for _ in 1:16
+            ]
+            notify(start)
+            @test all(isequal(expected), fetch.(tasks))
+            @test isequal(integrate_f(), expected)
         end
     end
 

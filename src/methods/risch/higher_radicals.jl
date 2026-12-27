@@ -3,7 +3,6 @@
 # integrand such as `1/sqrt(1-x^2)` is still declined unless it appears after a
 # higher-degree reduction.
 
-const _HIGHER_RADICAL_DEPTH = Ref(0)
 const _HIGHER_RADICAL_MAX_DEPTH = 6
 const _HIGHER_RADICAL_MAX_DEGREE = 24
 
@@ -202,7 +201,8 @@ function evaluate_higher_numeric(expr, x, point)
         if SymbolicUtils.iscall(term)
             op = SymbolicUtils.operation(term)
             if isequal(op, Root)
-                return higher_root_number(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))), T)
+                root = unwrap_const(only(arguments(term))).value
+                return higher_root_number(root, T)
             elseif op === algebraic_real || op === algebraic_imag
                 arg = SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term)))
                 return T(op(arg))
@@ -215,28 +215,31 @@ function evaluate_higher_numeric(expr, x, point)
 end
 
 function evaluate_higher_big(expr, x, point)
-    return setprecision(BigFloat, 256) do
-        evaluate_higher_numeric(expr, x, BigFloat(point))
-    end
+    return evaluate_higher_numeric(expr, x, BigFloat(point))
 end
 
 function higher_sample_points(f, x)
     neg = Float64[]
     pos = Float64[]
+    at_zero = false
     for t in (-2.2, -1.8, -1.3, -0.9, -0.6, -0.4, -0.3, 0.0, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9, 1.1, 1.2, 1.4, 1.8, 2.2, 2.8, 3.5, 4.0, 4.6)
         try
             v = evaluate_higher_big(f, x, t)
-            v isa Number && isfinite(real(v)) || continue
+            v isa Real && isfinite(v) || continue
             abs(v) > big(10)^20 && continue
             if t < 0
                 length(neg) < 4 && push!(neg, t)
             elseif t > 0
                 length(pos) < 4 && push!(pos, t)
+            else
+                at_zero = true
             end
-        catch
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
         end
         length(neg) >= 4 && length(pos) >= 4 && break
     end
+    at_zero && push!(neg, 0.0)
     return vcat(neg, pos)
 end
 
@@ -270,21 +273,26 @@ function higher_deriv_matches(F, f, x, pts)
         fv = nothing
         try
             fv = evaluate_higher_big(f, x, pt)
-        catch
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
             continue
         end
-        fv isa Number && isfinite(real(fv)) || continue
-        dv = try
-            evaluate_higher_big(d, x, pt)
-        catch
+        fv isa Real && isfinite(fv) || continue
+        local dv
+        try
+            value = evaluate_higher_big(F, x, pt)
+            value isa Real && isfinite(value) || return false
+            dv = evaluate_higher_big(d, x, pt)
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
             return false
         end
-        dv isa Number && isfinite(real(dv)) || return false
+        dv isa Real && isfinite(dv) || return false
         isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
         matched += 1
     end
     matched >= needed || return false
-    return higher_derivative_finite_at_radicand_roots(d, f, x)
+    return higher_primitive_at_radicand_roots(F, d, f, x)
 end
 
 function higher_radicand_rational_roots(f, x)
@@ -306,20 +314,29 @@ function higher_radicand_rational_roots(f, x)
     return unique(roots)
 end
 
-function higher_derivative_finite_at_radicand_roots(dF, f, x)
+function higher_primitive_at_radicand_roots(F, dF, f, x)
     for r in higher_radicand_rational_roots(f, x)
         fv = try
             evaluate_higher_big(f, x, r)
-        catch
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
             continue
         end
-        fv isa Number && isfinite(real(fv)) || continue
+        fv isa Real && isfinite(fv) || continue
+        value = try
+            evaluate_higher_big(F, x, r)
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
+            return false
+        end
+        value isa Real && isfinite(value) || return false
         dv = try
             evaluate_higher_big(dF, x, r)
-        catch
+        catch e
+            e isa Union{DomainError, DivideError} || rethrow()
             nothing
         end
-        if dv isa Number && isfinite(real(dv))
+        if dv isa Real && isfinite(dv)
             isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
             continue
         end
@@ -411,13 +428,22 @@ function integrate_existing_risch(f, x; useQQBar, max_residue_degree)
             max_radical_residue_degree = max_residue_degree, skip_higher_radicals = true
         )
         contains_int(F) && return nothing
-        return F
-    catch
+        rewrite = SymbolicUtils.Postwalk() do node
+            root = real_risch_root(node)
+            root === nothing || return root
+            iscall(node) && operation(node) === log || return nothing
+            arg = only(arguments(node))
+            real_arg = real_log_argument(arg)
+            return isequal(real_arg, arg) ? nothing : log(real_arg)
+        end
+        return rewrite(F)
+    catch e
+        e isa Union{NotImplementedError, AlgorithmFailedError, DomainError, DivideError} || rethrow()
         return nothing
     end
 end
 
-function try_higher_integrate(f, x; useQQBar, max_residue_degree)
+function try_higher_integrate(f, x; useQQBar, max_residue_degree, depth)
     F = integrate_existing_risch(f, x; useQQBar, max_residue_degree)
     F !== nothing && return F
     F = quadratic_euler_extended(f, x; max_residue_degree)
@@ -426,7 +452,7 @@ function try_higher_integrate(f, x; useQQBar, max_residue_degree)
     # re-enter the higher-radical driver: that path can recurse into expensive
     # substitutions and symbolic gcds on forms the earlier handlers already own.
     has_higher_polynomial_radical(higher_unwrap(Num(f)), higher_unwrap(x)) || return nothing
-    return integrate_higher_radicals(f, x; useQQBar, max_residue_degree)
+    return integrate_higher_radicals(f, x; useQQBar, max_residue_degree, depth = depth + 1)
 end
 
 function finish_higher_subst(F_t, back, t, f, x)
@@ -553,7 +579,7 @@ end
 # Splitting, cancellation and derivative factors
 # ---------------------------------------------------------------------------
 
-function integrate_higher_termwise(f, x; useQQBar, max_residue_degree)
+function integrate_higher_termwise(f, x; useQQBar, max_residue_degree, depth)
     e = Symbolics.expand(Num(f))
     u = Symbolics.unwrap(e)
     SymbolicUtils.iscall(u) && SymbolicUtils.operation(u) === (+) || return nothing
@@ -561,14 +587,14 @@ function integrate_higher_termwise(f, x; useQQBar, max_residue_degree)
     length(args) < 2 && return nothing
     total = 0
     for term in args
-        Fi = try_higher_integrate(Num(term), x; useQQBar, max_residue_degree)
+        Fi = try_higher_integrate(Num(term), x; useQQBar, max_residue_degree, depth)
         Fi === nothing && return nothing
         total += Num(Fi)
     end
     return accept_higher_primitive(total, f, x)
 end
 
-function split_fraction_numerator(f, x; useQQBar, max_residue_degree)
+function split_fraction_numerator(f, x; useQQBar, max_residue_degree, depth)
     fu = higher_unwrap(Num(f))
     SymbolicUtils.iscall(fu) && SymbolicUtils.operation(fu) === (/) || return nothing
     num, den = SymbolicUtils.arguments(fu)
@@ -577,14 +603,14 @@ function split_fraction_numerator(f, x; useQQBar, max_residue_degree)
     SymbolicUtils.iscall(eu) && SymbolicUtils.operation(eu) === (+) || return nothing
     total = 0
     for term in SymbolicUtils.arguments(eu)
-        Fi = try_higher_integrate(Num(term) / Num(den), x; useQQBar, max_residue_degree)
+        Fi = try_higher_integrate(Num(term) / Num(den), x; useQQBar, max_residue_degree, depth)
         Fi === nothing && return nothing
         total += Num(Fi)
     end
     return accept_higher_primitive(total, f, x)
 end
 
-function rewrite_two_square_roots(f, x; useQQBar, max_residue_degree)
+function rewrite_two_square_roots(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     _, radicals, higher = info
@@ -612,7 +638,7 @@ function rewrite_two_square_roots(f, x; useQQBar, max_residue_degree)
         F_alg = algebraic_sqrt_ansatz(candidate, x)
         acc = accept_higher_primitive(F_alg, f, x)
         acc !== nothing && return acc
-        Fsplit = integrate_higher_termwise(Symbolics.expand(candidate), x; useQQBar, max_residue_degree)
+        Fsplit = integrate_higher_termwise(Symbolics.expand(candidate), x; useQQBar, max_residue_degree, depth)
         acc = accept_higher_primitive(Fsplit, f, x)
         acc !== nothing && return acc
     end
@@ -672,7 +698,7 @@ function higher_derivative_factor(f, x; useQQBar, max_residue_degree)
     return nothing
 end
 
-function reduce_square_factor(f, x; useQQBar, max_residue_degree)
+function reduce_square_factor(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     f0, radicals, higher = info
@@ -704,14 +730,14 @@ function reduce_square_factor(f, x; useQQBar, max_residue_degree)
             replacements[radical] = (root_factor * sqrt(rest_sym))^Int(numerator(exponent))
         end
         g = Num(substitute(f0, replacements; fold = Val(true)))
-        F = try_higher_integrate(g, x; useQQBar, max_residue_degree)
+        F = try_higher_integrate(g, x; useQQBar, max_residue_degree, depth)
         acc = accept_higher_primitive(F, f, x)
         acc !== nothing && return acc
     end
     return nothing
 end
 
-function reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree)
+function reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     f0, radicals, _ = info
@@ -753,12 +779,12 @@ function reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree)
         end
     end
     rewritten = Num(substitute(f0, replacements; fold = Val(true)))
-    F = try_higher_integrate(rewritten, x; useQQBar, max_residue_degree)
+    F = try_higher_integrate(rewritten, x; useQQBar, max_residue_degree, depth)
     acc = accept_higher_primitive(F, f, x)
     acc !== nothing && return acc
     need_abs || return nothing
     rewritten_abs = Num(substitute(f0, abs_replacements; fold = Val(true)))
-    F_abs = try_higher_integrate(rewritten_abs, x; useQQBar, max_residue_degree)
+    F_abs = try_higher_integrate(rewritten_abs, x; useQQBar, max_residue_degree, depth)
     return accept_higher_primitive(F_abs, f, x)
 end
 
@@ -766,7 +792,7 @@ end
 # Genus-zero substitution t = y / L
 # ---------------------------------------------------------------------------
 
-function genus0_linear_cofactor(f, x; useQQBar, max_residue_degree)
+function genus0_linear_cofactor(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     f0, radicals, _ = info
@@ -810,7 +836,7 @@ function genus0_linear_cofactor(f, x; useQQBar, max_residue_degree)
             replacements[radical] = higher_unwrap(y_of^Int(k))
         end
         g = Num(substitute(f0, replacements; fold = Val(true))) * dxdt
-        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
         y = radical_power(base, 1 // s)
         tback = y / (Num(x) - rQ)
         F = finish_higher_subst(F_t, tback, t, f, x)
@@ -858,7 +884,7 @@ function rewrite_as_monomial(e, k, u, xu)
     end
 end
 
-function monomial_reduce(f, x; useQQBar, max_residue_degree)
+function monomial_reduce(f, x; useQQBar, max_residue_degree, depth)
     xf = Symbolics.simplify(Num(x) * Num(f); expand = true)
     u = fresh_higher_symbol(:u)
     xu = higher_unwrap(x)
@@ -867,7 +893,7 @@ function monomial_reduce(f, x; useQQBar, max_residue_degree)
         G === nothing && continue
         h = Num(G) / Num(u) / k
         hx = substitute(h, Dict(u => xu); fold = Val(true))
-        Fh = try_higher_integrate(hx, x; useQQBar, max_residue_degree)
+        Fh = try_higher_integrate(hx, x; useQQBar, max_residue_degree, depth)
         Fh === nothing && continue
         F = substitute(Num(Fh), Dict(xu => Num(x)^k); fold = Val(true))
         acc = accept_higher_primitive(F, f, x)
@@ -978,7 +1004,7 @@ function chebyshev_tback(P, x, n, s)
     return real_nth_root(P / Num(x)^n, s)
 end
 
-function chebyshev_binomial(f, x; useQQBar, max_residue_degree)
+function chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth)
     matched = match_binomial_power(f, x)
     matched === nothing && return nothing
     (; c, m, a, b, n, p, P) = matched
@@ -992,14 +1018,14 @@ function chebyshev_binomial(f, x; useQQBar, max_residue_degree)
         k = Int(k2)
         integrand = Num(t)^(r + s - 1) * ((Num(t)^s - a) / b)^(k - 1)
         g = (c * s / (n * b^k)) * integrand
-        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
         F_t === nothing && return nothing
         return finish_higher_subst(F_t, real_nth_root(P, s), t, f, x)
     elseif k3 isa Integer || (k3 isa Rational && isone(denominator(k3)))
         k = Int(k3)
         integrand = Num(t)^(r + s - 1) / (Num(t)^s - b)^(k + 1)
         g = (-c * s * a^k / n) * integrand
-        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
         F_t === nothing && return nothing
         return finish_higher_subst(F_t, chebyshev_tback(P, x, n, s), t, f, x)
     end
@@ -1016,7 +1042,7 @@ function replace_monomial_powers(expr, x, n, xn)
     return g
 end
 
-function generalized_chebyshev(f, x; useQQBar, max_residue_degree)
+function generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth)
     info = find_radicals(higher_unwrap(Num(f)), higher_unwrap(x))
     info === nothing && return nothing
     f0, radicals = info
@@ -1058,12 +1084,12 @@ function generalized_chebyshev(f, x; useQQBar, max_residue_degree)
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+    F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
     F_t === nothing && return nothing
     return finish_higher_subst(F_t, chebyshev_tback(P, x, n, s), t, f, x)
 end
 
-function shift_perfect_power(f, x; useQQBar, max_residue_degree)
+function shift_perfect_power(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     _, radicals, _ = info
@@ -1086,7 +1112,7 @@ function shift_perfect_power(f, x; useQQBar, max_residue_degree)
     zvar = fresh_higher_symbol(:z)
     # P is a perfect power of (x - r), so z = x - r and x = z + r.
     g = substitute(Num(f), Dict(higher_unwrap(x) => zvar + rQ); fold = Val(true))
-    Fz = try_higher_integrate(g, zvar; useQQBar, max_residue_degree)
+    Fz = try_higher_integrate(g, zvar; useQQBar, max_residue_degree, depth)
     Fz === nothing && return nothing
     F = substitute(Num(Fz), Dict(zvar => Num(x) - rQ); fold = Val(true))
     return accept_higher_primitive(F, f, x)
@@ -1133,7 +1159,43 @@ function palindromic_L(p, t)
     return nothing
 end
 
-function palindromic_reduce(f, x; useQQBar, max_residue_degree)
+function reciprocal_quadratic_primitive(t, k)
+    iszero(k) && return t
+    scale = sqrt(Num(abs(k)))
+    return k > 0 ? asinh(scale * t) / scale : asin(scale * t) / scale
+end
+
+function regular_reciprocal_quartic(f, x, p, base)
+    Nemo.degree(p) == 4 && iszero(Nemo.coeff(p, 3)) || return nothing
+    Nemo.isone(Nemo.leading_coefficient(p)) || return nothing
+    rat = sqrt_rational_form(f, base, x)
+    rat === nothing && return nothing
+    z = Nemo.gen(parent(p))
+    n = rat * (1 - z^4)
+    isone(denominator(n)) || return nothing
+    n = numerator(n)
+    Nemo.degree(n) <= 4 || return nothing
+    iszero(Nemo.coeff(n, 1)) && iszero(Nemo.coeff(n, 3)) || return nothing
+    Nemo.coeff(n, 0) == Nemo.coeff(n, 4) || return nothing
+
+    # The two summands use t = x/(1 ± x²); both substitutions are regular at zero.
+    a = Rational{BigInt}(Nemo.coeff(p, 2))
+    c = Rational{BigInt}(Nemo.coeff(n, 0))
+    b = Rational{BigInt}(Nemo.coeff(n, 2)) / 2
+    plus, minus = (c + b) / 2, (c - b) / 2
+    u = Num(x)
+    F = Num(0)
+    if !iszero(plus)
+        G = reciprocal_quadratic_primitive(u / (1 - u^2), a + 2)
+        F += plus * ifelse(u^2 < 1, G, -G)
+    end
+    if !iszero(minus)
+        F += minus * reciprocal_quadratic_primitive(u / (1 + u^2), a - 2)
+    end
+    return accept_higher_primitive(F, f, x)
+end
+
+function palindromic_reduce(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     f0, radicals, _ = info
@@ -1148,6 +1210,8 @@ function palindromic_reduce(f, x; useQQBar, max_residue_degree)
     for i in 0:d
         Nemo.coeff(p, i) == Nemo.coeff(p, d - i) || return nothing
     end
+    F = regular_reciprocal_quartic(f, x, p, base)
+    F === nothing || return F
     t = fresh_higher_symbol(:t)
     L = palindromic_L(p, t)
     L === nothing && return nothing
@@ -1162,8 +1226,8 @@ function palindromic_reduce(f, x; useQQBar, max_residue_degree)
     g_x = Symbolics.simplify(g_x; expand = true)
     g_x = reduce_linear_in_x(g_x, x, t)
     back = Num(x) - 1 / Num(x)
-    F_pos = palindromic_branch(g_x, f, x, t, back, true; useQQBar, max_residue_degree)
-    F_neg = palindromic_branch(g_x, f, x, t, back, false; useQQBar, max_residue_degree)
+    F_pos = palindromic_branch(g_x, f, x, t, back, true; useQQBar, max_residue_degree, depth)
+    F_neg = palindromic_branch(g_x, f, x, t, back, false; useQQBar, max_residue_degree, depth)
     if F_pos !== nothing && F_neg !== nothing
         combined = ifelse(Num(x) >= 0, Num(F_pos), Num(F_neg))
         acc = accept_higher_primitive(combined, f, x)
@@ -1173,7 +1237,7 @@ function palindromic_reduce(f, x; useQQBar, max_residue_degree)
     return F_neg
 end
 
-function palindromic_branch(g_x, f, x, t, back, positive::Bool; useQQBar, max_residue_degree)
+function palindromic_branch(g_x, f, x, t, back, positive::Bool; useQQBar, max_residue_degree, depth)
     s = sqrt(Num(t)^2 + 4)
     xp = positive ? (Num(t) + s) / 2 : (Num(t) - s) / 2
     g = substitute(g_x, Dict(higher_unwrap(x) => higher_unwrap(xp)); fold = Val(true))
@@ -1182,7 +1246,7 @@ function palindromic_branch(g_x, f, x, t, back, positive::Bool; useQQBar, max_re
     g = Symbolics.simplify(g; expand = true)
     vars = Symbolics.get_variables(higher_unwrap(g))
     any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree)
+    F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
     F_t === nothing && return nothing
     F = substitute(Num(F_t), Dict(higher_unwrap(t) => back); fold = Val(true))
     pts = positive ? filter(>(0), higher_sample_points(f, x)) : filter(<(0), higher_sample_points(f, x))
@@ -1461,7 +1525,7 @@ function sqrt_rational_form(f, P, x)
     return rat
 end
 
-function hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree)
+function hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree, depth)
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     _, radicals, _ = info
@@ -1549,7 +1613,7 @@ function hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree)
         end
         F_rem = logden_sqrt_ansatz(rem, P, x; maxdeg = 10)
         if F_rem === nothing
-            F_rem = try_higher_integrate(rem, x; useQQBar, max_residue_degree)
+            F_rem = try_higher_integrate(rem, x; useQQBar, max_residue_degree, depth)
         end
         F_rem === nothing && continue
         acc = accept_higher_primitive(alg + Num(F_rem), f, x)
@@ -2104,7 +2168,7 @@ function hyperelliptic_class_term(found, entries, d, y, x)
     Aq, Bq = isempty(pcs_q) ? (Num(0), Num(0)) : split_quadratic_real_imag(pcs_q, x)
     A = Ap + Aq * y
     B = Bp + Bq * y
-    return -Num(λscale) * atan(δ * B / A)
+    return -Num(λscale) * atan(δ * B, A)
 end
 
 function hyperelliptic_log_part(f, x)
@@ -2194,7 +2258,7 @@ function cube_real_pieces(A, B, C, y)
     return (
         log(abs(v)),
         (1 // 2) * log(Symbolics.simplify(U^2 + W^2; expand = true)),
-        atan(W / U),
+        atan(W, U),
     )
 end
 
@@ -2368,7 +2432,6 @@ function try_cube_divisor_qqbar(f, P, y, Dd, x; maxN = 4, maxdeg = 6)
 end
 
 function cube_divisor_log(f, x)
-    _HIGHER_RADICAL_DEPTH[] > 1 && return nothing
     info = collect_higher_radicals(f, x)
     info === nothing && return nothing
     _, radicals, _ = info
@@ -2477,13 +2540,13 @@ end
 # ---------------------------------------------------------------------------
 
 function integrate_higher_radicals(
-        f, x; useQQBar::Bool = false, max_residue_degree::Integer = 4
+        f, x; useQQBar::Bool = false, max_residue_degree::Integer = 4, depth::Int = 0
     )
-    _HIGHER_RADICAL_DEPTH[] >= _HIGHER_RADICAL_MAX_DEPTH && return nothing
+    depth >= _HIGHER_RADICAL_MAX_DEPTH && return nothing
     xu = higher_unwrap(x)
     SymbolicUtils.issym(xu) || return nothing
     fu = higher_unwrap(f)
-    if _HIGHER_RADICAL_DEPTH[] == 0
+    if iszero(depth)
         has_higher_polynomial_radical(fu, xu) || return nothing
     else
         found = find_radicals(fu, xu)
@@ -2495,41 +2558,36 @@ function integrate_higher_radicals(
             end
         end
     end
-    _HIGHER_RADICAL_DEPTH[] += 1
-    try
-        attempts = (
-            () -> higher_derivative_factor(f, x; useQQBar, max_residue_degree),
-            () -> algebraic_sqrt_ansatz(f, x),
-            () -> rewrite_two_square_roots(f, x; useQQBar, max_residue_degree),
-            () -> reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree),
-            () -> genus0_linear_cofactor(f, x; useQQBar, max_residue_degree),
-            () -> monomial_reduce(f, x; useQQBar, max_residue_degree),
-            () -> chebyshev_binomial(f, x; useQQBar, max_residue_degree),
-            () -> hyperelliptic_log_part(f, x),
-            () -> shift_perfect_power(f, x; useQQBar, max_residue_degree),
-            () -> palindromic_reduce(f, x; useQQBar, max_residue_degree),
-            () -> reduce_square_factor(f, x; useQQBar, max_residue_degree),
-            () -> hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree),
-            () -> log_sqrt_ansatz(f, x),
-            () -> generalized_chebyshev(f, x; useQQBar, max_residue_degree),
-            () -> cube_divisor_log(f, x),
-            () -> cube_log_ansatz(f, x),
-            () -> linear_factor_substitution(f, x; useQQBar, max_residue_degree),
-            () -> integrate_higher_termwise(f, x; useQQBar, max_residue_degree),
-            () -> split_fraction_numerator(f, x; useQQBar, max_residue_degree),
-        )
-        for attempt in attempts
-            F = try
-                attempt()
-            catch err
-                @debug "higher radical attempt failed" err
-                nothing
-            end
-            acc = accept_higher_primitive(F, f, x)
-            acc !== nothing && return higher_unwrap(acc)
+    attempts = (
+        () -> higher_derivative_factor(f, x; useQQBar, max_residue_degree),
+        () -> algebraic_sqrt_ansatz(f, x),
+        () -> rewrite_two_square_roots(f, x; useQQBar, max_residue_degree, depth),
+        () -> reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree, depth),
+        () -> genus0_linear_cofactor(f, x; useQQBar, max_residue_degree, depth),
+        () -> monomial_reduce(f, x; useQQBar, max_residue_degree, depth),
+        () -> chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth),
+        () -> hyperelliptic_log_part(f, x),
+        () -> shift_perfect_power(f, x; useQQBar, max_residue_degree, depth),
+        () -> palindromic_reduce(f, x; useQQBar, max_residue_degree, depth),
+        () -> reduce_square_factor(f, x; useQQBar, max_residue_degree, depth),
+        () -> hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree, depth),
+        () -> log_sqrt_ansatz(f, x),
+        () -> generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth),
+        () -> iszero(depth) ? cube_divisor_log(f, x) : nothing,
+        () -> cube_log_ansatz(f, x),
+        () -> linear_factor_substitution(f, x; useQQBar, max_residue_degree),
+        () -> integrate_higher_termwise(f, x; useQQBar, max_residue_degree, depth),
+        () -> split_fraction_numerator(f, x; useQQBar, max_residue_degree, depth),
+    )
+    for attempt in attempts
+        F = try
+            attempt()
+        catch err
+            @debug "higher radical attempt failed" err
+            nothing
         end
-        return nothing
-    finally
-        _HIGHER_RADICAL_DEPTH[] -= 1
+        acc = accept_higher_primitive(F, f, x)
+        acc !== nothing && return higher_unwrap(acc)
     end
+    return nothing
 end

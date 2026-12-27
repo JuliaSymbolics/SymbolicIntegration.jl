@@ -313,7 +313,7 @@ function subst_tower(t::FunctionTerm, subs::Vector, real_logs::Bool = false)
         return pole_log_primitive(t.coeff, t.arg, first(subs))
     end
     arg = subst_tower(t.arg, subs)
-    real_logs && t.op === log && SymbolicUtils.symtype(arg) <: Real && (arg = abs(arg))
+    real_logs && t.op === log && (arg = real_log_argument(arg))
     return subst_tower(t.coeff, subs) * t.op(arg)
 end
 
@@ -1529,10 +1529,10 @@ function integrate_linear_radicals(
     return subst_tower(integral, [change.root]; real_logs = true)
 end
 
-function integrate_transcendental_linear_radicals(f, x; useQQBar)
+function integrate_transcendental_linear_radicals(f, x; useQQBar, skip_higher_radicals)
     change = linear_radical_change(f, x; transcendental = true)
     change === nothing && return nothing
-    integral = integrate_risch(change.transformed, x; useQQBar)
+    integral = integrate_risch(change.transformed, x; useQQBar, skip_higher_radicals)
     contains_int(integral) && return nothing
     return substitute(integral, Dict(x => change.root); fold = Val(false))
 end
@@ -1556,7 +1556,7 @@ function integrate_radical_polynomial(f, x)
     return result
 end
 
-function integrate_full_linear_radicals(f, x; useQQBar)
+function integrate_full_linear_radicals(f, x; useQQBar, skip_higher_radicals)
     change = linear_radical_change(f, x, true)
     change === nothing && return nothing
     (; original, transformed, radicand, root, slope, intercept, radicals) = change
@@ -1568,7 +1568,7 @@ function integrate_full_linear_radicals(f, x; useQQBar)
     result = if trigonometric
         length(variables) == 1 && haskey(radicals, only(arguments(original))) || return nothing
         only(values(radicals))[2] == 1 // 2 || return nothing
-        integral = integrate_risch(transformed, x; useQQBar)
+        integral = integrate_risch(transformed, x; useQQBar, skip_higher_radicals)
         contains_int(integral) && return nothing
         AffineRadicalResult(variables, integral, nothing, nothing, radicand, root, true, operation(original)(x))
     else
@@ -1755,6 +1755,20 @@ euler_coefficient(c) = to_symb(c)
 function euler_coefficient(c::QQBarFieldElem)
     degree(c) == 1 && return to_symb(c)
     return SymbolicUtils.term(algebraic_root_value, c)
+end
+
+function real_risch_root(node)
+    iscall(node) && isequal(operation(node), Root) || return nothing
+    root = unwrap_const(only(arguments(node))).value
+    isreal(root) || return nothing
+    return SymbolicUtils.term(algebraic_root_value, root; type = Real)
+end
+
+function real_log_argument(arg)
+    if !(SymbolicUtils.symtype(arg) <: Real)
+        arg = SymbolicUtils.Postwalk(real_risch_root)(arg)
+    end
+    return SymbolicUtils.symtype(arg) <: Real ? abs(arg) : arg
 end
 
 # Horner form keeps exact coefficients from multiplying powers of u rounded to Float64.
@@ -2484,7 +2498,7 @@ function integrate_risch(
             return integrate_risch(
                 SymbolicUtils.Rewriters.Postwalk(constant_rational_power; options...)(f), x;
                 useQQBar, max_radical_residue_degree, non_symbol_coordinate,
-                catchNotImplementedError = false, catchAlgorithmFailedError = false
+                catchNotImplementedError = false, catchAlgorithmFailedError = false, skip_higher_radicals
             )
         end
         rewrite = if non_symbol_coordinate
@@ -2520,10 +2534,10 @@ function integrate_risch(
                 end
             end
             if result === nothing && (!non_symbol_coordinate || (iscall(fallback) && operation(fallback) === cos))
-                result = integrate_full_linear_radicals(fallback, x; useQQBar)
+                result = integrate_full_linear_radicals(fallback, x; useQQBar, skip_higher_radicals)
             end
             if result === nothing
-                result = integrate_transcendental_linear_radicals(f, x; useQQBar)
+                result = integrate_transcendental_linear_radicals(f, x; useQQBar, skip_higher_radicals)
             end
             if result === nothing && !non_symbol_coordinate
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)

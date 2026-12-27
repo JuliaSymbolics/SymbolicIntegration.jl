@@ -606,6 +606,7 @@ end
         @test !SymbolicIntegration.contains_int(Symbolics.unwrap(default_result))
         default_value = value_at(default_result, -1)
         @test default_value isa Real && isfinite(default_value)
+        @test value_at(Symbolics.expand_derivatives(Differential(x)(default_result)), -1) == 0
 
         safe_cube_root = x^2 * (1 + x^3)^(2 // 3) * (2 + x^3)
         expected_cube_root(t) = t^2 * cbrt(1 + t^3)^2 * (2 + t^3)
