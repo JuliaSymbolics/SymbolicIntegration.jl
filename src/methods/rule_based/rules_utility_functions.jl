@@ -186,6 +186,9 @@ end
 
 # Compare exactly where possible. Otherwise decide only when interval arithmetic
 # certifies the sign of the difference, and return `nothing` when it does not.
+# Return `NaN` when exact evaluation finds an undefined constant such as `1 / 0` or
+# `log(0)`. Every ordering of `NaN` is false, so neither `pos` nor `neg` accepts it, while
+# `nothing` makes them fall back to the structure of the expression.
 function compare_constants(u, v)
     (is_constant(u) && is_constant(v)) || return nothing
     a, b = algebraic_constant_value(u), algebraic_constant_value(v)
