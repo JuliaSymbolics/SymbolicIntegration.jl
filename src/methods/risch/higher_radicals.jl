@@ -894,11 +894,9 @@ function monomial_reduce(f, x; useQQBar, max_residue_degree, depth)
         G = rewrite_as_monomial(higher_unwrap(xf), k, u, xu)
         G === nothing && continue
         h = Num(G) / Num(u) / k
-        hx = substitute(h, Dict(u => xu); fold = Val(true))
-        Fh = try_higher_integrate(hx, x; useQQBar, max_residue_degree, depth)
+        Fh = try_higher_integrate(h, u; useQQBar, max_residue_degree, depth)
         Fh === nothing && continue
-        F = substitute(Num(Fh), Dict(xu => Num(x)^k); fold = Val(true))
-        acc = accept_higher_primitive(F, f, x)
+        acc = finish_higher_subst(Fh, Num(x)^k, u, f, x)
         acc !== nothing && return acc
     end
     return nothing
@@ -2617,16 +2615,25 @@ function integrate_higher_radicals(
     fu = higher_unwrap(f)
     if iszero(depth)
         has_higher_polynomial_radical(fu, xu) || return nothing
-    else
-        found = find_radicals(fu, xu)
-        if found !== nothing
-            _, radicals = found
-            for (base, _) in values(radicals)
-                d = cheap_poly_degree(base, xu)
-                d !== nothing && d > _HIGHER_RADICAL_MAX_DEGREE && return nothing
-            end
+        # Symbolics temporarily replaces product arguments during differentiation.
+        u = fresh_higher_symbol(:radical)
+        local_f = substitute(fu, Dict(xu => u); fold = Val(false))
+        F = try_higher_radical_reductions(local_f, u; useQQBar, max_residue_degree, depth)
+        F === nothing && return nothing
+        return substitute(F, Dict(u => xu); fold = Val(false))
+    end
+    found = find_radicals(fu, xu)
+    if found !== nothing
+        _, radicals = found
+        for (base, _) in values(radicals)
+            d = cheap_poly_degree(base, xu)
+            d !== nothing && d > _HIGHER_RADICAL_MAX_DEGREE && return nothing
         end
     end
+    return try_higher_radical_reductions(fu, xu; useQQBar, max_residue_degree, depth)
+end
+
+function try_higher_radical_reductions(f, x; useQQBar, max_residue_degree, depth)
     attempts = (
         () -> higher_derivative_factor(f, x; useQQBar, max_residue_degree),
         () -> algebraic_sqrt_ansatz(f, x),

@@ -167,6 +167,8 @@
             notify(start)
             @test all(isequal(expected), fetch.(tasks))
             @test isequal(integrate_f(), expected)
+            point = BigFloat(0.5)
+            @test evaluate_numeric(f, point) ≈ point / sqrt(1 - point^4)
         end
     end
 
