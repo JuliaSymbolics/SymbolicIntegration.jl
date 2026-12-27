@@ -1201,7 +1201,7 @@ end
 
 function regular_reciprocal_quartic(f, x, p, base)
     Nemo.degree(p) == 4 && iszero(Nemo.coeff(p, 3)) || return nothing
-    Nemo.isone(Nemo.leading_coefficient(p)) || return nothing
+    isone(Nemo.leading_coefficient(p)) || return nothing
     rat = sqrt_rational_form(f, base, x)
     rat === nothing && return nothing
     z = Nemo.gen(parent(p))
@@ -1887,8 +1887,8 @@ function rational_square_root(c)
 end
 
 function integer_cube_root(z)
-    exact, r = Nemo.is_power(Nemo.ZZ(z), 3)
-    return exact ? BigInt(r) : nothing
+    r = Nemo.iroot(Nemo.ZZ(z), 3)
+    return r^3 == z ? BigInt(r) : nothing
 end
 
 function rational_cube_root(q)
