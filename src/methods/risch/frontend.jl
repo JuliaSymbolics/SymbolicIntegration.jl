@@ -1438,14 +1438,13 @@ end
 # The integrand with integer powers normalized, and the radicals of `x` it contains.
 function find_radicals(f, x)
     SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+    f = radical_postwalk(f, maketerm) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
         return base^numerator(exponent)
     end
-    f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x, false, false) && !isempty(radicals) || return nothing
     return f, radicals

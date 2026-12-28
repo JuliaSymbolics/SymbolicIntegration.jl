@@ -148,7 +148,12 @@
         end
         u, f = Symbolics.unwrap(x), Symbolics.unwrap(nested)
         fallback(f, u) = SymbolicIntegration.integrate_nested_radicals(f, u; max_residue_degree = 4)
+        step(f, u) = SymbolicIntegration.integrate_nested_step(
+            f, u; max_residue_degree = 4, depth = 2, nonneg_x = false
+        )
         @test fallback(f, u) === nothing
         @test (@allocated fallback(f, u)) < 1_000_000
+        @test step(f, u) === nothing
+        @test (@allocated step(f, u)) < 1_000_000
     end
 end
