@@ -10,31 +10,8 @@ is_inverse_trig_op(op) = any(allowed -> op === allowed, INVERSE_TRIG_OPS)
 
 fresh_inverse_trig_symbol() = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:itrig); type = Real)
 
-function constant_number(node)
-    node = Symbolics.unwrap(node)
-    node isa Number && return node
-    SymbolicUtils.isconst(node) || return nothing
-    value = unwrap_const(node)
-    return value isa Number ? value : nothing
-end
-
 function expanded_equal(a, b)
-    a = Symbolics.unwrap(a)
-    b = Symbolics.unwrap(b)
-    isequal(a, b) && return true
-    na = constant_number(a)
-    nb = constant_number(b)
-    na !== nothing && nb !== nothing && return na == nb
-    ea = expand(a)
-    eb = expand(b)
-    isequal(ea, eb) && return true
-    na = constant_number(ea)
-    nb = constant_number(eb)
-    na !== nothing && nb !== nothing && return na == nb
-    difference = simplify(ea - eb)
-    difference_value = constant_number(difference)
-    difference_value !== nothing && return difference_value == 0
-    return isequal(difference, 0) || isequal(difference, 0 // 1)
+    return isequal(a, b) || iszero(Num(simplify(a - b; expand = true)))
 end
 
 function inverse_trig_atom(node)
@@ -47,49 +24,18 @@ function inverse_trig_atom(node)
     return op, Symbolics.unwrap(only(args))
 end
 
-function collect_inverse_trig_atoms!(atoms, node)
-    node = Symbolics.unwrap(node)
-    node isa Number && return atoms
-    SymbolicUtils.isconst(node) && return atoms
-    iscall(node) || return atoms
-    atom = inverse_trig_atom(node)
-    if atom !== nothing && !any(existing -> isequal(existing, node), atoms)
-        push!(atoms, node)
-    end
-    for arg in arguments(node)
-        collect_inverse_trig_atoms!(atoms, arg)
-    end
-    return atoms
-end
+contains_inverse_trig(node) = SymbolicUtils.query(node -> inverse_trig_atom(node) !== nothing, node)
 
-collect_inverse_trig_atoms(node) = collect_inverse_trig_atoms!(Any[], node)
-
-contains_inverse_trig(node) = !isempty(collect_inverse_trig_atoms(node))
-
-function depends_on_symbol(node, x)
-    node = Symbolics.unwrap(node)
-    x = Symbolics.unwrap(x)
-    isequal(node, x) && return true
-    iscall(node) || return false
-    return any(arg -> depends_on_symbol(arg, x), arguments(node))
-end
+depends_on_symbol(node, x) = SymbolicUtils.query(isequal(x), node)
 
 function half_radical_power(node)
-    node = Symbolics.unwrap(node)
-    iscall(node) || return nothing
-    op = operation(node)
-    if op === sqrt
-        return Symbolics.unwrap(only(arguments(node))), 1
-    elseif op === (^)
-        base, exponent = arguments(node)
-        value = unwrap_const(exponent)
-        if value isa Rational && denominator(value) == 2
-            power = numerator(value)
-            -typemax(Int) <= power <= typemax(Int) || return nothing
-            return Symbolics.unwrap(base), Int(power)
-        end
-    end
-    return nothing
+    found = radical_power(node)
+    found === nothing && return nothing
+    base, power = found
+    denominator(power) == 2 || return nothing
+    n = numerator(power)
+    -typemax(Int) <= n <= typemax(Int) || return nothing
+    return base, Int(n)
 end
 
 function matching_radical_power(node, radicand, x)
@@ -200,47 +146,30 @@ function positive_monomial_power(arg, x)
 end
 
 function rewrite_power_monomials(node, x, n, t)
-    node = Symbolics.unwrap(node)
-    degree = monomial_degree(node, x)
-    if degree !== nothing
-        quotient, remainder = divrem(degree, n)
-        rewritten = t^quotient
-        remainder == 0 && return rewritten
-        return rewritten * x^remainder
-    end
-    node isa Number && return node
-    SymbolicUtils.isconst(node) && return node
-    iscall(node) || return node
-    args = map(arg -> rewrite_power_monomials(arg, x, n, t), arguments(node))
-    return rebuild_call(node, args)
-end
-
-function half_angle_base(kind, u, sign)
-    if kind === asin
-        return sign < 0 ? cos(u / 2) - sin(u / 2) : cos(u / 2) + sin(u / 2)
-    elseif kind === acos
-        return sign < 0 ? sqrt(2) * sin(u / 2) : sqrt(2) * cos(u / 2)
-    end
-    return nothing
+    return map_expression(
+        node, function (current)
+            degree = monomial_degree(current, x)
+            degree === nothing && return nothing
+            quotient, remainder = divrem(degree, n)
+            return t^quotient * x^remainder
+        end
+    )
 end
 
 function rewritten_radical_base(base, kind, u)
-    if kind === asin
-        expanded_equal(base, 1 - sin(u)^2) && return cos(u)
-        expanded_equal(base, (1 - sin(u)) * (1 + sin(u))) && return cos(u)
-        expanded_equal(base, 1 - sin(u)) && return half_angle_base(kind, u, -1)
-        expanded_equal(base, 1 + sin(u)) && return half_angle_base(kind, u, 1)
-    elseif kind === acos
-        expanded_equal(base, 1 - cos(u)^2) && return sin(u)
-        expanded_equal(base, (1 - cos(u)) * (1 + cos(u))) && return sin(u)
-        expanded_equal(base, 1 - cos(u)) && return half_angle_base(kind, u, -1)
-        expanded_equal(base, 1 + cos(u)) && return half_angle_base(kind, u, 1)
-    elseif kind === asec
-        expanded_equal(base, sec(u)^2 - 1) && return tan(u)
-        expanded_equal(base, -1 + sec(u)^2) && return tan(u)
-    elseif kind === acsc
-        expanded_equal(base, csc(u)^2 - 1) && return cot(u)
-        expanded_equal(base, -1 + csc(u)^2) && return cot(u)
+    if kind === asin || kind === acos
+        v = kind === asin ? sin(u) : cos(u)
+        expanded_equal(base, 1 - v^2) && return kind === asin ? cos(u) : sin(u)
+        for sign in (-1, 1)
+            expanded_equal(base, 1 + sign * v) || continue
+            if kind === asin
+                return cos(u / 2) + sign * sin(u / 2)
+            end
+            return sqrt(2) * (sign < 0 ? sin(u / 2) : cos(u / 2))
+        end
+    else
+        v = kind === asec ? sec(u) : csc(u)
+        expanded_equal(base, v^2 - 1) && return kind === asec ? tan(u) : cot(u)
     end
     return nothing
 end
@@ -315,252 +244,61 @@ function integrate_solved(f, x; useQQBar, max_residue_degree, inverse_trig_depth
     return nothing
 end
 
-function rewrite_expanded_radicands(node)
-    return map_expression(
-        node, function (current)
-            found = half_radical_power(current)
-            found === nothing && return nothing
-            base, power = found
-            expanded = expand(base)
-            isequal(Symbolics.unwrap(expanded), Symbolics.unwrap(base)) && return nothing
-            return sqrt(expanded)^power
-        end
-    )
-end
-
-function rewrite_sqrt_quotients(node)
-    return map_expression(
-        node, function (current)
-            found = half_radical_power(current)
-            found === nothing && return nothing
-            base, power = found
-            base = Symbolics.unwrap(base)
-            iscall(base) && operation(base) === (/) || return nothing
-            numerator, denominator = arguments(base)
-            rewritten = sqrt(numerator) / sqrt(denominator)
-            return power == 1 ? rewritten : rewritten^power
-        end
-    )
-end
-
-function rewrite_hyperbolic_radical(node)
-    return map_expression(
-        node, function (current)
-            z = tanh_square_argument_from_one_minus(current)
-            z !== nothing && return sech(z)^2
-            found = half_radical_power(current)
-            found === nothing && return nothing
-            base, power = found
-            power == 1 || return nothing
-            z = tanh_square_argument_from_one_minus(base)
-            z !== nothing && return sech(z)
-            if iscall(base) && operation(base) === (^)
-                inner, exponent = arguments(base)
-                if iscall(inner) && operation(inner) === sech && expanded_equal(exponent, 2)
-                    return sech(only(arguments(inner)))
-                end
-            end
-            return nothing
-        end
-    )
-end
-
-function tanh_square_argument_from_one_minus(node)
-    node = Symbolics.unwrap(node)
-    expanded = expand(node)
-    # Match 1 - tanh(z)^2 and the factored form (1 - tanh(z))*(1 + tanh(z)).
-    if iscall(node) && operation(node) === (*)
-        args = arguments(node)
-        length(args) == 2 || return factored_tanh_argument(expanded)
-        left, right = args
-        zleft = one_minus_tanh_argument(left)
-        zright = one_plus_tanh_argument(right)
-        if zleft !== nothing && zright !== nothing && isequal(zleft, zright)
-            return zleft
-        end
-        zleft = one_minus_tanh_argument(right)
-        zright = one_plus_tanh_argument(left)
-        if zleft !== nothing && zright !== nothing && isequal(zleft, zright)
-            return zleft
-        end
+function complementary_tanh(node)
+    iscall(node) && operation(node) in (+, *) || return nothing
+    z = Ref{Union{Nothing, typeof(node)}}(nothing)
+    SymbolicUtils.query(node) do current
+        iscall(current) && operation(current) === tanh || return false
+        expanded_equal(node, 1 - current^2) || return false
+        z[] = only(arguments(current))
+        return true
     end
-    return factored_tanh_argument(expanded)
-end
-
-function factored_tanh_argument(node)
-    node = Symbolics.unwrap(node)
-    # 1 - tanh(z)^2
-    if iscall(node) && operation(node) === (+)
-        terms = arguments(node)
-        length(terms) == 2 || return nothing
-        for (a, b) in ((terms[1], terms[2]), (terms[2], terms[1]))
-            expanded_equal(a, 1) || continue
-            iscall(b) && operation(b) === (*) || continue
-            factors = arguments(b)
-            length(factors) == 2 || continue
-            coeff, power = factors
-            expanded_equal(coeff, -1) || continue
-            iscall(power) && operation(power) === (^) || continue
-            base, exponent = arguments(power)
-            expanded_equal(exponent, 2) || continue
-            iscall(base) && operation(base) === tanh || continue
-            return Symbolics.unwrap(only(arguments(base)))
-        end
-    end
-    return nothing
-end
-
-function one_minus_tanh_argument(node)
-    node = Symbolics.unwrap(node)
-    iscall(node) && operation(node) === (+) || return nothing
-    terms = arguments(node)
-    length(terms) == 2 || return nothing
-    for (a, b) in ((terms[1], terms[2]), (terms[2], terms[1]))
-        expanded_equal(a, 1) || continue
-        iscall(b) && operation(b) === (*) || continue
-        factors = arguments(b)
-        length(factors) == 2 || continue
-        expanded_equal(factors[1], -1) || continue
-        iscall(factors[2]) && operation(factors[2]) === tanh || continue
-        return Symbolics.unwrap(only(arguments(factors[2])))
-    end
-    return nothing
-end
-
-function one_plus_tanh_argument(node)
-    node = Symbolics.unwrap(node)
-    iscall(node) && operation(node) === (+) || return nothing
-    terms = arguments(node)
-    length(terms) == 2 || return nothing
-    for (a, b) in ((terms[1], terms[2]), (terms[2], terms[1]))
-        expanded_equal(a, 1) || continue
-        iscall(b) && operation(b) === tanh || continue
-        return Symbolics.unwrap(only(arguments(b)))
-    end
-    return nothing
-end
-
-function rewrite_even_binomial_radical(node, x)
-    return map_expression(
-        node, function (current)
-            found = half_radical_power(current)
-            found === nothing && return nothing
-            base, power = found
-            power == 1 || return nothing
-            expanded_equal(base, 1 - x^4) || return nothing
-            return sqrt(1 - x^2) * sqrt(1 + x^2)
-        end
-    )
+    return z[]
 end
 
 function rewrite_inverse_remainder(f, x)
-    rewritten = Symbolics.unwrap(simplify(f; expand = true))
-    rewritten = rewrite_expanded_radicands(rewritten)
-    rewritten = rewrite_sqrt_quotients(rewritten)
-    rewritten = rewrite_hyperbolic_radical(rewritten)
-    rewritten = rewrite_even_binomial_radical(rewritten, x)
-    rewritten = rewrite_expanded_radicands(rewritten)
-    rewritten = Symbolics.unwrap(simplify(rewritten; expand = true))
-    rewritten = rewrite_sqrt_quotients(rewritten)
-    rewritten = rewrite_hyperbolic_radical(rewritten)
-    rewritten = rewrite_even_binomial_radical(rewritten, x)
-    return Symbolics.unwrap(simplify(rewritten))
-end
-
-function exact_constant_sqrt(value)
-    rational = Rational{BigInt}(value)
-    rational >= 0 || return sqrt(Num(rational))
-    num, den = numerator(rational), denominator(rational)
-    numroot, denroot = isqrt(num), isqrt(den)
-    if numroot^2 == num && denroot^2 == den
-        return Rational{BigInt}(numroot, denroot)
-    end
-    return sqrt(Num(rational))
-end
-
-function circle_radicand(node, x)
-    found = half_radical_power(node)
-    found === nothing && return nothing
-    base, _ = found
-    expanded = expand(base)
-    # a + b x^2 with a > 0 and b < 0, written with rational coefficients.
-    constant = 0 // 1
-    quadratic = 0 // 1
-    if SymbolicUtils.isconst(expanded) || expanded isa Number
-        return nothing
-    end
-    terms = iscall(expanded) && operation(expanded) === (+) ? arguments(expanded) : (expanded,)
-    for term in terms
-        term = Symbolics.unwrap(term)
-        if !depends_on_symbol(term, x)
-            value = unwrap_const(term)
-            value isa Union{Integer, Rational} || return nothing
-            constant += Rational{BigInt}(value)
-            continue
-        end
-        degree = monomial_degree(term, x)
-        if degree == 2
-            quadratic += 1
-            continue
-        end
-        if iscall(term) && operation(term) === (*)
-            coeff = 1 // 1
-            power = 0
-            for factor in arguments(term)
-                if !depends_on_symbol(factor, x)
-                    value = unwrap_const(factor)
-                    value isa Union{Integer, Rational} || return nothing
-                    coeff *= Rational{BigInt}(value)
-                else
-                    d = monomial_degree(factor, x)
-                    d === nothing && return nothing
-                    power += d
-                end
+    expanded = simplify(f; expand = true)
+    rewritten = map_expression(
+        expanded, function (node)
+            z = complementary_tanh(node)
+            z !== nothing && return sech(z)^2
+            found = half_radical_power(node)
+            found === nothing && return nothing
+            base, power = found
+            z = complementary_tanh(base)
+            z !== nothing && return sech(z)^power
+            expanded_equal(base, 1 - x^4) && power == 1 &&
+                return sqrt(1 - x^2) * sqrt(1 + x^2)
+            if iscall(base) && operation(base) === (/)
+                top, bottom = arguments(base)
+                return (sqrt(expand(top)) / sqrt(expand(bottom)))^power
             end
-            power == 2 || return nothing
-            quadratic += coeff
-            continue
         end
-        return nothing
-    end
-    constant > 0 && quadratic < 0 || return nothing
-    return constant, quadratic
-end
-
-function collect_circle_radicands!(radicands, node, x)
-    node = Symbolics.unwrap(node)
-    found = circle_radicand(node, x)
-    if found !== nothing && !any(existing -> existing == found, radicands)
-        push!(radicands, found)
-    end
-    iscall(node) || return radicands
-    for arg in arguments(node)
-        collect_circle_radicands!(radicands, arg, x)
-    end
-    return radicands
+    )
+    return simplify(rewritten)
 end
 
 function integrate_circle_radical(f, x; useQQBar, max_residue_degree)
-    radicands = collect_circle_radicands!(Tuple{Rational{BigInt}, Rational{BigInt}}[], f, x)
-    length(radicands) == 1 || return nothing
-    constant, quadratic = only(radicands)
-    # Keep the circle scale exact. `sqrt` of a rational is a Float64.
-    scale = exact_constant_sqrt(constant / -quadratic)
-    root_scale = exact_constant_sqrt(constant)
+    scope = try
+        quadratic_radical_scope(f, x)
+    catch e
+        e isa NotImplementedError || rethrow()
+        nothing
+    end
+    scope === nothing && return nothing
+    (; radicals, a, center, vertex) = scope
+    iszero(center) && a < 0 && vertex > 0 || return nothing
+    field = algebraic_closure(Nemo.QQ)
+    scale, root_scale = map((vertex / -a, vertex)) do value
+        exact = rationalize_if_possible(sqrt(field(value)))
+        return exact isa Rational ? exact : Symbolics.unwrap(sqrt(Num(value)))
+    end
     th = fresh_inverse_trig_symbol()
-    mapping_ready = substitute(
-        f, Dict(x => Symbolics.unwrap(scale * sin(th))); fold = Val(false)
-    )
-    rewritten = map_expression(
-        mapping_ready, function (current)
-            found = half_radical_power(current)
-            found === nothing && return nothing
-            base, power = found
-            target = constant + quadratic * (scale * sin(th))^2
-            expanded_equal(base, target) || expanded_equal(expand(base), expand(target)) || return nothing
-            return (root_scale * cos(th))^power
-        end
-    )
+    replacements = Dict(x => scale * sin(th))
+    for (radical, (_, exponent)) in radicals
+        replacements[radical] = (root_scale * cos(th))^Int(numerator(exponent))
+    end
+    rewritten = substitute(scope.f, replacements; fold = Val(false))
     rewritten = Symbolics.unwrap(simplify(rewritten))
     contains_inverse_trig(rewritten) && return nothing
     integrand = Symbolics.unwrap(simplify(rewritten * Symbolics.unwrap(scale * cos(th))))
@@ -571,9 +309,14 @@ function integrate_circle_radical(f, x; useQQBar, max_residue_degree)
 end
 
 function unique_inverse_atom(f)
-    atoms = collect_inverse_trig_atoms(f)
-    length(atoms) == 1 || return nothing
-    return inverse_trig_atom(only(atoms)), only(atoms)
+    atom = Ref{Union{Nothing, typeof(f)}}(nothing)
+    multiple = SymbolicUtils.query(f) do node
+        inverse_trig_atom(node) === nothing && return false
+        atom[] === nothing && (atom[] = node)
+        return !isequal(atom[], node)
+    end
+    (multiple || atom[] === nothing) && return nothing
+    return inverse_trig_atom(atom[]), atom[]
 end
 
 function integrate_by_inverse_substitution(f, x, kind; useQQBar, max_residue_degree)
@@ -613,23 +356,13 @@ function integrate_by_power_substitution(f, x, atom, arg; useQQBar, max_residue_
     return substitute(primitive, Dict(t => x^n); fold = Val(false))
 end
 
-function nested_radical_argument(arg, x)
-    candidates = (
-        sqrt(1 + x) - sqrt(x),
-        sqrt(x + 1) - sqrt(x),
-        1 / (sqrt(1 + x) + sqrt(x)),
-        1 / (sqrt(x + 1) + sqrt(x)),
-    )
-    return any(
-        candidate -> isequal(Symbolics.unwrap(arg), Symbolics.unwrap(candidate)) ||
-            expanded_equal(arg, candidate), candidates
-    )
-end
-
 function integrate_nested_radical_asin(f, x, atom; useQQBar, max_residue_degree, inverse_trig_depth)
     op, arg = inverse_trig_atom(atom)
     op === asin || return nothing
-    nested_radical_argument(arg, x) || return nothing
+    (
+        expanded_equal(arg, sqrt(1 + x) - sqrt(x)) ||
+            expanded_equal(arg, inv(sqrt(1 + x) + sqrt(x)))
+    ) || return nothing
     isequal(Symbolics.unwrap(f), Symbolics.unwrap(atom)) || return nothing
     g = fresh_inverse_trig_symbol()
     # g = sqrt(1+x) - sqrt(x) inverts to x = (1 - g^2)^2 / (4 g^2) for x >= 0.
@@ -657,57 +390,31 @@ function integrate_semicircle_asin(f, x)
     return -sign(x) * w^2 / 2 - half_pi^2 * (1 - sign(x)) / 2
 end
 
-function inverse_power_factor(node, atom)
-    node = Symbolics.unwrap(node)
-    isequal(node, Symbolics.unwrap(atom)) && return node, 1
-    iscall(node) && operation(node) === (^) || return nothing
-    base, exponent = arguments(node)
-    isequal(Symbolics.unwrap(base), Symbolics.unwrap(atom)) || return nothing
-    degree = exact_integer_exponent(unwrap_const(exponent))
-    degree !== nothing && degree >= 1 || return nothing
-    return node, degree
-end
-
 function split_inverse_factor(f, atom)
-    f = Symbolics.unwrap(f)
-    powered = inverse_power_factor(f, atom)
-    powered !== nothing && return powered[1], 1, powered[2]
-    iscall(f) || return nothing
-    op = operation(f)
-    if op === (*)
-        inverse_factors = Any[]
-        other_factors = Any[]
-        for factor in arguments(f)
-            if contains_inverse_trig(factor)
-                push!(inverse_factors, factor)
-            else
-                push!(other_factors, factor)
-            end
+    factors = Tuple{typeof(f), Bool}[]
+    scalar = substitution_factors!(factors, f)
+    scalar === nothing && return nothing
+    inverse_part = nothing
+    rest = scalar
+    for (factor, inverted) in factors
+        if contains_inverse_trig(factor)
+            inverted && return nothing
+            inverse_part === nothing || return nothing
+            degree = isequal(factor, atom) ? 1 : monomial_degree(factor, atom)
+            degree !== nothing && degree > 0 || return nothing
+            inverse_part = factor
+        else
+            rest = inverted ? rest / factor : rest * factor
         end
-        length(inverse_factors) == 1 || return nothing
-        powered = inverse_power_factor(only(inverse_factors), atom)
-        powered === nothing && return nothing
-        rest = isempty(other_factors) ? 1 : prod(Symbolics.unwrap.(other_factors))
-        return powered[1], rest, powered[2]
-    elseif op === (/)
-        numerator, denominator = arguments(f)
-        contains_inverse_trig(denominator) && return nothing
-        powered_num = inverse_power_factor(numerator, atom)
-        if powered_num !== nothing
-            return powered_num[1], 1 / denominator, powered_num[2]
-        end
-        split = split_inverse_factor(numerator, atom)
-        split === nothing && return nothing
-        inverse_part, rest, degree = split
-        return inverse_part, rest / denominator, degree
     end
-    return nothing
+    inverse_part === nothing && return nothing
+    return inverse_part, rest
 end
 
 function integrate_inverse_by_parts(f, x, atom; useQQBar, max_residue_degree, inverse_trig_depth)
     split = split_inverse_factor(f, atom)
     split === nothing && return nothing
-    inverse_part, rest, _ = split
+    inverse_part, rest = split
     rest_primitive = integrate_solved(
         rest, x; useQQBar, max_residue_degree, inverse_trig_depth
     )
