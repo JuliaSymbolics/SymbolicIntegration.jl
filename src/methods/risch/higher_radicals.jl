@@ -1237,7 +1237,12 @@ function search_hyperelliptic_unit(P, entries, d; Nmax = 6)
     R = parent(Pp)
     sd = sqrt(K(d))
     b = foldl(gcd, (abs(scale) for (_, scale, _) in entries))
-    multiples = [Int(scale / b) for (_, scale, _) in entries]
+    multiples = Int[]
+    for (_, scale, _) in entries
+        q = scale / b
+        isone(denominator(q)) || return nothing
+        push!(multiples, Int(numerator(q)))
+    end
     for N in 1:Nmax
         powers = 2N .* multiples
         bound = sum(e * Nemo.degree(F) for (e, (F, _, _)) in zip(powers, entries))
