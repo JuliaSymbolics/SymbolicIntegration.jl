@@ -15,23 +15,11 @@ function higher_unwrap(x)
 end
 
 function qq_rational(expr, x)
-    xu = higher_unwrap(x)
-    e = Symbolics.unwrap(Symbolics.expand(Num(expr)))
-    e = unwrap_const(e)
-    R, z = polynomial_ring(Nemo.QQ, :z)
-    if e isa Number
-        e isa Union{Integer, Rational} || return nothing
-        return R(Nemo.QQ(Rational{BigInt}(e))) // one(R)
-    end
-    if SymbolicUtils.isconst(e)
-        c = unwrap_const(e)
-        c isa Union{Integer, Rational} || return nothing
-        return R(Nemo.QQ(Rational{BigInt}(c))) // one(R)
-    end
     try
-        p = transform_symtree_to_mpoly(e, [xu], [z])
-        p isa Nemo.QQPolyRingElem && return p // one(R)
-        return p
+        e = unwrap_const(higher_unwrap(expr))
+        _, z = polynomial_ring(Nemo.QQ, :z)
+        p = transform_symtree_to_mpoly(e, [higher_unwrap(x)], [z])
+        return (zero(z) + p) // one(z)
     catch
         return nothing
     end
@@ -51,31 +39,7 @@ function poly_degree_qq(expr, x)
 end
 
 function poly_to_num(p, x)
-    Nemo.iszero(p) && return 0
-    s = 0
-    for i in 0:Nemo.degree(p)
-        s += Rational{BigInt}(Nemo.coeff(p, i)) * Num(x)^i
-    end
-    return s
-end
-
-function peval_qq(poly, xval)
-    acc = Nemo.QQ(0)
-    Nemo.iszero(poly) && return acc
-    for i in Nemo.degree(poly):-1:0
-        acc = acc * xval + Nemo.coeff(poly, i)
-    end
-    return acc
-end
-
-function peval_qqbar(poly, xval)
-    K = Nemo.algebraic_closure(Nemo.QQ)
-    acc = K(0)
-    Nemo.iszero(poly) && return acc
-    for i in Nemo.degree(poly):-1:0
-        acc = acc * xval + K(Nemo.coeff(poly, i))
-    end
-    return acc
+    return sum((Rational{BigInt}(Nemo.coeff(p, i)) * Num(x)^i for i in 0:Nemo.degree(p)); init = 0)
 end
 
 function qqbar_to_rational(c)
@@ -94,89 +58,6 @@ function real_nth_root(base, n::Integer)
         return sign(Num(base)) * abs(Num(base))^(1 // n)
     end
     return Num(base)^(1 // n)
-end
-
-function gaussian_solve_square(A::Matrix{Float64}, b::Vector{Float64})
-    n = length(b)
-    size(A) == (n, n) || return nothing
-    M = Matrix{Float64}(undef, n, n + 1)
-    @inbounds for i in 1:n
-        for j in 1:n
-            M[i, j] = A[i, j]
-        end
-        M[i, n + 1] = b[i]
-    end
-    for k in 1:n
-        piv = k
-        best = abs(M[k, k])
-        for i in (k + 1):n
-            ai = abs(M[i, k])
-            if ai > best
-                best = ai
-                piv = i
-            end
-        end
-        best < 1.0e-12 && return nothing
-        if piv != k
-            for j in k:(n + 1)
-                M[k, j], M[piv, j] = M[piv, j], M[k, j]
-            end
-        end
-        akk = M[k, k]
-        for i in (k + 1):n
-            f = M[i, k] / akk
-            for j in k:(n + 1)
-                M[i, j] -= f * M[k, j]
-            end
-        end
-    end
-    xsol = zeros(Float64, n)
-    for i in n:-1:1
-        s = M[i, n + 1]
-        for j in (i + 1):n
-            s -= M[i, j] * xsol[j]
-        end
-        abs(M[i, i]) < 1.0e-12 && return nothing
-        xsol[i] = s / M[i, i]
-    end
-    return xsol
-end
-
-function float_nullvector(M::Matrix{Float64})
-    m, n = size(M)
-    n == 0 && return nothing
-    G = zeros(Float64, n, n)
-    @inbounds for i in 1:n, j in i:n
-        s = 0.0
-        for k in 1:m
-            s += M[k, i] * M[k, j]
-        end
-        G[i, j] = s
-        G[j, i] = s
-    end
-    # Inverse iteration on G, which shares the kernel of M.
-    v = ones(Float64, n)
-    for _ in 1:24
-        shifted = copy(G)
-        for i in 1:n
-            shifted[i, i] += 1.0e-12
-        end
-        w = gaussian_solve_square(shifted, v)
-        w === nothing && return nothing
-        nrm = sqrt(sum(abs2, w))
-        nrm < 1.0e-18 && return nothing
-        v = w ./ nrm
-    end
-    resid = 0.0
-    for i in 1:m
-        s = 0.0
-        for j in 1:n
-            s += M[i, j] * v[j]
-        end
-        resid += s * s
-    end
-    resid > 1.0e-8 && return nothing
-    return v
 end
 
 function radical_power(base, exponent)
@@ -221,80 +102,51 @@ end
 function higher_sample_points(f, x)
     neg = Float64[]
     pos = Float64[]
-    at_zero = false
-    for t in (-2.2, -1.8, -1.3, -0.9, -0.6, -0.4, -0.3, 0.0, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9, 1.1, 1.2, 1.4, 1.8, 2.2, 2.8, 3.5, 4.0, 4.6)
-        try
-            v = evaluate_higher_big(f, x, t)
-            v isa Real && isfinite(v) || continue
-            if t == 0
-                at_zero = true
-                continue
-            end
-            abs(v) > big(10)^20 && continue
-            if t < 0
-                length(neg) < 4 && push!(neg, t)
-            else
-                length(pos) < 4 && push!(pos, t)
-            end
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-        end
-        length(neg) >= 4 && length(pos) >= 4 && break
+    at_zero = finite_higher_value(f, x, 0.0) !== nothing
+    for t in (2.2, 1.8, 1.3, 0.9, 0.6, 0.4, 0.3)
+        value = finite_higher_value(f, x, -t)
+        value !== nothing && abs(value) <= big(10)^20 && push!(neg, -t)
+        length(neg) == 4 && break
+    end
+    for t in (0.3, 0.4, 0.6, 0.7, 0.8, 0.9, 1.1, 1.2, 1.4, 1.8, 2.2, 2.8, 3.5, 4.0, 4.6)
+        value = finite_higher_value(f, x, t)
+        value !== nothing && abs(value) <= big(10)^20 && push!(pos, t)
+        length(pos) == 4 && break
     end
     at_zero && push!(neg, 0.0)
-    return vcat(neg, pos)
-end
-
-function higher_float_mismatch_is_clear(F, f, x, pts)
-    d = Symbolics.expand_derivatives(Symbolics.Differential(higher_unwrap(x))(Num(F)))
-    for pt in pts
-        try
-            fv = evaluate_higher_numeric(f, x, pt)
-            dv = evaluate_higher_numeric(d, x, pt)
-            fv isa Number && dv isa Number || continue
-            isfinite(real(fv)) && isfinite(real(dv)) || continue
-            abs(fv) > 1.0e8 && continue
-            rel = abs(Float64(real(dv)) - Float64(real(fv))) / max(1.0, abs(Float64(real(fv))))
-            # A Float64 mismatch this large is decisive only away from cancellation.
-            # Near a high-order pole the same residual can appear for a correct primitive.
-            rel > 0.2 && abs(fv) < 1.0e3 && return true
-        catch
-        end
-    end
-    return false
+    return append!(neg, pos)
 end
 
 function higher_deriv_matches(F, f, x, pts)
     F === nothing && return false
-    higher_float_mismatch_is_clear(F, f, x, pts) && return false
-    d = Symbolics.expand_derivatives(Symbolics.Differential(higher_unwrap(x))(Num(F)))
+    length(pts) >= 2 || return false
+    d = Symbolics.derivative(Num(F), higher_unwrap(x))
     matched = 0
-    needed = min(3, length(pts))
-    needed >= 2 || return false
-    for pt in pts
-        fv = nothing
-        try
-            fv = evaluate_higher_big(f, x, pt)
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-            continue
+    for (points, allow_zero_derivative) in ((pts, false), (higher_radicand_rational_roots(f, x), true))
+        for point in points
+            expected = finite_higher_value(f, x, point)
+            expected === nothing && continue
+            matched += !allow_zero_derivative
+            finite_higher_value(F, x, point) === nothing && return false
+            actual = finite_higher_value(d, x, point)
+            if actual === nothing
+                allow_zero_derivative && abs(expected) <= big(1.0e-12) || return false
+            else
+                isapprox(actual, expected; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
+            end
         end
-        fv isa Real && isfinite(fv) || continue
-        local dv
-        try
-            value = evaluate_higher_big(F, x, pt)
-            value isa Real && isfinite(value) || return false
-            dv = evaluate_higher_big(d, x, pt)
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-            return false
-        end
-        dv isa Real && isfinite(dv) || return false
-        isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
-        matched += 1
     end
-    matched >= needed || return false
-    return higher_primitive_at_radicand_roots(F, d, f, x)
+    return matched >= min(3, length(pts))
+end
+
+function finite_higher_value(expr, x, point)
+    try
+        value = evaluate_higher_big(expr, x, point)
+        return value isa Real && isfinite(value) ? value : nothing
+    catch e
+        e isa Union{DomainError, DivideError} || rethrow()
+        return nothing
+    end
 end
 
 function higher_radicand_rational_roots(f, x)
@@ -314,39 +166,6 @@ function higher_radicand_rational_roots(f, x)
         end
     end
     return unique(roots)
-end
-
-function higher_primitive_at_radicand_roots(F, dF, f, x)
-    for r in higher_radicand_rational_roots(f, x)
-        fv = try
-            evaluate_higher_big(f, x, r)
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-            continue
-        end
-        fv isa Real && isfinite(fv) || continue
-        value = try
-            evaluate_higher_big(F, x, r)
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-            return false
-        end
-        value isa Real && isfinite(value) || return false
-        dv = try
-            evaluate_higher_big(dF, x, r)
-        catch e
-            e isa Union{DomainError, DivideError} || rethrow()
-            nothing
-        end
-        if dv isa Real && isfinite(dv)
-            isapprox(dv, fv; rtol = big(1.0e-12), atol = big(1.0e-14)) || return false
-            continue
-        end
-        # A correct primitive can still have a 0/0 symbolic derivative at a
-        # radicand zero. Reject only when the integrand itself stays away from 0.
-        abs(real(fv)) <= big(1.0e-12) || return false
-    end
-    return true
 end
 
 function accept_higher_primitive(F, f, x)
@@ -420,6 +239,17 @@ function collect_higher_radicals(f, x)
         d >= 3 && (higher[radical] = (base, exponent))
     end
     return f0, radicals, higher
+end
+
+function higher_radical_scope(f, x, order)
+    found = find_radicals(higher_unwrap(f), higher_unwrap(x))
+    found === nothing && return nothing
+    integrand, radicals = found
+    base = first(first(values(radicals)))
+    all(((p, e),) -> isequal(p, base) && denominator(e) == order, values(radicals)) || return nothing
+    polynomial = qq_poly(base, x)
+    polynomial === nothing && return nothing
+    return (; integrand, radicals, base, polynomial)
 end
 
 function integrate_existing_risch(f, x; useQQBar, max_residue_degree)
@@ -502,79 +332,41 @@ function quadratic_euler_extended(f, x; max_residue_degree)
     return nothing
 end
 
-function rational_xy_expression(rational_expression, xu, ysym, field)
-    _, xy = polynomial_ring(field, [:x, :y])
-    expr = transform_symtree_to_mpoly(Symbolics.unwrap(rational_expression), [xu, ysym], xy) // one(first(xy))
-    return expr
-end
-
 function integrate_rational_parameter(rational_t, t_expr; max_residue_degree)
     integral = IntegrateRationalFunction(rational_t; max_residue_degree)
     return subst_tower(integral, [higher_unwrap(t_expr)]; real_logs = true)
 end
 
-function euler_two_real_roots(rational_expression, radicand, q, real_roots, xu, ysym, x; max_residue_degree)
-    r, s = real_roots[1], real_roots[2]
-    rational_roots = Nemo.degree(r) == 1 && Nemo.degree(s) == 1
-    field = rational_roots ? Nemo.QQ : Nemo.algebraic_closure(Nemo.QQ)
-    rr = rational_roots ? Nemo.QQ(Rational{BigInt}(r)) : field(r)
-    ss = rational_roots ? Nemo.QQ(Rational{BigInt}(s)) : field(s)
-    aa = field(Nemo.coeff(q, 2))
-    expr = try
-        rational_xy_expression(rational_expression, xu, ysym, field)
-    catch
-        return nothing
-    end
-    _, tpoly = polynomial_ring(field, :t)
-    t = tpoly
-    den = aa - t^2
-    Nemo.iszero(den) && return nothing
-    xparam = (aa * ss - rr * t^2) // den
+function euler_two_real_roots(expr, radicand, q, real_roots, xu, ysym, x; max_residue_degree)
+    r, s = real_roots
+    rr, ss = rationalize_if_possible(r), rationalize_if_possible(s)
+    field = rr isa Rational && ss isa Rational ? Nemo.QQ : Nemo.algebraic_closure(Nemo.QQ)
+    _, t = polynomial_ring(field, :t)
+    a = field(Nemo.coeff(q, 2))
+    xparam = (a * ss - rr * t^2) // (a - t^2)
     yparam = t * (xparam - rr)
-    dxdt_num = Nemo.derivative(numerator(xparam)) * denominator(xparam) -
-        numerator(xparam) * Nemo.derivative(denominator(xparam))
-    dxdt = dxdt_num // denominator(xparam)^2
-    val_num = numerator(expr)(xparam, yparam)
-    val_den = denominator(expr)(xparam, yparam)
-    Nemo.iszero(val_den) && return nothing
-    rational_t = (val_num // val_den) * dxdt
-    t_expr = sqrt(Num(radicand)) / (Num(x) - Num(to_symb(rational_roots ? rr : r)))
-    try
-        return integrate_rational_parameter(rational_t, t_expr; max_residue_degree)
-    catch
-        return nothing
-    end
+    back = sqrt(Num(radicand)) / (Num(x) - Num(euler_coefficient(r)))
+    return integrate_euler_parameter(expr, xu, ysym, field, xparam, yparam, back; max_residue_degree)
 end
 
-function euler_positive_leading(rational_expression, radicand, a, b, c, xu, ysym, x; max_residue_degree)
+function euler_positive_leading(expr, radicand, a, b, c, xu, ysym, x; max_residue_degree)
     algebraic = Nemo.algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a)))
-    field = scale isa Nemo.QQBarFieldElem ? algebraic : Nemo.QQ
-    ss = field === Nemo.QQ ? Nemo.QQ(Rational{BigInt}(scale)) : field(scale)
-    aa, bb, cc = field(a), field(b), field(c)
-    expr = try
-        rational_xy_expression(rational_expression, xu, ysym, field)
-    catch
-        return nothing
-    end
-    _, tpoly = polynomial_ring(field, :t)
-    t = tpoly
-    den = 2 * ss * t + bb
-    xparam = (t^2 - cc) // den
-    yparam = t - ss * xparam
-    dxdt_num = Nemo.derivative(numerator(xparam)) * denominator(xparam) -
-        numerator(xparam) * Nemo.derivative(denominator(xparam))
-    dxdt = dxdt_num // denominator(xparam)^2
-    val_num = numerator(expr)(xparam, yparam)
-    val_den = denominator(expr)(xparam, yparam)
-    Nemo.iszero(val_den) && return nothing
-    rational_t = (val_num // val_den) * dxdt
-    t_expr = sqrt(Num(radicand)) + Num(to_symb(field === Nemo.QQ ? ss : scale)) * Num(x)
-    try
-        return integrate_rational_parameter(rational_t, t_expr; max_residue_degree)
-    catch
-        return nothing
-    end
+    field = scale isa Rational ? Nemo.QQ : algebraic
+    _, t = polynomial_ring(field, :t)
+    xparam = (t^2 - field(c)) // (2 * scale * t + field(b))
+    yparam = t - scale * xparam
+    back = sqrt(Num(radicand)) + Num(to_symb(scale)) * Num(x)
+    return integrate_euler_parameter(expr, xu, ysym, field, xparam, yparam, back; max_residue_degree)
+end
+
+function integrate_euler_parameter(expr, x, y, field, xparam, yparam, back; max_residue_degree)
+    _, vars = polynomial_ring(field, [:x, :y])
+    rational = transform_symtree_to_mpoly(unwrap_const(expr), [x, y], vars) // one(first(vars))
+    val_num = numerator(rational)(xparam, yparam)
+    val_den = denominator(rational)(xparam, yparam)
+    iszero(val_den) && return nothing
+    return integrate_rational_parameter((val_num // val_den) * Nemo.derivative(xparam), back; max_residue_degree)
 end
 
 # ---------------------------------------------------------------------------
@@ -582,70 +374,21 @@ end
 # ---------------------------------------------------------------------------
 
 function integrate_higher_termwise(f, x; useQQBar, max_residue_degree, depth)
-    e = Symbolics.expand(Num(f))
-    u = Symbolics.unwrap(e)
-    SymbolicUtils.iscall(u) && SymbolicUtils.operation(u) === (+) || return nothing
-    args = SymbolicUtils.arguments(u)
-    length(args) < 2 && return nothing
-    total = 0
-    for term in args
-        Fi = try_higher_integrate(Num(term), x; useQQBar, max_residue_degree, depth)
-        Fi === nothing && return nothing
-        total += Num(Fi)
+    original = higher_unwrap(f)
+    num, den = if SymbolicUtils.isdiv(original)
+        SymbolicUtils.arguments(original)
+    else
+        original, 1
     end
-    return accept_higher_primitive(total, f, x)
-end
-
-function split_fraction_numerator(f, x; useQQBar, max_residue_degree, depth)
-    fu = higher_unwrap(Num(f))
-    SymbolicUtils.iscall(fu) && SymbolicUtils.operation(fu) === (/) || return nothing
-    num, den = SymbolicUtils.arguments(fu)
-    nume = Symbolics.expand(Num(num))
-    eu = Symbolics.unwrap(nume)
-    SymbolicUtils.iscall(eu) && SymbolicUtils.operation(eu) === (+) || return nothing
-    total = 0
-    for term in SymbolicUtils.arguments(eu)
-        Fi = try_higher_integrate(Num(term) / Num(den), x; useQQBar, max_residue_degree, depth)
-        Fi === nothing && return nothing
-        total += Num(Fi)
+    expanded = higher_unwrap(Symbolics.expand(Num(num)))
+    SymbolicUtils.isadd(expanded) || return nothing
+    total = Num(0)
+    for term in SymbolicUtils.arguments(expanded)
+        F = try_higher_integrate(Num(term) / Num(den), x; useQQBar, max_residue_degree, depth)
+        F === nothing && return nothing
+        total += Num(F)
     end
-    return accept_higher_primitive(total, f, x)
-end
-
-function rewrite_two_square_roots(f, x; useQQBar, max_residue_degree, depth)
-    info = collect_higher_radicals(f, x)
-    info === nothing && return nothing
-    _, radicals, higher = info
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 2 || return nothing
-    all(e -> denominator(e) == 2, (e for (_, e) in values(radicals))) || return nothing
-    y_a = sqrt(Num(bases[1]))
-    y_b = sqrt(Num(bases[2]))
-    pts = higher_sample_points(f, x)
-    for (y3, y5) in ((y_a, y_b), (y_b, y_a))
-        candidate = -1 / y5 - (3 // 2) * Num(x)^2 / y3 + (5 // 2) * Num(x)^4 / y5
-        matched = true
-        nmatch = 0
-        for pt in pts
-            try
-                cv = evaluate_higher_numeric(candidate, x, pt)
-                fv = evaluate_higher_numeric(f, x, pt)
-                cv isa Number && fv isa Number && isfinite(real(cv)) && isfinite(real(fv)) || continue
-                isapprox(cv, fv; rtol = 1.0e-6, atol = 1.0e-8) || (matched = false; break)
-                nmatch += 1
-            catch
-            end
-        end
-        matched && nmatch >= 2 || continue
-        F_alg = algebraic_sqrt_ansatz(candidate, x)
-        acc = accept_higher_primitive(F_alg, f, x)
-        acc !== nothing && return acc
-        Fsplit = integrate_higher_termwise(Symbolics.expand(candidate), x; useQQBar, max_residue_degree, depth)
-        acc = accept_higher_primitive(Fsplit, f, x)
-        acc !== nothing && return acc
-    end
-    _ = higher
-    return nothing
+    return total
 end
 
 function higher_derivative_factor(f, x; useQQBar, max_residue_degree)
@@ -791,63 +534,6 @@ function reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree, depth
 end
 
 # ---------------------------------------------------------------------------
-# Genus-zero substitution t = y / L
-# ---------------------------------------------------------------------------
-
-function genus0_linear_cofactor(f, x; useQQBar, max_residue_degree, depth)
-    info = collect_higher_radicals(f, x)
-    info === nothing && return nothing
-    f0, radicals, _ = info
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 1 || return nothing
-    base = only(bases)
-    dens = unique(denominator(e) for (_, e) in values(radicals))
-    length(dens) == 1 || return nothing
-    s = Int(only(dens))
-    s >= 2 || return nothing
-    p = qq_poly(base, x)
-    p === nothing && return nothing
-    fac = Nemo.factor(p)
-    t = fresh_higher_symbol(:t)
-    for (L, mult) in fac
-        Nemo.degree(L) == 1 || continue
-        mult >= s - 1 || continue
-        remaining = Nemo.degree(p) - (s - 1)
-        remaining == 1 || (mult >= s && Nemo.degree(p) - s == 1) || continue
-        power = remaining == 1 ? s - 1 : s
-        r = -Nemo.coeff(L, 0) // Nemo.coeff(L, 1)
-        rQ = Rational{BigInt}(r)
-        R, z = polynomial_ring(Nemo.QQ, :z)
-        lin = z - Nemo.QQ(rQ)
-        Qp, rem = divrem(p, lin^power)
-        Nemo.iszero(rem) || continue
-        Nemo.degree(Qp) == 1 || continue
-        a1 = Nemo.coeff(Qp, 1)
-        a0 = Nemo.coeff(Qp, 0)
-        ts = Num(t)^s
-        x_of = if power == s
-            (ts - Rational{BigInt}(a0)) / Rational{BigInt}(a1)
-        else
-            (rQ * ts + Rational{BigInt}(a0)) / (ts - Rational{BigInt}(a1))
-        end
-        dxdt = Symbolics.derivative(x_of, t)
-        y_of = Num(t) * (x_of - rQ)
-        replacements = Dict{Any, Any}(higher_unwrap(x) => higher_unwrap(Num(x_of)))
-        for (radical, (_, exponent)) in radicals
-            k = numerator(exponent) * s ÷ denominator(exponent)
-            replacements[radical] = higher_unwrap(y_of^Int(k))
-        end
-        g = Num(substitute(f0, replacements; fold = Val(true))) * dxdt
-        F_t = try_higher_integrate(g, t; useQQBar, max_residue_degree, depth)
-        y = radical_power(base, 1 // s)
-        tback = y / (Num(x) - rQ)
-        F = finish_higher_subst(F_t, tback, t, f, x)
-        F !== nothing && return F
-    end
-    return nothing
-end
-
-# ---------------------------------------------------------------------------
 # Monomial rewrite u = x^k
 # ---------------------------------------------------------------------------
 
@@ -907,67 +593,13 @@ end
 # ---------------------------------------------------------------------------
 
 function match_cxm(ratio, x)
-    ru = higher_unwrap(Symbolics.simplify(Num(ratio); expand = true))
-    ru = unwrap_const(ru)
-    if ru isa Number
-        ru isa Union{Integer, Rational} || return nothing
-        return Rational{BigInt}(ru), 0
-    end
-    if SymbolicUtils.isconst(ru)
-        val = unwrap_const(ru)
-        val isa Union{Integer, Rational} || return nothing
-        return Rational{BigInt}(val), 0
-    end
-    xu = higher_unwrap(x)
-    if SymbolicUtils.issym(ru) && isequal(ru, xu)
-        return 1 // 1, 1
-    end
-    SymbolicUtils.iscall(ru) || return nothing
-    op = SymbolicUtils.operation(ru)
-    args = SymbolicUtils.arguments(ru)
-    if op === (^) && isequal(args[1], xu)
-        mm = exact_integer_exponent(unwrap_const(args[2]))
-        mm === nothing && return nothing
-        return 1 // 1, mm
-    elseif op === (*)
-        c = 1 // 1
-        m = 0
-        for arg in args
-            au = unwrap_const(arg)
-            if au isa Union{Integer, Rational}
-                c *= Rational{BigInt}(au)
-            elseif SymbolicUtils.issym(arg) && isequal(arg, xu)
-                m += 1
-            elseif SymbolicUtils.iscall(arg) && SymbolicUtils.operation(arg) === (^) &&
-                    isequal(SymbolicUtils.arguments(arg)[1], xu)
-                mm = exact_integer_exponent(unwrap_const(SymbolicUtils.arguments(arg)[2]))
-                mm === nothing && return nothing
-                m += mm
-            else
-                return nothing
-            end
-        end
-        return c, m
-    elseif op === (/)
-        num, den = args
-        matched_num = match_cxm(num, x)
-        matched_num === nothing && return nothing
-        c, m = matched_num
-        if SymbolicUtils.issym(den) && isequal(den, xu)
-            return c, m - 1
-        elseif SymbolicUtils.iscall(den) && SymbolicUtils.operation(den) === (^) &&
-                isequal(SymbolicUtils.arguments(den)[1], xu)
-            mm = exact_integer_exponent(unwrap_const(SymbolicUtils.arguments(den)[2]))
-            mm === nothing && return nothing
-            return c, m - mm
-        end
-        matched_den = match_cxm(den, x)
-        matched_den === nothing && return nothing
-        cd, md = matched_den
-        iszero(cd) && return nothing
-        return c / cd, m - md
-    end
-    return nothing
+    rat = qq_rational(ratio, x)
+    rat === nothing && return nothing
+    num, den = numerator(rat), denominator(rat)
+    count(!iszero, Nemo.coefficients(num)) == 1 || return nothing
+    count(!iszero, Nemo.coefficients(den)) == 1 || return nothing
+    c = Rational{BigInt}(Nemo.leading_coefficient(num) / Nemo.leading_coefficient(den))
+    return c, Nemo.degree(num) - Nemo.degree(den)
 end
 
 function match_binomial_power(f, x)
@@ -1294,257 +926,101 @@ end
 # Linear-factor substitution t = y / L
 # ---------------------------------------------------------------------------
 
-function polynomial_square_root(disc)
-    Nemo.iszero(disc) && return disc
-    fac = Nemo.factor(disc)
-    root = Nemo.leading_coefficient(disc) >= 0 ? sqrt(Nemo.QQ(Rational{BigInt}(Nemo.leading_coefficient(disc)))) : nothing
-    # Work over QQ: require even multiplicities and square leading coefficient.
-    lc = Nemo.leading_coefficient(disc)
-    sqlc = Nemo.sqrt(lc)
-    sqlc === nothing && return nothing
-    out = parent(disc)(sqlc)
-    for (facp, mult) in fac
-        iseven(mult) || return nothing
-        out *= facp^(mult ÷ 2)
-    end
-    return out
-end
-
 function linear_factor_substitution(f, x; useQQBar, max_residue_degree)
-    info = collect_higher_radicals(f, x)
-    info === nothing && return nothing
-    f0, radicals, _ = info
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 1 || return nothing
-    base = only(bases)
-    dens = unique(denominator(e) for (_, e) in values(radicals))
-    length(dens) == 1 || return nothing
-    s = Int(only(dens))
-    s >= 2 || return nothing
-    p = qq_poly(base, x)
-    p === nothing && return nothing
-    fac = Nemo.factor(p)
+    found = find_radicals(higher_unwrap(f), higher_unwrap(x))
+    found === nothing && return nothing
+    integrand, radicals = found
+    base, exponent = first(values(radicals))
+    order = Int(denominator(exponent))
+    all(((b, e),) -> isequal(b, base) && denominator(e) == order, values(radicals)) || return nothing
+    P = qq_poly(base, x)
+    P === nothing && return nothing
+    order <= degree(P) <= order + 2 || return nothing
     t = fresh_higher_symbol(:t)
-    R, tt = polynomial_ring(Nemo.QQ, :t)
-    Rx, xx = polynomial_ring(R, :x)
-    for (L, mult) in fac
-        Nemo.degree(L) == 1 || continue
-        r = -Nemo.coeff(L, 0) // Nemo.coeff(L, 1)
+    T, u = polynomial_ring(Nemo.QQ, :t)
+    R, z = polynomial_ring(T, :z)
+    Pz = Nemo.change_base_ring(T, P; parent = R)
+    for (L, multiplicity) in Nemo.factor(P)
+        degree(L) == 1 || continue
+        r = -Nemo.coeff(L, 0) / Nemo.coeff(L, 1)
         rQ = Rational{BigInt}(r)
-        # Build P(x) - t^s (x-r)^s as a polynomial in x over QQ[t].
-        Px = Rx(0)
-        for i in 0:Nemo.degree(p)
-            Px += R(Nemo.coeff(p, i)) * xx^i
-        end
-        Lx = xx - R(Nemo.QQ(rQ))
-        eq = Px - tt^s * Lx^s
-        # Cancel the common power of L when the root multiplicity allows it.
-        cancelled = eq
-        for _ in 1:mult
-            q, rem = divrem(cancelled, Lx)
-            Nemo.iszero(rem) || break
-            cancelled = q
-        end
-        deg = Nemo.degree(cancelled)
-        (deg == 1 || deg == 2) || continue
-        x_of = nothing
-        extra_sqrt = nothing
-        if deg == 1
-            a1 = Nemo.coeff(cancelled, 1)
-            a0 = Nemo.coeff(cancelled, 0)
-            Nemo.iszero(a1) && continue
-            x_of = -poly_over_t(a0, t) / poly_over_t(a1, t)
+        linear = z - T(r)
+        # On the chart t = y/(x-r), cancel the common power of x-r.
+        common = min(multiplicity, order)
+        eq = Nemo.divexact(Pz, linear^common) - u^order * linear^(order - common)
+        degree(eq) in (1, 2) || continue
+        c, b = (Nemo.coeff(eq, j) for j in 0:1)
+        if degree(eq) == 1
+            parameters = (-poly_to_num(c, t) / poly_to_num(b, t),)
         else
-            a2 = Nemo.coeff(cancelled, 2)
-            a1 = Nemo.coeff(cancelled, 1)
-            a0 = Nemo.coeff(cancelled, 0)
-            disc = a1^2 - 4 * a2 * a0
-            disc_num = poly_over_t(disc, t)
-            sq = try
-                polynomial_square_root(disc)
-            catch
-                nothing
-            end
-            for sgn in (1, -1)
-                if sq !== nothing
-                    xtry = (-poly_over_t(a1, t) + sgn * poly_over_t(sq, t)) / (2 * poly_over_t(a2, t))
-                    F = finish_linear_factor_branch(f0, radicals, f, x, t, xtry, rQ, s, base; useQQBar, max_residue_degree)
-                    F !== nothing && return F
-                else
-                    xtry = (-poly_over_t(a1, t) + sgn * sqrt(disc_num)) / (2 * poly_over_t(a2, t))
-                    F = finish_linear_factor_branch(f0, radicals, f, x, t, xtry, rQ, s, base; useQQBar, max_residue_degree)
-                    F !== nothing && return F
-                end
-            end
-            continue
+            a = Nemo.coeff(eq, 2)
+            disc = b^2 - 4a * c
+            exact, square = Nemo.is_square_with_sqrt(disc)
+            root = exact ? poly_to_num(square, t) : sqrt(poly_to_num(disc, t))
+            parameters = ((-poly_to_num(b, t) + branch * root) / (2 * poly_to_num(a, t)) for branch in (1, -1))
         end
-        F = finish_linear_factor_branch(f0, radicals, f, x, t, x_of, rQ, s, base; useQQBar, max_residue_degree)
-        F !== nothing && return F
-        _ = extra_sqrt
+        back = real_nth_root(base, order) / (Num(x) - rQ)
+        for parameter in parameters
+            y = Num(t) * (parameter - rQ)
+            replacements = Dict(radical => higher_unwrap(y^numerator(e)) for (radical, (_, e)) in radicals)
+            replacements[higher_unwrap(x)] = higher_unwrap(parameter)
+            g = Num(substitute(integrand, replacements; fold = Val(true))) * Symbolics.derivative(parameter, t)
+            g = Symbolics.simplify(g; expand = true)
+            F = integrate_existing_risch(g, t; useQQBar, max_residue_degree)
+            F === nothing && (F = quadratic_euler_extended(g, t; max_residue_degree))
+            candidate = finish_higher_subst(F, back, t, f, x)
+            candidate === nothing || return candidate
+        end
     end
     return nothing
-end
-
-function poly_over_t(p, t)
-    Nemo.iszero(p) && return 0
-    if p isa Nemo.QQPolyRingElem
-        return poly_to_num(p, t)
-    end
-    # Coefficient in QQ[t]
-    s = 0
-    R = parent(p)
-    # p is a polynomial over QQ[t] or a QQ[t] element
-    if p isa Nemo.QQPolyRingElem
-        return poly_to_num(p, t)
-    end
-    try
-        d = Nemo.degree(p)
-        for i in 0:d
-            c = Nemo.coeff(p, i)
-            s += poly_to_num(c isa Nemo.QQPolyRingElem ? c : parent(c)(c), t) * Num(t)^i
-        end
-        return s
-    catch
-        return Num(to_symb(p))
-    end
-end
-
-function finish_linear_factor_branch(f0, radicals, f, x, t, x_of, rQ, s, base; useQQBar, max_residue_degree)
-    y_of = Num(t) * (x_of - rQ)
-    dxdt = Symbolics.derivative(x_of, t)
-    replacements = Dict{Any, Any}(higher_unwrap(x) => higher_unwrap(Num(x_of)))
-    for (radical, (_, exponent)) in radicals
-        k = numerator(exponent) * s ÷ denominator(exponent)
-        replacements[radical] = higher_unwrap(y_of^Int(k))
-    end
-    g = Num(substitute(f0, replacements; fold = Val(true))) * dxdt
-    g = Symbolics.simplify(g; expand = true)
-    vars = Symbolics.get_variables(higher_unwrap(g))
-    any(v -> isequal(v, higher_unwrap(x)), vars) && return nothing
-    # Keep this substitution from re-entering the higher-radical search: a
-    # leftover higher radical here would otherwise retry the same expensive
-    # linear-factor loop on every rational root.
-    F_t = integrate_existing_risch(g, t; useQQBar, max_residue_degree)
-    if F_t === nothing
-        F_t = quadratic_euler_extended(g, t; max_residue_degree)
-    end
-    F_t === nothing && return nothing
-    y = radical_power(base, 1 // s)
-    return finish_higher_subst(F_t, y / (Num(x) - rQ), t, f, x)
 end
 
 # ---------------------------------------------------------------------------
 # Algebraic ansatz F = sum N_i(x) y_i for one or two square roots
 # ---------------------------------------------------------------------------
 
-function algebraic_one_sqrt_poly(f, x; maxdeg = 6)
-    found = find_radicals(higher_unwrap(Num(f)), higher_unwrap(x))
+function algebraic_sqrt_ansatz(f, x)
+    xu = higher_unwrap(x)
+    found = find_radicals(higher_unwrap(f), xu)
     found === nothing && return nothing
-    _, radicals = found
-    all(e -> denominator(e) == 2, (e for (_, e) in values(radicals))) || return nothing
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 1 || return nothing
-    P = only(bases)
-    Pp = qq_poly(P, x)
-    Pp === nothing && return nothing
-    y = sqrt(Num(P))
-    cleared = Symbolics.simplify(2 * y * Num(f); expand = true)
-    R = qq_rational(cleared, x)
-    R === nothing && return nothing
-    Nemo.isone(denominator(R)) || return nothing
-    Rp = numerator(R)
-    Pder = Nemo.derivative(Pp)
-    for deg in 0:maxdeg
-        nunk = deg + 1
-        nsamp = nunk + 3
-        M = Nemo.zero_matrix(Nemo.QQ, nsamp, nunk)
-        rhs = Nemo.zero_matrix(Nemo.QQ, nsamp, 1)
-        for s in 1:nsamp
-            xv = Nemo.QQ(s) + Nemo.QQ(1, 5)
-            Pv = peval_qq(Pp, xv)
-            Pdv = peval_qq(Pder, xv)
-            rhs[s, 1] = peval_qq(Rp, xv)
-            for j in 0:deg
-                Np = j == 0 ? Nemo.QQ(0) : Nemo.QQ(j) * xv^(j - 1)
-                M[s, j + 1] = 2 * Np * Pv + xv^j * Pdv
-            end
+    integrand, radicals = found
+    all(r -> denominator(last(r)) == 2, values(radicals)) || return nothing
+    bases = unique(first.(values(radicals)))
+    length(bases) <= 2 || return nothing
+    ys = [fresh_higher_symbol(:y) for _ in bases]
+    replacements = Dict(
+        radical => ys[findfirst(isequal(base), bases)]^numerator(exponent)
+            for (radical, (base, exponent)) in radicals
+    )
+    integrand = substitute(integrand, replacements; fold = Val(true))
+    _, vars = polynomial_ring(Nemo.QQ, [Symbol(:y, j) for j in 1:(length(bases) + 1)])
+    z = last(vars)
+    roots = vars[1:(end - 1)]
+    polys = [transform_symtree_to_mpoly(base, [xu], [z]) for base in bases]
+    relations = [y^2 - p for (y, p) in zip(roots, polys)]
+    rat = transform_symtree_to_mpoly(unwrap_const(integrand), [ys; xu], vars) // one(z)
+    den = denominator(rat)
+    # Clear P in d(z^j*y)/dz, then reduce each coefficient using y² = P.
+    product = prod(polys)
+    rhs = last(divrem(2product * numerator(rat), relations))
+    maxdeg = length(bases) == 1 ? 6 : 3
+    columns = typeof(z)[]
+    basis = Num[]
+    for (y, p, base) in zip(roots, polys, bases)
+        other = Nemo.divexact(product, p)
+        for j in 0:maxdeg
+            m = z^j
+            deriv = 2p * Nemo.derivative(m, z) + m * Nemo.derivative(p, z)
+            push!(columns, last(divrem(den * y * other * deriv, relations)))
+            push!(basis, Num(x)^j * sqrt(Num(base)))
         end
-        local sol
-        try
-            sol = Nemo.solve(M[1:nunk, :], rhs[1:nunk, :]; side = :right)
-        catch
-            continue
-        end
-        good = true
-        for s in 1:nsamp
-            accv = Nemo.QQ(0)
-            for j in 1:nunk
-                accv += M[s, j] * sol[j, 1]
-            end
-            if accv != rhs[s, 1]
-                good = false
-                break
-            end
-        end
-        good || continue
-        Nsym = sum(Rational{BigInt}(sol[j, 1]) * Num(x)^(j - 1) for j in 1:nunk)
-        acc = accept_higher_primitive(Nsym * y, f, x)
-        acc !== nothing && return acc
     end
-    return nothing
-end
-
-function algebraic_sqrt_ansatz(f, x; maxdeg = 3)
-    found = find_radicals(higher_unwrap(Num(f)), higher_unwrap(x))
-    found === nothing && return nothing
-    _, radicals = found
-    all(e -> denominator(e) == 2, (e for (_, e) in values(radicals))) || return nothing
-    bases = unique(b for (b, _) in values(radicals))
-    isempty(bases) && return nothing
-    if length(bases) == 1
-        exact = algebraic_one_sqrt_poly(f, x; maxdeg = max(maxdeg, 6))
-        exact !== nothing && return exact
-    end
-    ys = [sqrt(Num(b)) for b in bases]
-    pts = Float64[]
-    for pt in higher_sample_points(f, x)
-        push!(pts, pt)
-    end
-    length(pts) >= 2 || return nothing
-    for deg in 0:maxdeg
-        basis = Num[]
-        for y in ys, j in 0:deg
-            push!(basis, Num(x)^j * y)
-        end
-        nunk = length(basis)
-        rows = min(length(pts), nunk + 2)
-        rows >= nunk || continue
-        M = zeros(Float64, rows, nunk)
-        rhs = zeros(Float64, rows)
-        ok = true
-        for i in 1:rows
-            pt = pts[i]
-            try
-                rhs[i] = Float64(real(evaluate_higher_numeric(f, x, pt)))
-                for k in 1:nunk
-                    db = Symbolics.derivative(basis[k], higher_unwrap(x))
-                    M[i, k] = Float64(real(evaluate_higher_numeric(db, x, pt)))
-                end
-            catch
-                ok = false
-                break
-            end
-        end
-        ok || continue
-        sol = gaussian_solve_square(M[1:nunk, :], rhs[1:nunk])
-        sol === nothing && continue
-        coeffs = Rational{BigInt}[Base.rationalize(BigInt, c; tol = 1.0e-8) for c in sol]
-        all(c -> abs(denominator(c)) <= 32, coeffs) || continue
-        F = sum(coeffs[k] * basis[k] for k in 1:nunk)
-        acc = accept_higher_primitive(F, f, x)
-        acc !== nothing && return acc
-    end
-    return nothing
+    monomials = unique!(collect(Iterators.flatten(Nemo.monomials(p) for p in [rhs; columns])))
+    M = Nemo.matrix(Nemo.QQ, [Nemo.coeff(p, m) for m in monomials, p in columns])
+    target = Nemo.matrix(Nemo.QQ, length(monomials), 1, [Nemo.coeff(rhs, m) for m in monomials])
+    ok, result = AbstractAlgebra.can_solve_with_solution(M, target; side = :right)
+    ok || return nothing
+    return sum(Rational{BigInt}(result[j, 1]) * term for (j, term) in enumerate(basis))
 end
 
 # ---------------------------------------------------------------------------
@@ -1560,298 +1036,83 @@ function sqrt_rational_form(f, P, x)
 end
 
 function hermite_sqrt_reduce(f, x; useQQBar, max_residue_degree, depth)
-    info = collect_higher_radicals(f, x)
-    info === nothing && return nothing
-    _, radicals, _ = info
-    all(e -> denominator(e) == 2, (e for (_, e) in values(radicals))) || return nothing
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 1 || return nothing
-    P = only(bases)
-    rat = sqrt_rational_form(f, P, x)
+    scope = higher_radical_scope(f, x, 2)
+    scope === nothing && return nothing
+    (; base, polynomial) = scope
+    rat = sqrt_rational_form(f, base, x)
     rat === nothing && return nothing
     den = denominator(rat)
-    Nemo.degree(den) <= 0 && return nothing
-    fac = Nemo.factor(den)
-    Pp = qq_poly(P, x)
-    Pp === nothing && return nothing
-    Pder = Nemo.derivative(Pp)
-    y = sqrt(Num(P))
-    for (S, mult) in fac
-        mult >= 2 || continue
-        D = S
-        Dsym = poly_to_num(D, x)
-        maxdeg = max(Nemo.degree(D) - 1, 0)
-        nunk = maxdeg + 1
-        Nn = numerator(rat)
-        # den = c D^2. At a root r of D, S(N)(r) must equal Nn(r)/c so the
-        # double pole of f*y is cancelled by d/dx (y N / D) * y.
-        # Higher odd multiplicities are not of this form; skip them so a
-        # non-constant scale cannot send a wrong remainder back into the driver.
-        xv0 = Nemo.QQ(1, 6)
-        xv1 = Nemo.QQ(2, 7)
-        Dv0 = peval_qq(D, xv0)
-        Dv1 = peval_qq(D, xv1)
-        (Nemo.iszero(Dv0) || Nemo.iszero(Dv1)) && continue
-        scale = peval_qq(den, xv0) / Dv0^2
-        scale1 = peval_qq(den, xv1) / Dv1^2
-        (Nemo.iszero(scale) || scale != scale1) && continue
-        K = Nemo.algebraic_closure(Nemo.QQ)
-        rts = unique(Nemo.roots(K, D))
-        isempty(rts) && continue
-        M = Nemo.zero_matrix(K, length(rts), nunk)
-        rhs = Nemo.zero_matrix(K, length(rts), 1)
-        Dder = Nemo.derivative(D)
-        for (row, r) in enumerate(rts)
-            Pv = peval_qqbar(Pp, r)
-            Pdv = peval_qqbar(Pder, r)
-            Dv = peval_qqbar(D, r)
-            Ddv = peval_qqbar(Dder, r)
-            rhs[row, 1] = peval_qqbar(Nn, r) / K(scale)
-            for j in 0:maxdeg
-                Nder = j == 0 ? K(0) : K(j) * r^(j - 1)
-                Nj = r^j
-                M[row, j + 1] = (Pdv * Nj * Dv + 2 * Pv * (Nder * Dv - Nj * Ddv)) // 2
-            end
-        end
-        local sol
-        try
-            sol = Nemo.solve(M, rhs; side = :right)
-        catch
-            continue
-        end
-        coeffs = Rational{BigInt}[]
-        okc = true
-        for j in 1:nunk
-            cj = qqbar_to_rational(sol[j, 1])
-            if cj === nothing
-                okc = false
-                break
-            end
-            push!(coeffs, cj)
-        end
-        okc || continue
-        Nsym = sum(coeffs[j + 1] * Num(x)^j for j in 0:maxdeg)
-        alg = y * Nsym / Dsym
-        rem = Symbolics.simplify(Num(f) - Symbolics.derivative(alg, higher_unwrap(x)); expand = true)
-        rem_rat = sqrt_rational_form(rem, P, x)
-        if rem_rat !== nothing
-            for Dexpr in candidate_log_denominators(rem, P, x)
-                isequal(Dexpr, 1) && continue
-                Dp = qq_poly(Dexpr, x)
-                Dp === nothing && continue
-                F_try = solve_log_sqrt_system(rem_rat, P, x; maxdeg = 10, Dpoly = Dp, Dexpr)
-                F_try === nothing && continue
-                acc = accept_higher_primitive(alg + Num(F_try), f, x)
-                acc !== nothing && return acc
-            end
-        end
-        F_rem = logden_sqrt_ansatz(rem, P, x; maxdeg = 10)
-        if F_rem === nothing
-            F_rem = try_higher_integrate(rem, x; useQQBar, max_residue_degree, depth)
-        end
-        F_rem === nothing && continue
-        acc = accept_higher_primitive(alg + Num(F_rem), f, x)
-        acc !== nothing && return acc
+    Nemo.degree(den) > 0 || return nothing
+    y = sqrt(Num(base))
+    for (factor, multiplicity) in Nemo.factor(den)
+        multiplicity >= 2 || continue
+        rest = Nemo.divexact(den, factor^multiplicity)
+        # Cancel the highest-order pole of f*y modulo its irreducible factor.
+        scale = (1 - multiplicity) * polynomial * rest * Nemo.derivative(factor)
+        isone(Nemo.gcd(scale, factor)) || continue
+        num = Nemo.rem(numerator(rat) * Nemo.invmod(scale, factor), factor)
+        algebraic = y * poly_to_num(num, x) / poly_to_num(factor, x)^(multiplicity - 1)
+        remainder = Symbolics.simplify(Num(f) - Symbolics.derivative(algebraic, higher_unwrap(x)); expand = true)
+        integral = try_higher_integrate(remainder, x; useQQBar, max_residue_degree, depth)
+        integral === nothing || return algebraic + Num(integral)
     end
     return nothing
 end
 
 function log_sqrt_ansatz(f, x; maxdeg = 10)
-    info = collect_higher_radicals(f, x)
-    if info === nothing
-        found = find_radicals(higher_unwrap(Num(f)), higher_unwrap(x))
-        found === nothing && return nothing
-        _, radicals = found
-        bases = unique(b for (b, _) in values(radicals))
-        length(bases) == 1 || return nothing
-        P = only(bases)
-    else
-        _, radicals, _ = info
-        all(e -> denominator(e) == 2, (e for (_, e) in values(radicals))) || return nothing
-        bases = unique(b for (b, _) in values(radicals))
-        length(bases) == 1 || return nothing
-        P = only(bases)
-    end
-    rat = sqrt_rational_form(f, P, x)
+    scope = higher_radical_scope(f, x, 2)
+    scope === nothing && return nothing
+    (; base, polynomial) = scope
+    rat = sqrt_rational_form(f, base, x)
     rat === nothing && return nothing
-    F = solve_log_sqrt_system(rat, P, x; maxdeg, Dpoly = nothing)
-    F !== nothing && return accept_higher_primitive(F, f, x)
-    return logden_sqrt_ansatz(f, P, x; maxdeg)
-end
-
-function candidate_log_denominators(f, P, x)
-    dens = Any[1]
-    rat = sqrt_rational_form(f, P, x)
-    if rat !== nothing
-        den = denominator(rat)
-        if Nemo.degree(den) > 0
-            fac = Nemo.factor(den)
-            for (S, mult) in fac
-                Ssym = poly_to_num(S, x)
-                for k in 1:max(mult + 4, 6)
-                    push!(dens, Ssym^k)
-                end
-            end
-            push!(dens, poly_to_num(den, x))
-        end
+    den = denominator(rat)
+    candidates = [one(den), den]
+    for (factor, multiplicity) in Nemo.factor(den)
+        append!(candidates, (factor^k for k in 1:max(multiplicity + 4, 6)))
     end
-    # Linear factors of the integrand denominator written symbolically.
-    fu = higher_unwrap(Num(f))
-    if SymbolicUtils.iscall(fu) && SymbolicUtils.operation(fu) === (/)
-        den_sym = Num(SymbolicUtils.arguments(fu)[2])
-        dp = qq_poly(den_sym, x)
-        if dp !== nothing && Nemo.degree(dp) > 0
-            fac = Nemo.factor(dp)
-            for (S, mult) in fac
-                Ssym = poly_to_num(S, x)
-                for k in 1:max(mult + 4, 6)
-                    push!(dens, Ssym^k)
-                end
-            end
-        end
-    end
-    return unique(dens)
-end
-
-function logden_sqrt_ansatz(f, P, x; maxdeg = 10)
-    for Dexpr in candidate_log_denominators(f, P, x)
-        isequal(Dexpr, 1) && continue
-        rat = sqrt_rational_form(f, P, x)
-        rat === nothing && continue
-        Dp = qq_poly(Dexpr, x)
-        Dp === nothing && continue
-        F = solve_log_sqrt_system(rat, P, x; maxdeg, Dpoly = Dp, Dexpr)
-        acc = accept_higher_primitive(F, f, x)
-        acc !== nothing && return acc
+    for D in unique(candidates)
+        F = solve_log_sqrt_system(rat, base, polynomial, x, D; maxdeg)
+        F === nothing || return F
     end
     return nothing
 end
 
-function log_sqrt_sample_points(Nn, Dd, P, x, Dexpr)
-    y = sqrt(Num(P))
-    pts = Float64[]
-    for pt in (-2.0, -1.3, -0.6, -0.3, 0.3, 0.4, 1.1, 1.2, 1.8, 2.4, 4.6)
-        try
-            Pv = Float64(evaluate_higher_numeric(P, x, pt))
-            Pv > 1.0e-8 || continue
-            if Dexpr !== nothing && !isequal(Dexpr, 1)
-                Dv = Float64(evaluate_higher_numeric(Dexpr, x, pt))
-                abs(Dv) > 1.0e-3 || continue
-            end
-            fv = Float64(real(evaluate_higher_numeric(Num(poly_to_num(Nn, x)) / poly_to_num(Dd, x) / y, x, pt)))
-            isfinite(fv) && abs(fv) < 1.0e6 || continue
-            push!(pts, pt)
-        catch
-        end
-        length(pts) >= 4 && break
-    end
-    return pts
-end
-
-function recover_log_sqrt_scale(F, Nn, Dd, P, x, pts)
-    y = sqrt(Num(P))
-    d = Symbolics.derivative(F, higher_unwrap(x))
-    ratios = Float64[]
-    for pt in pts
-        try
-            dv = Float64(real(evaluate_higher_numeric(d, x, pt)))
-            fv = Float64(real(evaluate_higher_numeric(Num(poly_to_num(Nn, x)) / poly_to_num(Dd, x) / y, x, pt)))
-            abs(fv) < 1.0e-14 && continue
-            isfinite(dv) && isfinite(fv) || continue
-            push!(ratios, dv / fv)
-        catch
-        end
-    end
-    length(ratios) >= 2 || return nothing
-    λn = ratios[1]
-    abs(λn) < 1.0e-12 && return nothing
-    all(rr -> abs(rr - λn) <= 1.0e-5 * max(1, abs(λn)), ratios) || return nothing
-    λr = Base.rationalize(BigInt, λn; tol = 1.0e-8)
-    abs(Float64(λr) - λn) <= 1.0e-8 * max(1, abs(λn)) && (λn = λr)
-    return F / λn
-end
-
-function solve_log_sqrt_system(rat, P, x; maxdeg, Dpoly, Dexpr = 1)
-    Nn = rat isa Nemo.QQPolyRingElem ? rat : numerator(rat)
-    Dd = rat isa Nemo.QQPolyRingElem ? one(Nn) : denominator(rat)
-    Pp = qq_poly(P, x)
-    Pp === nothing && return nothing
-    Pder = Nemo.derivative(Pp)
-    Dder = Dpoly === nothing ? nothing : Nemo.derivative(Dpoly)
-    y = sqrt(Num(P))
-    λs = Rational{BigInt}[
-        1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8, 9, -9, 12, -12,
-        1 // 2, -1 // 2, 1 // 3, -1 // 3, 1 // 4, -1 // 4, 1 // 6, -1 // 6,
-        1 // 8, -1 // 8, 1 // 9, -1 // 9, 2 // 3, -2 // 3, 3 // 2, -3 // 2,
-    ]
-    pts = log_sqrt_sample_points(Nn, Dd, P, x, Dexpr)
-    length(pts) >= 2 || return nothing
-    # A larger degree bound contains every smaller ansatz, so one maximal
-    # search per candidate scale is enough.
-    degB = maxdeg
-    degA = maxdeg + 5
-    nA = degA + 1
-    nB = degB + 1
-    nunk = nA + nB
-    for λ in λs
-        M = Nemo.zero_matrix(Nemo.QQ, 2 * (nunk + 5), nunk)
-        r = 0
-        λq = Nemo.QQ(λ)
-        skip = false
-        for s in 1:(nunk + 5)
-            xv = Nemo.QQ(s) + Nemo.QQ(1, 7)
-            Nv, Dv = peval_qq(Nn, xv), peval_qq(Dd, xv)
-            Pv, Pdv = peval_qq(Pp, xv), peval_qq(Pder, xv)
-            if Nemo.iszero(Dv)
-                skip = true
-                break
-            end
-            Rv = Nv / Dv
-            Qv = Nemo.QQ(0)
-            if Dpoly !== nothing
-                Dpv = peval_qq(Dpoly, xv)
-                if Nemo.iszero(Dpv)
-                    skip = true
-                    break
-                end
-                Qv = peval_qq(Dder, xv) / Dpv
-            end
-            r += 1
-            for i in 0:degA
-                i >= 1 && (M[r, i + 1] += Nemo.QQ(i) * xv^(i - 1))
-                M[r, i + 1] -= Qv * xv^i
-            end
-            for j in 0:degB
-                M[r, nA + j + 1] -= λq * Rv * xv^j
-            end
-            r += 1
-            for j in 0:degB
-                bp = (j == 0 ? Nemo.QQ(0) : 2 * Nemo.QQ(j) * xv^(j - 1) * Pv) + xv^j * Pdv
-                M[r, nA + j + 1] += bp - 2 * xv^j * Pv * Qv
-            end
-            for i in 0:degA
-                M[r, i + 1] -= 2 * λq * Rv * xv^i
-            end
-        end
-        skip && continue
-        ns = Nemo.nullspace(M)
-        ns[1] == 0 && continue
-        for col in 1:ns[1]
-            v = [ns[2][i, col] for i in 1:nunk]
-            all(Nemo.iszero, v) && continue
-            A = sum(Rational{BigInt}(v[i + 1]) * Num(x)^i for i in 0:degA)
-            B = sum(Rational{BigInt}(v[nA + j + 1]) * Num(x)^j for j in 0:degB)
-            isequal(Symbolics.simplify(B; expand = true), 0) && continue
-            F = if Dpoly === nothing
-                log(abs(A + B * y))
-            else
-                log(abs(A + B * y)) - log(abs(Num(Dexpr)))
-            end
-            scaled = recover_log_sqrt_scale(F, Nn, Dd, P, x, pts)
-            scaled !== nothing && return scaled
+function solve_log_sqrt_system(rat, base, P, x, D; maxdeg)
+    den = denominator(rat)
+    z = Nemo.gen(parent(P))
+    powers = [z^i for i in 0:(maxdeg + 5)]
+    a = length(powers)
+    b = maxdeg + 1
+    denD = den * D
+    Q = den * Nemo.derivative(D)
+    Pder = Nemo.derivative(P)
+    # The coefficients of (A + B*y)' minus (A + B*y) times
+    # D'/D + λ*f must vanish separately in the 1 and y bases.
+    a_der = [denD * Nemo.derivative(t) - Q * t for t in powers]
+    b_der = [2P * a_der[j] + Pder * denD * powers[j] for j in 1:b]
+    ratios = [D * numerator(rat) * t for t in powers]
+    scales = (1, 2, 3, 4, 6, 8, 9, 12, 1 // 2, 1 // 3, 1 // 4, 1 // 6, 1 // 8, 1 // 9, 2 // 3, 3 // 2)
+    for magnitude in scales, λ in (magnitude, -magnitude)
+        first_row = [a_der; [-λ * ratios[j] for j in 1:b]]
+        second_row = [[-2λ * r for r in ratios]; b_der]
+        M = vcat(polynomial_columns(first_row), polynomial_columns(second_row))
+        count, vectors = Nemo.nullspace(M)
+        for i in 1:count
+            A = parent(P)([vectors[j, i] for j in 1:a])
+            B = parent(P)([vectors[a + j, i] for j in 1:b])
+            iszero(B) && continue
+            y = sqrt(Num(base))
+            F = (log(abs(poly_to_num(A, x) + poly_to_num(B, x) * y)) - log(abs(poly_to_num(D, x)))) / λ
+            accepted = accept_higher_primitive(F, Num(poly_to_num(numerator(rat), x)) / (poly_to_num(den, x) * y), x)
+            accepted === nothing || return accepted
         end
     end
     return nothing
+end
+
+function polynomial_columns(polys)
+    rows = maximum(Nemo.degree, polys) + 1
+    return Nemo.matrix(Nemo.QQ, [Nemo.coeff(p, i) for i in 0:(rows - 1), p in polys])
 end
 
 # ---------------------------------------------------------------------------
@@ -1878,12 +1139,8 @@ function sqrt_residue_class(c)
 end
 
 function rational_square_root(c)
-    c = Nemo.QQ(c)
-    c < 0 && return nothing
-    n, m = numerator(c), denominator(c)
-    rn, rm = Nemo.isqrt(n), Nemo.isqrt(m)
-    rn * rn == n && rm * rm == m || return nothing
-    return Nemo.QQ(rn, rm)
+    square, root = Nemo.is_square_with_sqrt(Nemo.QQ(c))
+    return square ? root : nothing
 end
 
 function integer_cube_root(z)
@@ -1898,142 +1155,25 @@ function rational_cube_root(q)
     return Nemo.QQ(rn, rd)
 end
 
-function lift_poly_qqbar(p)
-    K = Nemo.algebraic_closure(Nemo.QQ)
-    R, z = polynomial_ring(K, :z)
-    dp = max(Nemo.degree(p), 0)
-    return R([K(Nemo.coeff(p, i)) for i in 0:dp])
-end
-
-function qqbar_sqrt_embed(d)
-    K = Nemo.algebraic_closure(Nemo.QQ)
-    d == 1 && return K(1)
-    return Nemo.sqrt(K(d))
-end
-
-function qqbar_to_quadratic(c, d)
-    K = Nemo.algebraic_closure(Nemo.QQ)
-    d == 1 && begin
-        r = qqbar_to_rational(c)
-        return r === nothing ? nothing : (r, zero(Rational{BigInt}))
-    end
-    sd = qqbar_sqrt_embed(d)
-    cf = Float64(real(c))
-    imf = Float64(imag(c))
-    sre, sim = Float64(real(sd)), Float64(imag(sd))
-    for height in (12, 24, 48, 96)
-        for den in 1:height
-            for nb in -height:height
-                b = nb // den
-                a_re = cf - Float64(b) * sre
-                a_im = imf - Float64(b) * sim
-                d > 0 && abs(a_im) > 1.0e-8 && continue
-                ra = Base.rationalize(BigInt, a_re; tol = 1.0e-8)
-                abs(Float64(ra) - a_re) <= 1.0e-8 * max(1, abs(a_re)) || continue
-                a = Rational{BigInt}(ra)
-                try
-                    c == K(a) + K(b) * sd && return (a, Rational{BigInt}(b))
-                catch
-                end
-            end
-        end
-    end
-    return nothing
-end
-
-function quadratic_coeff_to_num(ab, d)
-    a, b = ab
-    b == 0 && return Num(a)
-    d > 0 && return Num(a) + Num(b) * sqrt(Num(d))
-    return Num(a) + Num(b) * Num(im) * sqrt(Num(-d))
-end
-
-function newton_sqrt_lift_poly(Pp, S0, F, e)
-    Y = S0
+function radical_vanish_block(P, F, S, e, degrees)
+    order = length(degrees)
+    root = S
     k = 1
     while k < e
         k = min(2k, e)
-        Gk = F^k
-        invd = Nemo.invmod(Nemo.rem(2Y, Gk), Gk)
-        Y = Nemo.rem(Y - (Y^2 - Pp) * invd, Gk)
+        modulus = F^k
+        inverse = Nemo.invmod(Nemo.rem(order * root^(order - 1), modulus), modulus)
+        root = Nemo.rem(root - (root^order - P) * inverse, modulus)
     end
-    return Y
+    modulus = F^e
+    z = Nemo.gen(parent(P))
+    columns = [Nemo.rem(z^j * root^(i - 1), modulus) for (i, d) in enumerate(degrees) for j in 0:d]
+    return Nemo.matrix(base_ring(P), [Nemo.coeff(c, j) for j in 0:(Nemo.degree(modulus) - 1), c in columns])
 end
 
-function newton_cube_lift_poly(Pp, S0, F, e)
-    Y = S0
-    k = 1
-    while k < e
-        k = min(2k, e)
-        Gk = F^k
-        invd = Nemo.invmod(Nemo.rem(3 * Y^2, Gk), Gk)
-        Y = Nemo.rem(Y - (Y^3 - Pp) * invd, Gk)
-    end
-    return Y
-end
-
-function sqrt_vanish_block(R, Pp, F, S, e, degp, degq)
-    Ge = F^e
-    Y = newton_sqrt_lift_poly(Pp, S, F, e)
-    dF = Nemo.degree(Ge)
-    np = max(degp, -1) + 1
-    nq = max(degq, -1) + 1
-    M = Nemo.zero_matrix(base_ring(R), dF, np + nq)
-    if degp >= 0
-        for j in 0:degp
-            r = Nemo.rem(gen(R)^j, Ge)
-            for m in 0:(dF - 1)
-                M[m + 1, j + 1] = Nemo.coeff(r, m)
-            end
-        end
-    end
-    if degq >= 0
-        for j in 0:degq
-            r = Nemo.rem(gen(R)^j * Y, Ge)
-            for m in 0:(dF - 1)
-                M[m + 1, np + j + 1] = Nemo.coeff(r, m)
-            end
-        end
-    end
-    return M
-end
-
-function cube_vanish_block(R, Pp, F, S, e, deg)
-    Ge = F^e
-    Y = newton_cube_lift_poly(Pp, S, F, e)
-    dF = Nemo.degree(Ge)
-    ncols = 3 * (deg + 1)
-    M = Nemo.zero_matrix(base_ring(R), dF, ncols)
-    for j in 0:deg
-        r0 = Nemo.rem(gen(R)^j, Ge)
-        r1 = Nemo.rem(gen(R)^j * Y, Ge)
-        r2 = Nemo.rem(gen(R)^j * Y^2, Ge)
-        for m in 0:(dF - 1)
-            M[m + 1, j + 1] = Nemo.coeff(r0, m)
-            M[m + 1, deg + 1 + j + 1] = Nemo.coeff(r1, m)
-            M[m + 1, 2 * (deg + 1) + j + 1] = Nemo.coeff(r2, m)
-        end
-    end
-    return M
-end
-
-function stack_kernel_blocks(blocks, ncols, K)
-    nrows = sum(size(B, 1) for B in blocks; init = 0)
-    M = Nemo.zero_matrix(K, max(nrows, 1), ncols)
-    r0 = 0
-    for B in blocks
-        for i in 1:size(B, 1), j in 1:ncols
-            M[r0 + i, j] = B[i, j]
-        end
-        r0 += size(B, 1)
-    end
-    ns = Nemo.nullspace(M)
-    ns[1] == 0 && return nothing
-    return [[ns[2][i, c] for i in 1:ncols] for c in 1:ns[1]]
-end
-
-function monic_qq_factor(F)
-    return F * inv(Nemo.leading_coefficient(F))
+function stack_kernel_blocks(blocks)
+    count, vectors = Nemo.nullspace(reduce(vcat, blocks))
+    return ([vectors[j, i] for j in axes(vectors, 1)] for i in 1:count)
 end
 
 function hyperelliptic_residue_classes(Rpoly, Dpoly, a)
@@ -2041,10 +1181,10 @@ function hyperelliptic_residue_classes(Rpoly, Dpoly, a)
     classes = Dict{Int, Vector{Tuple{Any, Any, Any}}}()
     for (F0, mult) in Nemo.factor(Dpoly)
         mult == 1 || return nothing
-        F = monic_qq_factor(F0)
+        F = F0 * inv(Nemo.leading_coefficient(F0))
         if Nemo.degree(F) == 1
             α = -Nemo.coeff(F, 0)
-            Rv, dDv, av = peval_qq(Rpoly, α), peval_qq(Dder, α), peval_qq(a, α)
+            Rv, dDv, av = Nemo.evaluate(Rpoly, α), Nemo.evaluate(Dder, α), Nemo.evaluate(a, α)
             (Nemo.iszero(dDv) || Nemo.iszero(av)) && return nothing
             h = (Rv * Rv) / (dDv * dDv * av)
             d, sv = sqrt_residue_class(h)
@@ -2091,82 +1231,28 @@ function hyperelliptic_residue_classes(Rpoly, Dpoly, a)
     return classes
 end
 
-function search_hyperelliptic_unit(a, entries, d; Nmax = 6)
+function search_hyperelliptic_unit(P, entries, d; Nmax = 6)
     K = Nemo.algebraic_closure(Nemo.QQ)
-    R, z = polynomial_ring(K, :z)
-    Pp = lift_poly_qqbar(a)
-    sd = qqbar_sqrt_embed(d)
-    b = abs(entries[1][2])
-    for (_, sv, _) in entries
-        b = gcd(b, abs(sv))
-    end
-    ns = Int[]
-    for (_, sv, _) in entries
-        q = sv / b
-        denominator(q) == 1 || return nothing
-        push!(ns, Int(numerator(q)))
-    end
+    Pp = Nemo.change_base_ring(K, P)
+    R = parent(Pp)
+    sd = sqrt(K(d))
+    b = foldl(gcd, (abs(scale) for (_, scale, _) in entries))
+    multiples = [Int(scale / b) for (_, scale, _) in entries]
     for N in 1:Nmax
-        es = [2N * n for n in ns]
-        Mdeg = sum(es[i] * Nemo.degree(entries[i][1]) for i in eachindex(entries))
-        na = Nemo.degree(a)
-        degp = fld(Mdeg, 2)
-        degq = isodd(na) ? fld(Mdeg - na, 2) : fld(Mdeg, 2) - na ÷ 2
-        degp < 0 && degq < 0 && continue
-        ncols = (max(degp, -1) + 1) + (max(degq, -1) + 1)
-        blocks = Any[]
-        ok = true
-        for (i, (F, _, S0)) in enumerate(entries)
-            try
-                push!(blocks, sqrt_vanish_block(R, Pp, lift_poly_qqbar(F), lift_poly_qqbar(S0) * sd, es[i], degp, degq))
-            catch
-                ok = false
-                break
-            end
-        end
-        ok || continue
-        ker = stack_kernel_blocks(blocks, ncols, K)
-        ker === nothing && continue
-        np = max(degp, -1) + 1
-        for v in ker
-            pcs_p = Tuple{Rational{BigInt}, Rational{BigInt}}[]
-            pcs_q = Tuple{Rational{BigInt}, Rational{BigInt}}[]
-            good = true
-            if degp >= 0
-                for j in 1:np
-                    ab = qqbar_to_quadratic(v[j], d)
-                    if ab === nothing
-                        good = false
-                        break
-                    end
-                    push!(pcs_p, ab)
-                end
-            end
-            good || continue
-            if degq >= 0
-                for j in 1:(degq + 1)
-                    ab = qqbar_to_quadratic(v[np + j], d)
-                    if ab === nothing
-                        good = false
-                        break
-                    end
-                    push!(pcs_q, ab)
-                end
-            end
-            good || continue
-            all(ab -> ab[1] == 0 && ab[2] == 0, pcs_q) && !isempty(pcs_q) && continue
-            return (N, b, pcs_p, pcs_q, ns)
+        powers = 2N .* multiples
+        bound = sum(e * Nemo.degree(F) for (e, (F, _, _)) in zip(powers, entries))
+        dp, dq = fld(bound, 2), fld(bound - Nemo.degree(P), 2)
+        blocks = [
+            radical_vanish_block(Pp, Nemo.change_base_ring(K, F), Nemo.change_base_ring(K, S) * sd, e, (dp, dq))
+                for (e, (F, _, S)) in zip(powers, entries)
+        ]
+        for v in stack_kernel_blocks(blocks)
+            p, q = R(v[1:(dp + 1)]), R(v[(dp + 2):end])
+            iszero(q) && dq >= 0 && continue
+            return (; N, b, p, q, multiples)
         end
     end
     return nothing
-end
-
-function poly_from_quadratic_coeffs(pcs, d, x)
-    s = Num(0)
-    for (j, ab) in enumerate(pcs)
-        s += quadratic_coeff_to_num(ab, d) * Num(x)^(j - 1)
-    end
-    return s
 end
 
 function real_axis_angle(coordinates_at, U, W, x, axis_poly, is_pole)
@@ -2208,38 +1294,34 @@ function real_axis_angle(coordinates_at, U, W, x, axis_poly, is_pole)
 end
 
 function radical_pole_at(r, P, N, D)
-    return iszero(peval_qqbar(D, r)) || (iszero(peval_qqbar(P, r)) && !iszero(peval_qqbar(N, r)))
+    return iszero(Nemo.evaluate(D, r)) || (iszero(Nemo.evaluate(P, r)) && !iszero(Nemo.evaluate(N, r)))
 end
 
 function hyperelliptic_class_term(found, entries, d, P, Nn, Dd, y, x)
-    N, b, pcs_p, pcs_q, ns = found
-    G = Num(1)
-    for (i, (F, _, _)) in enumerate(entries)
-        G *= poly_to_num(F, x)^(N * ns[i])
+    (; N, b, p, q, multiples) = found
+    scale = Rational{BigInt}(b / N)
+    if d > 0
+        G = prod(poly_to_num(F, x)^(N * m) for ((F, _, _), m) in zip(entries, multiples))
+        U = substitute_euler(p, Num(x)) + substitute_euler(q, Num(x)) * y
+        return scale * sqrt(Num(d)) * log(abs(U / G))
     end
-    λscale = Rational{BigInt}(b / N)
-    if d > 0 || d == 1
-        sd = d == 1 ? Num(1) : sqrt(Num(d))
-        p = poly_from_quadratic_coeffs(pcs_p, d, x)
-        q = isempty(pcs_q) ? 0 : poly_from_quadratic_coeffs(pcs_q, d, x)
-        return Num(λscale) * sd * log(abs((p + q * y) / G))
-    end
-    δ = d == -1 ? Num(1) : sqrt(Num(-d))
     R = parent(P)
-    Ap, Bp = R(first.(pcs_p)), R(last.(pcs_p))
-    Aq, Bq = R(first.(pcs_q)), R(last.(pcs_q))
+    real_part(poly) = R([Rational{BigInt}(real(c)) for c in Nemo.coefficients(poly)])
+    delta = sqrt(base_ring(p)(-d))
+    imag_part(poly) = R([Rational{BigInt}(imag(c) / delta) for c in Nemo.coefficients(poly)])
+    Ap, Aq = real_part(p), real_part(q)
+    Bp, Bq = imag_part(p), imag_part(q)
     U = poly_to_num(Ap, x) + poly_to_num(Aq, x) * y
-    W = δ * (poly_to_num(Bp, x) + poly_to_num(Bq, x) * y)
+    W = sqrt(Num(-d)) * (poly_to_num(Bp, x) + poly_to_num(Bq, x) * y)
     iszero(Bp) && iszero(Bq) && return Num(0)
     angle = real_axis_angle(U, W, x, Bp^2 - P * Bq^2, r -> radical_pole_at(r, P, Nn, Dd)) do r
-        p = peval_qqbar(P, r)
+        p = Nemo.evaluate(P, r)
         p < 0 && return nothing
         s = sqrt(p)
-        return peval_qqbar(Ap, r) + peval_qqbar(Aq, r) * s,
-            peval_qqbar(Bp, r) + peval_qqbar(Bq, r) * s
+        return Nemo.evaluate(Ap, r) + Nemo.evaluate(Aq, r) * s,
+            Nemo.evaluate(Bp, r) + Nemo.evaluate(Bq, r) * s
     end
-    angle === nothing && return nothing
-    return -Num(λscale) * angle
+    return angle === nothing ? nothing : -scale * angle
 end
 
 function hyperelliptic_log_part(f, x)
@@ -2296,7 +1378,7 @@ end
 
 function cube_real_angle(U, W, x, coeffs, deg, P, Nn, Dd; signed_root)
     K = Nemo.algebraic_closure(Nemo.QQ)
-    Pp = lift_poly_qqbar(P)
+    Pp = Nemo.change_base_ring(K, P)
     R = parent(Pp)
     n = deg + 1
     poly(block, γ) = R([K(c) * γ^k for (c, k) in @view coeffs[(block * n + 1):((block + 1) * n)]])
@@ -2383,8 +1465,11 @@ function fit_cube_real_form(A, B, C, y, f, x, coeffs, deg, P, Nn, Dd)
     size(M, 1) < 3 && return nothing
     G = Matrix{Float64}(transpose(M) * M)
     b = Vector{Float64}(transpose(M) * rhs)
-    sol = gaussian_solve_square(G, b)
-    sol === nothing && return nothing
+    exact_G = Nemo.matrix(Nemo.QQ, Rational{BigInt}.(G))
+    exact_b = Nemo.matrix(Nemo.QQ, length(b), 1, Rational{BigInt}.(b))
+    ok, coeffs_fit = AbstractAlgebra.can_solve_with_solution(exact_G, exact_b; side = :right)
+    ok || return nothing
+    sol = [Float64(coeffs_fit[j, 1]) for j in 1:length(b)]
     cs = [recognize_cube_scale(c) for c in sol]
     any(c -> c === nothing, cs) && return nothing
     F = cs[1] * pieces[1] + cs[2] * pieces[2] + cs[3] * pieces[3]
@@ -2428,20 +1513,18 @@ function try_cube_divisor_qq(f, P, y, Nn, Dd, x; maxN = 6, maxdeg = 8)
     R = parent(Pp)
     places = Tuple{Any, Any, Int}[]
     for (F0, mult) in Nemo.factor(Dd)
-        F = monic_qq_factor(F0)
+        F = F0 * inv(Nemo.leading_coefficient(F0))
         Nemo.degree(F) == 1 || return nothing
         α = -Nemo.coeff(F, 0)
-        rt = rational_cube_root(peval_qq(Pp, α))
+        rt = rational_cube_root(Nemo.evaluate(Pp, α))
         rt === nothing && return nothing
         push!(places, (F, R(rt), mult))
     end
     isempty(places) && return nothing
     for N in 1:maxN
         for deg in 0:min(maxdeg, N * Nemo.degree(Dd) + 3)
-            ncols = 3 * (deg + 1)
-            blocks = [cube_vanish_block(R, Pp, F, S, max(N * mult, 1), deg) for (F, S, mult) in places]
-            ker = stack_kernel_blocks(blocks, ncols, Nemo.QQ)
-            ker === nothing && continue
+            blocks = [radical_vanish_block(Pp, F, S, N * mult, (deg, deg, deg)) for (F, S, mult) in places]
+            ker = stack_kernel_blocks(blocks)
             for v in ker
                 polys = cube_kernel_polys(v, deg, x; cube_field = false)
                 polys === nothing && continue
@@ -2459,8 +1542,8 @@ function try_cube_divisor_qqbar(f, P, y, Nn, Dd, x; maxN = 4, maxdeg = 6)
     K = Nemo.algebraic_closure(Nemo.QQ)
     R, z = polynomial_ring(K, :z)
     Pq = qq_poly(P, x)
-    Pp = lift_poly_qqbar(Pq)
-    Dp = lift_poly_qqbar(Dd)
+    Pp = Nemo.change_base_ring(K, Pq)
+    Dp = Nemo.change_base_ring(K, Dd)
     rts = unique(Nemo.roots(K, Dp))
     isempty(rts) && return nothing
     length(rts) > 3 && return nothing
@@ -2474,21 +1557,19 @@ function try_cube_divisor_qqbar(f, P, y, Nn, Dd, x; maxN = 4, maxdeg = 6)
     combos = Iterators.product([1:length(p[2]) for p in places]...)
     for N in 1:maxN
         for deg in 0:min(maxdeg, 2N + 3)
-            ncols = 3 * (deg + 1)
             for combo in combos
                 blocks = Any[]
                 ok = true
                 for (i, (α, croots)) in enumerate(places)
                     try
-                        push!(blocks, cube_vanish_block(R, Pp, z - α, R(croots[combo[i]]), N, deg))
+                        push!(blocks, radical_vanish_block(Pp, z - α, R(croots[combo[i]]), N, (deg, deg, deg)))
                     catch
                         ok = false
                         break
                     end
                 end
                 ok || continue
-                ker = stack_kernel_blocks(blocks, ncols, K)
-                ker === nothing && continue
+                ker = stack_kernel_blocks(blocks)
                 for v in ker
                     all(Nemo.isreal, v) || continue
                     polys = cube_kernel_polys(v, deg, x; cube_field = true)
@@ -2527,88 +1608,6 @@ function cube_divisor_log(f, x)
 end
 
 # ---------------------------------------------------------------------------
-# Cube-root logarithmic ansatz F = log(A + B y + C y^2)
-# ---------------------------------------------------------------------------
-
-function cube_log_ansatz(f, x; maxdeg = 4)
-    info = collect_higher_radicals(f, x)
-    info === nothing && return nothing
-    f0, radicals, _ = info
-    dens = unique(denominator(e) for (_, e) in values(radicals))
-    length(dens) == 1 || return nothing
-    only(dens) == 3 || return nothing
-    bases = unique(b for (b, _) in values(radicals))
-    length(bases) == 1 || return nothing
-    P = only(bases)
-    y = cbrt(Num(P))
-    # Write f in the basis 1, y, y^2 by reducing powers.
-    # Use undetermined coefficients with the identity N' = λ f N.
-    Pp = qq_poly(P, x)
-    Pp === nothing && return nothing
-    Pder = Nemo.derivative(Pp)
-    λs = Rational{BigInt}[1, -1, 2, -2, 3, -3, 1 // 2, -1 // 2, 1 // 3, -1 // 3, 1 // 6, -1 // 6]
-    for deg in 0:maxdeg
-        ncoef = deg + 1
-        nunk = 3 * ncoef
-        for λ in λs
-            # Sample the identity at points with a chosen real cube root.
-            rows_ok = true
-            M = Nemo.zero_matrix(Nemo.QQ, 3 * (nunk + 4), nunk)
-            # Use floating verification after a least-squares QQ solve from
-            # differentiated samples of candidate monomials.
-            basis = Num[]
-            for j in 0:deg
-                push!(basis, Num(x)^j)
-                push!(basis, Num(x)^j * y)
-                push!(basis, Num(x)^j * y^2)
-            end
-            pts = Float64[]
-            for pt in (0.3, 0.6, 0.8, 1.1, 1.4, 1.8, 2.2, 2.8)
-                try
-                    fv = evaluate_higher_numeric(f, x, pt)
-                    fv isa Number && isfinite(real(fv)) && push!(pts, pt)
-                catch
-                end
-                length(pts) >= nunk + 2 && break
-            end
-            length(pts) >= 3 || return nothing
-            # Build a real matrix: derivative of log(sum c_k basis_k) equals λ f
-            # is nonlinear. Instead differentiate the linear combination and
-            # match N' - λ f N = 0, which is linear in the coefficients.
-            Mf = zeros(Float64, length(pts) * 2, nunk)
-            for (i, pt) in enumerate(pts)
-                yv = Float64(real(evaluate_higher_numeric(y, x, pt)))
-                fv = Float64(real(evaluate_higher_numeric(f, x, pt)))
-                Pv = Float64(evaluate_higher_numeric(P, x, pt))
-                Pdv = Float64(evaluate_higher_numeric(Symbolics.derivative(Num(P), higher_unwrap(x)), x, pt))
-                yp = Pdv / (3 * yv^2)
-                for (k, b) in enumerate(basis)
-                    bv = Float64(real(evaluate_higher_numeric(b, x, pt)))
-                    db = Float64(real(evaluate_higher_numeric(Symbolics.derivative(b, higher_unwrap(x)), x, pt)))
-                    Mf[2i - 1, k] = db - Float64(λ) * fv * bv
-                end
-                # second nearby point already included; keep one equation per sample
-                Mf[2i, :] .= 0
-                _ = (yv, yp, Pv, rows_ok, M, f0)
-            end
-            v = float_nullvector(Mf)
-            v === nothing && continue
-            scale = v[argmax(abs.(v))]
-            abs(scale) < 1.0e-12 && continue
-            vr = [Base.rationalize(BigInt, vi / scale; tol = 1.0e-6) for vi in v]
-            N = sum(vr[k] * basis[k] for k in 1:nunk)
-            F = log(abs(N))
-            acc = accept_higher_primitive(F / Float64(λ), f, x)
-            acc !== nothing && return acc
-            acc = accept_higher_primitive(F, f, x)
-            acc !== nothing && return acc
-        end
-    end
-    _ = Pder
-    return nothing
-end
-
-# ---------------------------------------------------------------------------
 # Main driver
 # ---------------------------------------------------------------------------
 
@@ -2643,9 +1642,8 @@ function try_higher_radical_reductions(f, x; useQQBar, max_residue_degree, depth
     attempts = (
         () -> higher_derivative_factor(f, x; useQQBar, max_residue_degree),
         () -> algebraic_sqrt_ansatz(f, x),
-        () -> rewrite_two_square_roots(f, x; useQQBar, max_residue_degree, depth),
         () -> reduce_perfect_power_radicand(f, x; useQQBar, max_residue_degree, depth),
-        () -> genus0_linear_cofactor(f, x; useQQBar, max_residue_degree, depth),
+        () -> linear_factor_substitution(f, x; useQQBar, max_residue_degree),
         () -> monomial_reduce(f, x; useQQBar, max_residue_degree, depth),
         () -> chebyshev_binomial(f, x; useQQBar, max_residue_degree, depth),
         () -> hyperelliptic_log_part(f, x),
@@ -2656,10 +1654,7 @@ function try_higher_radical_reductions(f, x; useQQBar, max_residue_degree, depth
         () -> log_sqrt_ansatz(f, x),
         () -> generalized_chebyshev(f, x; useQQBar, max_residue_degree, depth),
         () -> iszero(depth) ? cube_divisor_log(f, x) : nothing,
-        () -> cube_log_ansatz(f, x),
-        () -> linear_factor_substitution(f, x; useQQBar, max_residue_degree),
         () -> integrate_higher_termwise(f, x; useQQBar, max_residue_degree, depth),
-        () -> split_fraction_numerator(f, x; useQQBar, max_residue_degree, depth),
     )
     for attempt in attempts
         F = try
