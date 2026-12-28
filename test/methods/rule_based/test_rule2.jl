@@ -13,6 +13,28 @@ using SymbolicIntegration: eq
     @test SymbolicIntegration.rule2(r1, sin(2a)) !== nothing
 end
 
+@testset "Compiled rule right-hand sides" begin
+    @syms x
+    rhs = quote
+        last(("ignored", Base.identity(~a + ~a)))
+    end
+    rule = :(sin(~a)) => rhs
+    @test eq(SymbolicIntegration.rule2(rule, sin(x)), 2x)
+    compiled = SymbolicIntegration.compiled_rule_rhs(rhs)
+    @test eq(SymbolicIntegration.rule2(rule, sin(3x)), 6x)
+    @test SymbolicIntegration.compiled_rule_rhs(rhs) === compiled
+    @test SymbolicIntegration.compiled_rule_rhs(copy(rhs)) !== compiled
+
+    unmatched = :(~missing)
+    @test SymbolicIntegration.rule2(:(sin(~a)) => unmatched, x) === nothing
+    @test !haskey(SymbolicIntegration.RULE_RHS_CACHE, unmatched)
+    no_result = :(false ? ~a : nothing)
+    @test SymbolicIntegration.rule2(:(sin(~a)) => no_result, sin(x)) === nothing
+    @test_throws ErrorException("No match found for variable missing") SymbolicIntegration.rule2(
+        :(sin(~a)) => :(true ? ~a : ~missing), sin(x)
+    )
+end
+
 @testset "defslot" begin
     @syms x
     rp = :(~!a + ~x) => :(~a)
