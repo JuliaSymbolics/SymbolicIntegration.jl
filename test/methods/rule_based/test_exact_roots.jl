@@ -209,6 +209,9 @@ end
         @test !SI.pos(1 / z)
         @test !SI.neg(1 / z)
         @test !SI.pos(SymbolicUtils.term(exp, 1) / z)
+        for u in (1 / z, SymbolicUtils.term(/, 1, 0), SymbolicUtils.term(log, 0))
+            @test SI.constant_sign(u) === NaN
+        end
 
         f = 1 / (1 + Num(z) * x^2)
         @test isequal(integrate(f, x), x)
@@ -291,6 +294,7 @@ end
         )
         @test isfile(path)
         SI.reload_rules(path; verbose = false)
+        @test isempty(SI.RULE_RHS_CACHE)
 
         after = integrate(f, x, RuleBasedMethod())
         @test !has_inexact_number(after)
