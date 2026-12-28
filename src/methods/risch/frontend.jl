@@ -2532,16 +2532,13 @@ function integrate_risch(
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
             if result === nothing
-                result = integrate_transcendental_radicals(
-                    fallback, x; useQQBar, max_residue_degree = max_radical_residue_degree,
-                    radical_subst_depth
-                )
-            end
-            if result === nothing && rewritten
-                result = integrate_transcendental_radicals(
-                    f, x; useQQBar, max_residue_degree = max_radical_residue_degree,
-                    radical_subst_depth
-                )
+                for input in (rewritten ? (fallback, f) : (f,))
+                    result = integrate_transcendental_radicals(
+                        input, x; useQQBar, max_residue_degree = max_radical_residue_degree,
+                        radical_subst_depth
+                    )
+                    result !== nothing && return result
+                end
             end
             result === nothing && rethrow()
             return result
