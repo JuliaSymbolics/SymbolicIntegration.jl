@@ -252,6 +252,16 @@ function find_binomial_euler_sign(f, x, rad, root_sym, k, s)
     return sign[]
 end
 
+function binomial_euler_parameter(v, b)
+    r = sqrt(v^2 + b)
+    return v < 0 ? b / (r - v) : r + v
+end
+
+@register_symbolic binomial_euler_parameter(v, b)
+
+@register_derivative binomial_euler_parameter(v, b) 1 binomial_euler_parameter(v, b) / sqrt(v^2 + b)
+@register_derivative binomial_euler_parameter(v, b) 2 inv(2sqrt(v^2 + b))
+
 # Euler substitution u = sqrt(a*x^(2k) + b) + σ*sqrt(a)*x^k for k ∈ {1, 2}.
 # For k = 1, x = σ*(u - b/u)/(2*s) eliminates the inner radical directly.
 # For k = 2, σ = -1, z = x / sqrt(u) rationalizes integrands of the form
@@ -271,7 +281,6 @@ function try_binomial_euler_inner(f, x; max_residue_degree::Integer, depth::Int)
     σ = find_binomial_euler_sign(f, x, rad, root_sym, k, s)
     σ == 0 && return nothing
 
-    u_expr = sqrt(radicand) + σ * s * x^k
     if k == 1
         u = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real, shape = sh)
         x_of_u = σ * (u - b / u) / (2 * s)
@@ -291,6 +300,7 @@ function try_binomial_euler_inner(f, x; max_residue_degree::Integer, depth::Int)
             transformed, u; max_residue_degree, depth = depth - 1, nonneg_x = true
         )
         integral === nothing && return nothing
+        u_expr = SymbolicUtils.term(binomial_euler_parameter, σ * s * x, b; type = Real, shape = sh)
         return substitute(integral, Dict(u => u_expr); fold = Val(false), filterer = _nested_subst_filter)
     elseif k == 2 && σ == -1
         # z = x / sqrt(u), where u = sqrt(a*x^4 + b) - s*x^2 > 0 on all of R.
@@ -328,7 +338,7 @@ function try_binomial_euler_inner(f, x; max_residue_degree::Integer, depth::Int)
         (expr_depends_on(reduced, u) || expr_depends_on(reduced, sq)) && return nothing
         integral = integrate_univariate_rational(reduced, z; max_residue_degree)
         integral === nothing && return nothing
-        z_expr = x / sqrt(u_expr)
+        z_expr = x * sqrt((sqrt(radicand) + s * x^2) / b)
         return substitute(integral, Dict(z => z_expr); fold = Val(false), filterer = _nested_subst_filter)
     end
     return nothing
@@ -396,6 +406,7 @@ function try_linear_plus_quadratic_radical(f, x; max_residue_degree::Integer, no
     degree(p_poly, zx) <= 1 || return nothing
     p0 = Rational{BigInt}(coeff(p_poly, [0, 0]))
     p1 = Rational{BigInt}(coeff(p_poly, [1, 0]))
+    p_poly == p0 + p1 * zx || return nothing
 
     # Check A*x^2 - 2*p1*s^2*x + (s^4 - 2*p0*s^2) = 0
     A = p1^2 - q2

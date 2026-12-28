@@ -65,6 +65,7 @@
         sqrt(1 + sqrt(1 + x^3)),
         sqrt(1 + sqrt(x) + sqrt(1 + y)),
         sqrt(1 + sin(sqrt(x))),
+        sqrt(1 + sqrt(x) + (1 + sqrt(x)) * sqrt(1 + 2sqrt(x) + 2x)),
     )
 
     for catch_errors in (false, true)
@@ -109,6 +110,21 @@
                         quartic, x, method; max_radical_residue_degree = 3
                     )
                 end
+            end
+        end
+    end
+
+    @testset "Binomial Euler back-substitution" begin
+        method = RischMethod(catch_errors = false)
+        for (integrand, points, reference) in (
+                (cases[1][2], (-1.0e8,), t -> inv(1 + sqrt(inv(sqrt(1 + t^2) - t)))),
+                (last(cases)[2], (-1.0e4, 1.0e4), t -> sqrt(sqrt(1 + t^4) + t^2) / (1 + t^4)),
+            )
+            primitive = integrate(integrand, x, method)
+            derivative = Symbolics.expand_derivatives(Differential(x)(primitive))
+            for point in points
+                @test isfinite(evaluate(primitive, point))
+                @test isapprox(evaluate(derivative, point), reference(BigFloat(point)); rtol = 1.0e-9, atol = 0)
             end
         end
     end
