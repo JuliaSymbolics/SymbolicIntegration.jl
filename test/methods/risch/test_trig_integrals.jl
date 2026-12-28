@@ -69,7 +69,7 @@ end
 
     numeric_roots = SymbolicUtils.Postwalk() do term
         if SymbolicUtils.iscall(term) && SymbolicUtils.operation(term) === SymbolicIntegration.Root
-            return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))))
+            return Float64(SymbolicUtils.unwrap_const(only(SymbolicUtils.arguments(term))).value)
         end
         return term
     end
@@ -108,6 +108,23 @@ end
             for i in (1, 3)
                 @test values[i + 1] - values[i] ≈ reference(points[i + 1]) - reference(points[i])
             end
+        end
+    end
+end
+
+@testset "[Risch] Jeffrey cosine quotients via ConstantPart" begin
+    @variables x
+    cases = (
+        (-1 + 4cos(x) + 5cos(x)^2) / (-1 - 4cos(x) - 3cos(x)^2 + 4cos(x)^3),
+        (-5 + 2cos(x) + 7cos(x)^2) / (-1 + 2cos(x) - 9cos(x)^2 + 4cos(x)^3),
+    )
+    for integrand in cases
+        result = integrate(integrand, x, RischMethod(catch_errors = false))
+        @test !SymbolicIntegration.contains_int(result)
+        residual = Symbolics.derivative(result, x) - integrand
+        evaluate = Symbolics.build_function(residual, x; expression = Val(false))
+        for point in (-0.5, 0.3, 0.7, 1.2, 2.0)
+            @test isapprox(evaluate(point), 0.0; atol = 1.0e-10)
         end
     end
 end

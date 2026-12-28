@@ -8,10 +8,13 @@ const TEST_GROUP = get(ENV, "TEST_GROUP", "all")
 
 if lowercase(TEST_GROUP) == "qa"
     using Pkg
-    Pkg.activate(joinpath(@__DIR__, "qa"))
-    Pkg.develop(Pkg.PackageSpec(path = dirname(@__DIR__)))
-    Pkg.instantiate()
-    include("qa/qa.jl")
+    mktempdir() do qa_project
+        cp(joinpath(@__DIR__, "qa", "Project.toml"), joinpath(qa_project, "Project.toml"))
+        Pkg.activate(qa_project)
+        Pkg.develop(Pkg.PackageSpec(path = dirname(@__DIR__)))
+        Pkg.instantiate()
+        include("qa/qa.jl")
+    end
     exit()
 end
 
@@ -62,7 +65,12 @@ end
         @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
         @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
         @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
-        for f in (1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2))
+        for f in (
+                1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2),
+                exp(x) * sin(x), cos(x) * exp(x) * x, cos(x) * log(sin(x)),
+                log(x) + log(1 + x) + log(2 + x), exp(exp(x) + x),
+                acot(cosh(x)) * cosh(x) / sinh(x)^4,
+            )
             result = integrate(f, x, RischMethod())
             residual = Symbolics.derivative(result, x) - f
             evaluate = Symbolics.build_function(residual, x; expression = Val(false))

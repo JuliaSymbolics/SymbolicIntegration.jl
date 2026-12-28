@@ -550,6 +550,7 @@ end
         ("|x| - 3, x > 0", sqrt(x^2) - 3, 3.0, 1, -3),
         ("|x| - 3, x < 0", sqrt(x^2) - 3, -3.0, -1, -3),
         ("x + sqrt(1 + x^2) - 3", x + sqrt(1 + x^2) - 3, 4 / 3, 1, nothing),
+        ("sqrt(1 + x^2) - 3, x > 0", sqrt(1 + x^2) - 3, sqrt(8.0), 1, nothing),
     )
     @testset "narrow pair, $label, k=$k, w=$w, j=$j" for (label, qx, x0, side, vertex_parameter) in branches,
             k in (1, 2, 4, 7), w in (1 // 10^10, 1 // 10^6, 1 // 2), j in (0, k, 2k)
@@ -564,6 +565,40 @@ end
         @test accurate_or_declined(P, x + sqrt(1 + x^2), -0.25, 0.5)
         @test accurate_or_declined(P, sqrt(x^2), 0.125, 0.25; vertex_parameter = 0)
         @test accurate_or_declined(P, sqrt(x^2), -0.25, -0.125; vertex_parameter = 0)
+    end
+    # Closely spaced poles at negative values of the substituted radical.
+    u = sqrt(1 + x^2)
+    function accurate_rational_in_radical(f, a, b)
+        F = try
+            integrate(f, x, RischMethod(catch_errors = false))
+        catch e
+            e isa SymbolicIntegration.NotImplementedError || rethrow()
+            @test SymbolicIntegration.contains_int(Symbolics.unwrap(integrate(f, x, RischMethod())))
+            return false
+        end
+        reference = setprecision(256) do
+            g(t) = value_at(f, big(t))
+            n = 2000
+            h = (big(b) - big(a)) / n
+            sum(g(a + i * h) * (i == 0 || i == n ? 1 : iseven(i) ? 2 : 4) for i in 0:n) * h / 3
+        end
+        increment = value_at(F, b) - value_at(F, a)
+        @test isapprox(increment, reference; rtol = 1.0e-6)
+        @test isapprox(value_at(Symbolics.derivative(F, x), b), value_at(f, b); rtol = 1.0e-6)
+        @test isapprox(value_at(Symbolics.derivative(F, x), -b), value_at(f, -b); rtol = 1.0e-6)
+        @test isapprox(value_at(F, -b) - value_at(F, -a), reference; rtol = 1.0e-6)
+        return true
+    end
+    @testset "negative clustered poles of sqrt(1 + x^2), k=$k, w=$w" for k in (1, 2, 3), w in (1 // 10^6, 1 // 10^3)
+        f = x / ((1 + u)^k * (1 + w + u)^k)
+        @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), Symbolics.unwrap(x); max_residue_degree = 4) === nothing
+        accepted = accurate_rational_in_radical(f, 0.5, 0.75)
+        k == 3 && w == 1 // 10^6 ? (@test !accepted) : (@test accepted)
+    end
+    # A single negative pole keeps the exact rational primitive.
+    for f in (x / (1 + u)^3, x / (1 + u))
+        @test SymbolicIntegration.integrate_factor_substitution(Symbolics.unwrap(f), Symbolics.unwrap(x); max_residue_degree = 4) !== nothing
+        @test accurate_rational_in_radical(f, 0.5, 0.75)
     end
 end
 

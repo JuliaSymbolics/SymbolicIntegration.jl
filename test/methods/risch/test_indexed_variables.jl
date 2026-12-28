@@ -767,4 +767,61 @@ end
         end
     end
 
+    @testset "Coordinate replacement copy-on-change" begin
+        v = Symbolics.unwrap(xs[1])
+        T = typeof(v)
+        coord1 = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
+        coord2 = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
+        matched = IdDict{Tuple{Any, Any, Bool}, Nothing}()
+
+        unchanged = foldl((acc, _) -> SymbolicUtils.term(sin, acc; type = Real), 1:512; init = Symbolics.unwrap(x))
+        held = SymbolicUtils.term(*, Int8(32), Int8(8); type = Real)
+        shared = SymbolicUtils.term(+, v, held; type = Real)
+        # Put the unchanged branch before the first changed child so copy-on-change preserves it.
+        expr = SymbolicUtils.term(
+            +, unchanged, SymbolicUtils.term(sin, shared; type = Real), SymbolicUtils.term(cos, shared; type = Real);
+            type = Real,
+        )
+
+        # Standalone unchanged branch is reused by identity.
+        unchanged_result = SymbolicIntegration.replace_risch_coordinate(
+            unchanged, v, coord1, sizehint!(IdDict{T, T}(), 4 * 512), matched,
+        )
+        @test unchanged_result === unchanged
+
+        result1 = SymbolicIntegration.replace_risch_coordinate(expr, v, coord1, IdDict{T, T}(), matched)
+        result2 = SymbolicIntegration.replace_risch_coordinate(expr, v, coord2, IdDict{T, T}(), matched)
+
+        expr_args = SymbolicUtils.arguments(expr)
+        args1 = SymbolicUtils.arguments(result1)
+        args2 = SymbolicUtils.arguments(result2)
+
+        @test args1[1] === unchanged
+        @test args2[1] === unchanged
+
+        shared1_a = only(SymbolicUtils.arguments(args1[2]))
+        shared1_b = only(SymbolicUtils.arguments(args1[3]))
+        shared2_a = only(SymbolicUtils.arguments(args2[2]))
+        shared2_b = only(SymbolicUtils.arguments(args2[3]))
+        @test shared1_a === shared1_b
+        @test shared2_a === shared2_b
+        @test shared1_a !== shared2_a
+
+        # Original input and first result retain their own coordinates and held terms.
+        @test SymbolicUtils.arguments(shared)[1] === v
+        @test SymbolicUtils.arguments(shared)[2] === held
+        @test SymbolicUtils.arguments(only(SymbolicUtils.arguments(expr_args[2])))[1] === v
+        @test SymbolicUtils.arguments(shared1_a)[1] === coord1
+        @test SymbolicUtils.arguments(shared1_a)[2] === held
+        @test SymbolicUtils.arguments(shared2_a)[1] === coord2
+        @test SymbolicUtils.arguments(shared2_a)[2] === held
+
+        allocs = minimum(1:5) do _
+            # Keep identity-table resizing outside the measured traversal.
+            cache = sizehint!(IdDict{T, T}(), 4 * 512)
+            @allocated SymbolicIntegration.replace_risch_coordinate(unchanged, v, coord1, cache, matched)
+        end
+        @test iszero(allocs)
+    end
+
 end

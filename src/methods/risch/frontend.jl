@@ -75,7 +75,17 @@ function transform_mpoly_to_tower(f::F, gs::Vector) where
     return numerator(f)(gs...) // denominator(f)(gs...)
 end
 
-@syms Root(x::QQBarFieldElem)
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+@syms Root(x::AlgebraicRoot)
 
 to_symb(t::Number) = t
 
@@ -127,7 +137,7 @@ function to_symb(t::QQBarFieldElem)
         s = coeff(f, 1) // (2 * coeff(f, 2))
         return to_symb(t + s) - to_symb(s)
     else
-        return Root(t)
+        return Root(AlgebraicRoot(t))
     end
 end
 
@@ -277,16 +287,6 @@ end
 function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
-
-# Symbolic expressions sort constant arguments, including nonreal roots.
-struct AlgebraicRoot
-    value::QQBarFieldElem
-end
-
-Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
-Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
-Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
-Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
 
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
@@ -438,6 +438,15 @@ function exact_float_coefficient(node)
         return Rational{BigInt}(coefficient)
     end
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
+end
+
+# SymbolicUtils 4.58.4 and later keep a power such as `3^(1//2)` symbolic. The tower has no
+# generator for it, so use the float that earlier versions return.
+function constant_rational_power(node)
+    iscall(node) && operation(node) === (^) || return nothing
+    base, exponent = map(unwrap_const, arguments(node))
+    base isa Union{Integer, Rational, AbstractFloat} && base > 0 && is_fractional_exponent(exponent) || return nothing
+    return base^exponent
 end
 
 function exact_integer_value(value)
@@ -1496,11 +1505,26 @@ function is_affine_coefficient(coefficient, extended)
         extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+# Whether a polynomial has at most one distinct root, which is real and negative.
+function has_single_negative_pole(q)
+    reduced = divexact(q, gcd(q, derivative(q)))
+    degree(reduced) <= 0 && return true
+    return degree(reduced) == 1 && coeff(reduced, 0) * coeff(reduced, 1) > 0
+end
+
+function integrate_linear_radicals(
+        f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false, decline_nonnegative_poles::Bool = false
+    )
     change = linear_radical_change(f, x)
     change === nothing && return nothing
     _, u = polynomial_ring(Nemo.QQ, :u)
-    rational = transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    rational = try
+        transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    catch e
+        decline_zero_denominator && e isa DivideError || rethrow()
+        return nothing
+    end
+    decline_nonnegative_poles && !has_single_negative_pole(denominator(rational)) && return nothing
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
 end
@@ -2248,7 +2272,7 @@ function integrate_square_radicand(integrand, u, x, center, scale; max_residue_d
     return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
 end
 
-function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+function quadratic_radical_scope(f, x)
     found = find_radicals(f, x)
     found === nothing && return nothing
     f, radicals = found
@@ -2261,21 +2285,29 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     radicand, _ = first(values(radicals))
     quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
     isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
+    for (base, _) in values(radicals)
+        isequal(base, radicand) || transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
+    end
+    c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
+    center = -b / (2a)
+    vertex = c + b * center / 2
+    return (; f, radicals, a, center, vertex)
+end
+
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    scope = quadratic_radical_scope(f, x)
+    scope === nothing && return nothing
+    (; f, radicals, a, center, vertex) = scope
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
 
     y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
     replacements = Dict{typeof(x), typeof(x)}()
-    for (radical, (base, exponent)) in radicals
-        isequal(base, radicand) ||
-            transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
+    for (radical, (_, exponent)) in radicals
         replacements[radical] = y^Int(numerator(exponent))
     end
     rational_expression = substitute(f, replacements; fold = Val(true))
 
-    c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
-    center = -b / (2a)
-    vertex = c + b * center / 2
-    # Radicands with two distinct real zeros or without a real domain are not supported.
-    a > 0 && vertex >= 0 || return nothing
     # The primitive is accurate next to the center when x - center is exact there, or when
     # rounding the center stays far below the vertex half-width.
     binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
@@ -2398,22 +2430,40 @@ end
 function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}, matched) where {T}
     iscall(node) || return node
     node === x && return coordinate
-    return get!(cache, node) do
-        same_risch_atom(node, x, matched) && return coordinate
-        SymbolicUtils.default_substitute_filter(node) || return node
-        args = arguments(node)
-        all(SymbolicUtils.isconst, args) && return node
-        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache, matched), args)
-        all(i -> args[i] === replaced[i], eachindex(args)) && return node
+    cached = get(cache, node, nothing)
+    cached !== nothing && return cached
+    if same_risch_atom(node, x, matched)
+        return cache[node] = coordinate
+    end
+    if !SymbolicUtils.default_substitute_filter(node)
+        return cache[node] = node
+    end
+    args = @inline arguments(node)
+    replaced = nothing
+    for i in eachindex(args)
+        arg = args[i]
+        new_arg = replace_risch_coordinate(arg, x, coordinate, cache, matched)
+        if new_arg !== arg
+            if replaced === nothing
+                replaced = copy(args)
+            end
+            replaced[i] = new_arg
+        end
+    end
+    result = if replaced === nothing
+        node
+    else
         op, meta = operation(node), metadata(node)
         if SymbolicUtils.isterm(node)
             # Keep held arithmetic intact until the exact-coefficient pass.
-            return SymbolicUtils.Term{SymbolicUtils.SymReal}(
+            SymbolicUtils.Term{SymbolicUtils.SymReal}(
                 op, replaced; type = SymbolicUtils.symtype(node), shape = SymbolicUtils.shape(node), metadata = meta
             )
+        else
+            maketerm(T, op, replaced, meta)
         end
-        return maketerm(T, op, replaced, meta)
     end
+    return cache[node] = result
 end
 
 function integrate_risch(
@@ -2441,7 +2491,18 @@ function integrate_risch(
         end
         filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
         options = (; filter, maketerm = preserve_fractional_power_term)
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; options...)(f)
+        has_constant_power = Ref(false)
+        exact_f = SymbolicUtils.Rewriters.Postwalk(; options...) do node
+            has_constant_power[] |= constant_rational_power(node) !== nothing
+            return exact_float_coefficient(node)
+        end(f)
+        if has_constant_power[]
+            return integrate_risch(
+                SymbolicUtils.Rewriters.Postwalk(constant_rational_power; options...)(f), x;
+                useQQBar, max_radical_residue_degree, non_symbol_coordinate,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+        end
         rewrite = if non_symbol_coordinate
             collapse_log_exp
         else
