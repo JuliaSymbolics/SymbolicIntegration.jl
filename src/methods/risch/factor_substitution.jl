@@ -1,13 +1,5 @@
 @inline is_exact_finite_number(c)::Bool = (c isa Integer || c isa Rational) && isfinite(c)
 
-@inline exact_big_integer(n::Integer)::BigInt = BigInt(n)
-
-function exact_rational_coefficient(c)::Union{Nothing, Rational{BigInt}}
-    c isa Integer && return Rational{BigInt}(c)
-    c isa Rational && return Rational{BigInt}(c)
-    return nothing
-end
-
 @inline function is_simple_factor(f)::Bool
     SymbolicUtils.isconst(f) && return false
     iscall(f) || return true
@@ -118,22 +110,16 @@ function substitution_monomial_slope(f, x)
     return coefficient, degree
 end
 
-function match_monomial_derivative(radicand, factor, inverted::Bool, x)
+function match_monomial_derivative(radicand, factor, inverted::Bool, x)::Union{Nothing, Bool, Rational{BigInt}}
     monomial = substitution_monomial_slope(radicand, x)
     monomial === nothing && return nothing
     if inverted || factor === nothing
         return false
     end
-    raw_coefficient, degree = monomial
-    coefficient = exact_rational_coefficient(raw_coefficient)
-    coefficient === nothing && return nothing
-    degree isa Integer || return nothing
+    coefficient, degree = monomial
     factor_degree = substitution_monomial_degree(factor, x)
-    factor_degree === nothing && return false
-    factor_degree isa Integer || return false
-    degree_big = exact_big_integer(degree)
-    exact_big_integer(factor_degree) == degree_big - 1 || return false
-    return coefficient * degree_big
+    factor_degree === nothing || factor_degree != degree - 1 ? (return false) : nothing
+    return Rational{BigInt}(coefficient) * degree
 end
 
 function substitution_argument(f::Number, x)::Bool
@@ -657,17 +643,11 @@ function integrate_substituted_radical(radical, radicand, inverse::Bool, coeffic
     return substitution_primitive(transformed, x, radicand; max_residue_degree)
 end
 
-function substitution_call_radicand(radical, inverse::Bool)
-    radicand = substitution_radicand(radical, inverse)
-    (radicand === nothing || !iscall(radicand)) && return nothing
-    return radicand
-end
-
 function integrate_single_radical_substitution(factors, scalar, x; max_residue_degree)
     derivative_factors = nothing
     for (i, (radical, inverse)) in pairs(factors)
-        radicand = substitution_call_radicand(radical, inverse)
-        radicand === nothing && continue
+        radicand = substitution_radicand(radical, inverse)
+        iscall(radicand) || continue
 
         other_factor, other_inverted = length(factors) == 2 ? factors[3 - i] : (nothing, false)
         monomial = match_monomial_derivative(radicand, other_factor, other_inverted, x)
@@ -893,29 +873,20 @@ function integrate_factor_substitution(f, x; max_residue_degree)
                 if is_simple_factor(f1) && is_simple_factor(f2)
                     inv2 = op === (/)
                     need_general = false
-                    for (radical, inverse, other, other_inverted) in (
-                            (f1, false, f2, inv2), (f2, inv2, f1, false),
-                        )
-                        radicand = substitution_call_radicand(radical, inverse)
-                        if radicand !== nothing
-                            monomial = match_monomial_derivative(
-                                radicand, other, other_inverted, x
-                            )
+                    for (radical, inverse, other, other_inverted) in ((f1, false, f2, inv2), (f2, inv2, f1, false))
+                        radicand = substitution_radicand(radical, inverse)
+                        if radicand === nothing
+                            need_general = has_rational_radicand(radical, x, inverse)
+                        elseif iscall(radicand)
+                            monomial = match_monomial_derivative(radicand, other, other_inverted, x)
                             if monomial isa Rational{BigInt}
-                                result = integrate_substituted_radical(
-                                    radical, radicand, inverse, inv(monomial), x;
-                                    max_residue_degree
-                                )
+                                result = integrate_substituted_radical(radical, radicand, inverse, inv(monomial), x; max_residue_degree)
                                 result !== nothing && return result
-                            elseif monomial === nothing && substitution_argument(radicand, x)
-                                need_general = true
-                                break
+                            else
+                                need_general = monomial === nothing && substitution_argument(radicand, x)
                             end
-                        elseif substitution_radicand(radical, inverse) === nothing &&
-                                has_rational_radicand(radical, x, inverse)
-                            need_general = true
-                            break
                         end
+                        need_general && break
                     end
                     need_general || return nothing
                 end
