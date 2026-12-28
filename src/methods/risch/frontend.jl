@@ -1442,16 +1442,20 @@ function find_radicals(f, x)
     return f, radicals
 end
 
-function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
-    SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
+function normalize_radical_integer_powers(f)
+    rewriter = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
         return branch_preserving_power(base, exponent)
     end
-    f = normalize_integer_powers(f)
+    return rewriter(f)
+end
+
+function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
+    SymbolicUtils.issym(x) || return nothing
+    f = normalize_radical_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x, extended, transcendental) && !isempty(radicals) || return nothing
     radicand, _ = first(values(radicals))
@@ -2248,7 +2252,7 @@ function integrate_square_radicand(integrand, u, x, center, scale; max_residue_d
     return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
 end
 
-function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer, nested::Bool = false)
     found = find_radicals(f, x)
     found === nothing && return nothing
     f, radicals = found
@@ -2274,12 +2278,11 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
     center = -b / (2a)
     vertex = c + b * center / 2
-    # Radicands with two distinct real zeros or without a real domain are not supported.
-    a > 0 && vertex >= 0 || return nothing
+    a > 0 && (nested ? vertex < 0 : vertex >= 0) || return nothing
     # The primitive is accurate next to the center when x - center is exact there, or when
     # rounding the center stays far below the vertex half-width.
     binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
-    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
+    nested || binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
 
     algebraic = algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a)))
@@ -2303,6 +2306,10 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
     rational *= jacobian
+    if nested
+        t = x - center + sqrt(radicand) / euler_coefficient(field(scale))
+        return euler_primitive(rational, t; max_residue_degree)
+    end
     has_unstable_pole(rational, >(0), d) && return nothing
     half_width = rationalize_if_possible(sqrt(algebraic(d)))
     return euler_primitive(rational, x, center, half_width, jacobian; max_residue_degree)
