@@ -27,9 +27,9 @@ function is_exact_rational_const(node)
     return c isa Union{Integer, Rational} && !(c isa Bool) && isfinite(c)
 end
 
-function is_algebraic_radical_expr(f, x, seen = IdDict{Any, Bool}())::Bool
-    f = unwrap_const(f)
-    f isa Union{Integer, Rational} && !(f isa Bool) && return isfinite(f)
+function is_algebraic_radical_expr(f::T, x, seen = IdDict{T, Bool}())::Bool where {T}
+    c = unwrap_const(f)
+    c isa Union{Integer, Rational} && !(c isa Bool) && return isfinite(c)
     isequal(f, x) && return true
     iscall(f) || return false
     return get!(seen, f) do
@@ -53,24 +53,27 @@ end
 
 expr_depends_on(f, x) = SymbolicUtils.query(node -> isequal(node, x), f)
 
-function first_nested_match(predicate, f::T, seen = IdDict{T, Nothing}()) where {T}
-    iscall(f) && !haskey(seen, f) || return nothing
-    seen[f] = nothing
-    info = nested_radical_info(f)
-    info !== nothing && predicate(f, info) && return f
-    # The arguments include powers represented by exponents in an AddMul node.
-    for arg in arguments(f)
-        child = first_nested_match(predicate, arg, seen)
-        child === nothing || return child
+function first_nested_match(predicate, f::T, seen = IdDict{T, Union{Nothing, T}}()) where {T}
+    iscall(f) || return nothing
+    return get!(seen, f) do
+        info = nested_radical_info(f)
+        info !== nothing && predicate(info) && return f
+        # The arguments include powers represented by exponents in an AddMul node.
+        for arg in arguments(f)
+            child = first_nested_match(predicate, arg, seen)
+            child === nothing || return child
+        end
+        return nothing
     end
-    return nothing
 end
 
-contains_any_radical(f, x) =
-    first_nested_match((_, info) -> expr_depends_on(info[1], x), f) !== nothing
+contains_any_radical(f::T, x, seen = IdDict{T, Union{Nothing, T}}()) where {T} =
+    first_nested_match(info -> expr_depends_on(info[1], x), f, seen) !== nothing
 
-contains_nested_radical(f, x) =
-    first_nested_match((_, info) -> contains_any_radical(info[1], x), f) !== nothing
+function contains_nested_radical(f::T, x) where {T}
+    seen = IdDict{T, Union{Nothing, T}}()
+    return first_nested_match(info -> contains_any_radical(info[1], x, seen), f) !== nothing
+end
 
 function flatten_nested_fractional_power(term)
     iscall(term) && operation(term) === (^) || return nothing
@@ -96,10 +99,7 @@ end
 # and applies a monomial derivative substitution when the result has the form
 # c * (a*x^k + b)^(p//q) * x^(k-1).
 function try_flattened_power_substitution(f, x; max_residue_degree::Integer)
-    rewriter = SymbolicUtils.Rewriters.Postwalk(
-        flatten_nested_fractional_power; maketerm = preserve_fractional_power_term
-    )
-    flattened = rewriter(f)
+    flattened = radical_postwalk(flatten_nested_fractional_power, f)
     isequal(flattened, f) && return nothing
 
     # Reuse the existing rational/linear radical path if flattening eliminated nesting.
@@ -129,21 +129,22 @@ function try_flattened_power_substitution(f, x; max_residue_degree::Integer)
 end
 
 # Collects innermost radicals (radicals whose radicand depends on x and contains no radical).
-function collect_innermost_radicals!(radicals, f, x, seen = IdDict{Any, Nothing}())
-    f = unwrap_const(f)
+function collect_innermost_radicals!(
+        radicals, f::T, x, seen = IdDict{T, Nothing}(), matches = IdDict{T, Union{Nothing, T}}()
+    ) where {T}
     iscall(f) || return nothing
     haskey(seen, f) && return nothing
     seen[f] = nothing
     info = nested_radical_info(f)
     if info !== nothing
         radicand, exponent = info
-        if expr_depends_on(radicand, x) && !contains_any_radical(radicand, x)
+        if !contains_any_radical(radicand, x, matches) && expr_depends_on(radicand, x)
             radicals[f] = (radicand, exponent)
             return nothing
         end
     end
     for arg in arguments(f)
-        collect_innermost_radicals!(radicals, arg, x, seen)
+        collect_innermost_radicals!(radicals, arg, x, seen, matches)
     end
     return nothing
 end
@@ -186,7 +187,7 @@ function try_inner_linear_radical(f, x; max_residue_degree::Integer, depth::Int)
     q <= typemax(Int) || return nothing
     q = Int(q)
     u = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real, shape = SymbolicUtils.shape(x))
-    replacements = Dict{Any, Any}(x => (u^q - b) / a)
+    replacements = Dict(x => (u^q - b) / a)
     for (rad, (_, exp)) in radicals
         power = numerator(q * exp)
         -typemax(Int) <= power <= typemax(Int) || return nothing
@@ -240,7 +241,7 @@ end
 
 function find_binomial_euler_sign(f, x, rad, root_sym, k, s)
     sign = Ref(0)
-    first_nested_match(f) do _, (inner, _)
+    first_nested_match(f) do (inner, _)
         for σ in (1, -1)
             if is_binomial_euler_combo(inner, x, rad, root_sym, k, s, σ)
                 sign[] = σ
@@ -287,14 +288,14 @@ function try_binomial_euler_inner(f, x; max_residue_degree::Integer, depth::Int)
         r_of_u = (u + b / u) / 2
         dx_du = σ * (1 + b / u^2) / (2 * s)
         # Replace the inner combination R + σ*s*x directly with u to collapse the nesting.
-        f1 = SymbolicUtils.Rewriters.Postwalk() do node
+        f1 = radical_postwalk(f, maketerm) do node
             iscall(node) || return nothing
             info = nested_radical_info(node)
             info === nothing && return nothing
             is_binomial_euler_combo(info[1], x, rad, root_sym, k, s, σ) || return nothing
             return nested_radical_root(u, Int(denominator(info[2])))^Int(numerator(info[2]))
-        end(f)
-        replacements = Dict{Any, Any}(rad => r_of_u, x => x_of_u)
+        end
+        replacements = Dict(rad => r_of_u, x => x_of_u)
         transformed = substitute(f1, replacements; fold = Val(true)) * dx_du
         integral = integrate_nested_step(
             transformed, u; max_residue_degree, depth = depth - 1, nonneg_x = true
@@ -310,18 +311,18 @@ function try_binomial_euler_inner(f, x; max_residue_degree::Integer, depth::Int)
         u = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:u); type = Real, shape = sh)
         sq = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:sq); type = Real, shape = sh)
         # Substitute inner combination sqrt(R - s*x^2) => sq, R => ..., x => z * sq
-        f1 = SymbolicUtils.Rewriters.Postwalk() do node
+        f1 = radical_postwalk(f, maketerm) do node
             iscall(node) || return nothing
             info = nested_radical_info(node)
             info === nothing && return nothing
             is_binomial_euler_combo(info[1], x, rad, root_sym, k, s, σ) || return nothing
             denominator(info[2]) == 2 || return nothing
             return sq^Int(numerator(info[2]))
-        end(f)
+        end
         u_sq = b / (2 * s * z^2 + 1)
         r_expr = b * (s * z^2 + 1) / (u * (2 * s * z^2 + 1))
         dx_dz = (s * z^2 + 1) * u^2 * sq / b
-        transformed = substitute(f1, Dict{Any, Any}(rad => r_expr, x => z * sq); fold = Val(true)) * dx_dz
+        transformed = substitute(f1, Dict(rad => r_expr, x => z * sq); fold = Val(true)) * dx_dz
         reduced = transformed
         for _ in 1:6
             next = simplify(
@@ -349,7 +350,7 @@ function try_reciprocal_radical_substitution(f, x; max_residue_degree::Integer, 
     w = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:w); type = Real, shape = SymbolicUtils.shape(x))
     # Check whether replacing 1/x by w removes x entirely.
     inv_x = 1 / x
-    replaced = substitute(f, Dict{Any, Any}(inv_x => w); fold = Val(false), filterer = _nested_subst_filter)
+    replaced = substitute(f, Dict(inv_x => w); fold = Val(false), filterer = _nested_subst_filter)
     isequal(replaced, f) && return nothing
     expr_depends_on(replaced, x) && return nothing
     transformed = -replaced / w^2
@@ -369,7 +370,7 @@ function try_linear_plus_quadratic_radical(f, x; max_residue_degree::Integer, no
     collect_innermost_radicals!(inner, f, x)
     length(inner) == 1 || return nothing
     q_node, (q_radicand, q_exp) = first(inner)
-    s_node = first_nested_match(f) do node, info
+    s_node = first_nested_match(f) do info
         info[2] == 1 // 2 && expr_depends_on(info[1], q_node)
     end
     s_node === nothing && return nothing

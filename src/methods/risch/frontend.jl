@@ -1451,15 +1451,33 @@ function find_radicals(f, x)
     return f, radicals
 end
 
+function radical_postwalk(
+        rewrite, f::T, rebuild = preserve_fractional_power_term, seen = IdDict{T, T}()
+    ) where {T}
+    iscall(f) || return f
+    return get!(seen, f) do
+        args = arguments(f)
+        rewritten = nothing
+        for i in eachindex(args)
+            arg = args[i]
+            child = radical_postwalk(rewrite, arg, rebuild, seen)
+            child === arg && continue
+            rewritten === nothing && (rewritten = copy(args))
+            rewritten[i] = child
+        end
+        node = rewritten === nothing ? f : rebuild(T, operation(f), rewritten, metadata(f))
+        return something(rewrite(node), node)
+    end
+end
+
 function normalize_radical_integer_powers(f)
-    rewriter = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
+    return radical_postwalk(f) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
         return branch_preserving_power(base, exponent)
     end
-    return rewriter(f)
 end
 
 function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)

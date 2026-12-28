@@ -532,6 +532,7 @@ must match, and a mismatch leaves the integral unevaluated.
 The Risch method, following Bronstein's book, does not handle:
 
 - **General algebraic functions**: For example, cube roots of quadratics or radicals of distinct radicands
+- **General nested radicals**: The fallback requires an exact rationalizing substitution, such as peeling a shared affine radicand or matching a binomial Euler form. It uses rational coefficients, limits recursive substitutions to three stages, and honors `max_radical_residue_degree`.
 - **Non-elementary functions**: Functions without elementary antiderivatives
 - **Special functions**: Bessel functions, hypergeometric functions, etc.
 - **Two-argument `atan(u, v)`**: Supported when `v` is exactly one (`1` or

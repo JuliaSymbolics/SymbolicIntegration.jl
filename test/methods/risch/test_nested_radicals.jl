@@ -140,4 +140,15 @@
         @test (@elapsed SymbolicIntegration.is_algebraic_radical_expr(ut, ux)) < 1.0
         @test !SymbolicIntegration.is_algebraic_radical_expr(ut + sin(x), ux)
     end
+
+    @testset "Shared radical DAG fallback" begin
+        nested = x
+        for _ in 1:16
+            nested = sqrt(1 + nested) + sqrt(2 + nested)
+        end
+        u, f = Symbolics.unwrap(x), Symbolics.unwrap(nested)
+        fallback(f, u) = SymbolicIntegration.integrate_nested_radicals(f, u; max_residue_degree = 4)
+        @test fallback(f, u) === nothing
+        @test (@allocated fallback(f, u)) < 1_000_000
+    end
 end
