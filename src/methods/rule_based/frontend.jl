@@ -189,7 +189,12 @@ function factor_constant_denominator(expr)
     integrand, int_var = arguments(expr)
     isdiv(integrand) || return nothing
     num, den = arguments(integrand)
-    if issum(den)
+    if !contains_var(den, int_var)
+        symbolic_iszero(den) && return nothing
+        c = SymbolicUtils.unwrap_const(den)
+        c isa Number && !(c isa AbstractIrrational) && isone(c) && return nothing
+        return (1 ⨸ den, ∫(num, int_var))
+    elseif issum(den)
         res = _factor_sum_constants(den, int_var)
         res === nothing && return nothing
         common_factor, reduced_den = res
