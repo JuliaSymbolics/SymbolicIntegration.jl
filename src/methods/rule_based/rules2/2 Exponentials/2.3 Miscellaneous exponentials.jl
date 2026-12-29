@@ -143,7 +143,11 @@ file_rules = [
         :((~F)^((~!a) + (~!b) * ((~!c) + (~!d) * (~x))^(~n))) => :(
             !contains_var((~F), (~a), (~b), (~c), (~d), (~n), (~x)) &&
                 !(ext_isinteger(2 / (~n))) ?
-                -(~F)^(~a) * ((~c) + (~d) * (~x)) * SymbolicUtils.gamma(1 ⨸ (~n), -(~b) * ((~c) + (~d) * (~x))^(~n) * log((~F))) ⨸ ((~d) * (~n) * (-(~b) * ((~c) + (~d) * (~x))^(~n) * log((~F)))^(1 ⨸ (~n))) : nothing
+                (
+                    igt((~n), 0) ?
+                    (~F)^(~a) * ((~c) + (~d) * (~x)) * hypergeometric1f1(1 ⨸ (~n), 1 + 1 ⨸ (~n), (~b) * ((~c) + (~d) * (~x))^(~n) * log((~F))) ⨸ (~d) :
+                    -(~F)^(~a) * ((~c) + (~d) * (~x)) * SymbolicUtils.gamma(1 ⨸ (~n), -(~b) * ((~c) + (~d) * (~x))^(~n) * log((~F))) ⨸ ((~d) * (~n) * (-(~b) * ((~c) + (~d) * (~x))^(~n) * log((~F)))^(1 ⨸ (~n)))
+                ) : nothing
         ),
     )
 

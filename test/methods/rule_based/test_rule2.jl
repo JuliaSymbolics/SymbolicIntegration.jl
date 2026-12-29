@@ -22,6 +22,28 @@ end
     @test SymbolicIntegration.rule2(r1, sin(2a)) !== nothing
 end
 
+@testset "Compiled rule right-hand sides" begin
+    @syms x
+    rhs = quote
+        last(("ignored", Base.identity(~a + ~a)))
+    end
+    rule = :(sin(~a)) => rhs
+    @test eq(SymbolicIntegration.rule2(rule, sin(x)), 2x)
+    compiled = SymbolicIntegration.compiled_rule_rhs(rhs)
+    @test eq(SymbolicIntegration.rule2(rule, sin(3x)), 6x)
+    @test SymbolicIntegration.compiled_rule_rhs(rhs) === compiled
+    @test SymbolicIntegration.compiled_rule_rhs(copy(rhs)) !== compiled
+
+    unmatched = :(~missing)
+    @test SymbolicIntegration.rule2(:(sin(~a)) => unmatched, x) === nothing
+    @test !haskey(SymbolicIntegration.RULE_RHS_CACHE, unmatched)
+    no_result = :(false ? ~a : nothing)
+    @test SymbolicIntegration.rule2(:(sin(~a)) => no_result, sin(x)) === nothing
+    @test_throws ErrorException("No match found for variable missing") SymbolicIntegration.rule2(
+        :(sin(~a)) => :(true ? ~a : ~missing), sin(x)
+    )
+end
+
 @testset "defslot" begin
     @syms x
     rp = :(~!a + ~x) => :(~a)
@@ -568,6 +590,45 @@ end
         for direction in (1, im)
             @test (f(z + h * direction) - f(z - h * direction)) / (2h * direction) ≈
                 g(z) rtol = 1.0e-7 atol = 1.0e-9
+        end
+    end
+end
+
+@testset "[RuleBased] Quotient as product with coefficient slot" begin
+    @syms x a b k
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~F)^((~!k) * (~x))) => :(~b), (b * exp(k * x)) / a, x), b / a)
+    @test eq(SymbolicIntegration.rule3(:((~!e) * (~x)^(~!n)) => :(~e), (b * x) / a, x), b / a)
+
+    rational_coeff = SymbolicIntegration.rule3(:((~!e) * (~x)^(~!n)) => :(SymbolicUtils.Const{SymbolicUtils.SymReal}(~e)), (2 * x^2) / 3, x)
+    @test eq(rational_coeff, 2 // 3)
+    @test SymbolicIntegration.unwrap_const(rational_coeff) isa Rational
+
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(~b), b / (a * x^2), x), b / a)
+    @test eq(SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(SymbolicUtils.Const{SymbolicUtils.SymReal}(~n)), b / (a * x^2), x), -2)
+    @test SymbolicIntegration.rule3(:((~u) * ((~a) + (~!b) * (~x)^(~!n))^(~p)) => :(~u), (atan(x) * x^2) / (1 + x^2), x) === nothing
+
+    @variables vx_n vb_n vk_n
+    @variables nvar::Number
+    num_rem_expr = Symbolics.unwrap((vb_n * exp(vk_n * vx_n)) / Symbolics.Num(nvar))
+    @test SymbolicIntegration.rule3(:((~!b) * (~F)^((~!k) * (~x))) => :(~b), num_rem_expr, Symbolics.unwrap(vx_n)) === nothing
+    num_den_expr = Symbolics.unwrap(vb_n / (Symbolics.Num(nvar) * vx_n^2))
+    @test SymbolicIntegration.rule3(:((~!b) * (~x)^(~!n)) => :(~b), num_den_expr, Symbolics.unwrap(vx_n)) === nothing
+
+    @variables sx sa sb sk
+    h = 1.0e-6
+    cases = (
+        ("log(1 + b*exp(k*x)/a)", log(1 + (sb * exp(sk * sx)) / sa), (sx, sa, sb, sk), (0.8, 3, -2, 2), log(abs(1 + (-2 * exp(2 * 0.8)) / 3))),
+        ("log(1 + b*x/a) / x", log(1 + (sb * sx) / sa) / sx, (sx, sa, sb), (0.8, 3, 2), log(1 + (2 * 0.8) / 3) / 0.8),
+        ("log(x) / (a + b*x)", log(sx) / (sa + sb * sx), (sx, sa, sb), (0.8, 3, 2), log(0.8) / (3 + 2 * 0.8)),
+    )
+    for (name, integrand, vars, vals, expected) in cases
+        @testset "$name" begin
+            F = SymbolicIntegration.integrate(integrand, sx, SymbolicIntegration.RuleBasedMethod())
+            @test !SymbolicIntegration.contains_int(F)
+            f = Symbolics.build_function(F, vars...; expression = Val(false))
+            @test isfinite(f(vals...))
+            derivative = (f(vals[1] + h, vals[2:end]...) - f(vals[1] - h, vals[2:end]...)) / (2h)
+            @test derivative ≈ expected atol = 1.0e-8
         end
     end
 end

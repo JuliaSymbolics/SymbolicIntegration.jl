@@ -11,6 +11,7 @@ const INTENTIONAL_EXTENSIONS = (
     SymbolicIntegration.Nemo.QQBarField,
     SymbolicIntegration.SymbolicUtils.promote_shape,
     SymbolicIntegration.SymbolicUtils.promote_symtype,
+    typeof(SymbolicIntegration.PolyLog.reli),
     SymbolicIntegration.Elliptic.E,
     SymbolicIntegration.Elliptic.F,
     SymbolicIntegration.Elliptic.Pi,
@@ -18,6 +19,8 @@ const INTENTIONAL_EXTENSIONS = (
     SymbolicIntegration.FresnelIntegrals.fresnels,
     SymbolicIntegration.PolyLog.reli,
     SymbolicIntegration.Symbolics._build_function,
+    SymbolicIntegration.SpecialFunctions.gamma,
+    typeof(SymbolicIntegration.SpecialFunctions.gamma),
 )
 
 run_qa(

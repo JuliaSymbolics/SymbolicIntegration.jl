@@ -75,7 +75,17 @@ function transform_mpoly_to_tower(f::F, gs::Vector) where
     return numerator(f)(gs...) // denominator(f)(gs...)
 end
 
-@syms Root(x::QQBarFieldElem)
+# Symbolic expressions sort constant arguments, including nonreal roots.
+struct AlgebraicRoot
+    value::QQBarFieldElem
+end
+
+Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
+Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
+Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
+Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
+
+@syms Root(x::AlgebraicRoot)
 
 to_symb(t::Number) = t
 
@@ -89,6 +99,17 @@ end
 
 to_symb(t::QQFieldElem) = to_symb(Rational(t))
 
+# `simplify` narrows a radicand to a machine integer, whose `sqrt` generated code
+# evaluates in `Float64` whatever the precision of its input. A `BigInt` one keeps it.
+function widen_radicands(ex)
+    SymbolicUtils.iscall(ex) || return ex
+    op, args = SymbolicUtils.operation(ex), SymbolicUtils.arguments(ex)
+    op === sqrt && return SymbolicUtils.term(sqrt, big(SymbolicUtils.unwrap_const(only(args))))
+    return op(map(widen_radicands, args)...)
+end
+
+exact_sqrt(y) = widen_radicands(SymbolicUtils.simplify(SymbolicUtils.term(sqrt, y)))
+
 function to_symb(t::QQBarFieldElem)
     if degree(t) == 1
         return to_symb(Rational{BigInt}(t))
@@ -98,23 +119,25 @@ function to_symb(t::QQBarFieldElem)
     if degree(f) == 2 && iszero(coeff(f, 1))
         y = to_symb(-coeff(f, 0) // coeff(f, 2))
         if y >= 0
+            term_sqrt = exact_sqrt(y)
             if t == maximum(conjugates(t))
-                return sqrt(y)
+                return term_sqrt
             else
-                return -sqrt(y)
+                return -term_sqrt
             end
         else
+            term_sqrt = exact_sqrt(-y)
             if imag(t) == maximum(imag.(conjugates(t)))
-                return sqrt(-y) * 1im
+                return term_sqrt * im
             else
-                return -sqrt(-y) * 1im
+                return -term_sqrt * im
             end
         end
     elseif degree(f) == 2 # coeff(f,1)!=0
         s = coeff(f, 1) // (2 * coeff(f, 2))
         return to_symb(t + s) - to_symb(s)
     else
-        return Root(t)
+        return Root(AlgebraicRoot(t))
     end
 end
 
@@ -146,8 +169,7 @@ function convolution(a::Vector{T}, b::Vector{T}, s::Int; output_size::Int = 0) w
         return T[]
     end
     R = m != 0 ? parent(a[1]) : parent(b[1])
-    nout = output_size <= 0 ? max(m, n) : output_size
-    c = [zero(R) for _ in 1:nout]
+    c = zero_array(R, output_size <= 0 ? max(m, n) : output_size)
     for t in (s == +1 ? 0 : 1):(m - 1)
         for k in 1:min(m - t, n)
             c[t + 1] += a[k + t] * b[k]
@@ -266,18 +288,12 @@ function subst_tower(t::IdTerm, subs::Vector, ::Bool = false)
     return subst_tower(t.arg, subs)
 end
 
-# Symbolic expressions sort constant arguments, including nonreal roots.
-struct AlgebraicRoot
-    value::QQBarFieldElem
-end
-
-Base.:(==)(a::AlgebraicRoot, b::AlgebraicRoot) = a.value == b.value
-Base.:<(a::AlgebraicRoot, b::AlgebraicRoot) = Nemo.is_less_root_order(a.value, b.value)
-Base.hash(a::AlgebraicRoot, h::UInt) = hash(a.value, h)
-Base.show(io::IO, a::AlgebraicRoot) = show(io, a.value)
-
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+SymbolicUtils.promote_symtype(::typeof(algebraic_real), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_real), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
+SymbolicUtils.promote_symtype(::typeof(algebraic_imag), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_imag), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
 
 function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
     # The exact complex roots are constants in the symbolic expression.
@@ -428,6 +444,113 @@ function exact_float_coefficient(node)
     throw(NotImplementedError("Risch integration supports only finite Float16, Float32, and Float64 coefficients"))
 end
 
+# SymbolicUtils 4.58.4 and later keep a power such as `3^(1//2)` symbolic. The tower has no
+# generator for it, so use the float that earlier versions return.
+function constant_rational_power(node)
+    iscall(node) && operation(node) === (^) || return nothing
+    base, exponent = map(unwrap_const, arguments(node))
+    base isa Union{Integer, Rational, AbstractFloat} && base > 0 && is_fractional_exponent(exponent) || return nothing
+    return base^exponent
+end
+
+function exact_integer_value(value)
+    value isa Integer && return value
+    value isa Rational && isone(denominator(value)) && return numerator(value)
+    return nothing
+end
+
+function exact_integer_exponent(value)
+    n = exact_integer_value(value)
+    return n !== nothing && -typemax(Int) <= n <= typemax(Int) ? Int(n) : nothing
+end
+
+# A symbolic base keeps the integer type the exponent was written in, since
+# SymbolicUtils distributes the power over numeric coefficients in that type.
+function exact_integer_power(base, exponent::Int, written::Integer = exponent)
+    if base isa Integer
+        return exponent < 0 ? (1 // big(base))^(-exponent) : big(base)^exponent
+    elseif base isa Rational
+        return Rational{BigInt}(base)^exponent
+    end
+    return base^written
+end
+
+written_integer_exponent(value) = value isa Rational ? numerator(value) : value
+
+function is_risch_variable(x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal})
+    SymbolicUtils.issym(x) && return true
+    return iscall(x) && SymbolicUtils.default_is_atomic(x)
+end
+
+function is_risch_operator_application(node)
+    while iscall(node)
+        op = operation(node)
+        is_field = isdefined(Symbolics, :SymbolicGetproperty) && op isa Symbolics.SymbolicGetproperty
+        op === getindex || is_field || return op isa SymbolicUtils.Operator
+        node = first(arguments(node))
+    end
+    return false
+end
+
+function same_risch_metadata(a, b)
+    ma, mb = metadata(a), metadata(b)
+    ma === mb && return true
+    for (from, to) in ((ma, mb), (mb, ma))
+        from === nothing && continue
+        for (key, value) in from
+            to !== nothing && haskey(to, key) && to[key] === value || return false
+        end
+    end
+    return true
+end
+
+# Built-in arithmetic, elementary functions, array reads and plain symbolic calls generate
+# code from their arguments' values alone. Any other operation can have a registered
+# code generator that reads annotations from its subtree.
+is_inert_risch_operation(op) =
+    SymbolicUtils.issym(op) || op === getindex || any(f -> op === f, (+, -, *, /, ^)) ||
+    any(f -> op === f, _RISCH_SCALAR_CONSTANT_OPS)
+
+# `visible` marks a subtree that a registered code generator can inspect. Annotations
+# outside such subtrees do not change the generated code and are ignored.
+function same_risch_atom(a, b, matched = IdDict{Tuple{Any, Any, Bool}, Nothing}(), visible::Bool = false)::Bool
+    a === b && return true
+    if SymbolicUtils.issym(a) && SymbolicUtils.issym(b)
+        return Symbol(a) === Symbol(b) && SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+            isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && (!visible || same_risch_metadata(a, b))
+    end
+    if !iscall(a) || !iscall(b)
+        a, b = unwrap_const(a), unwrap_const(b)
+        return typeof(a) === typeof(b) && isequal(a, b)
+    end
+    opa, opb = operation(a), operation(b)
+    # An external operator's code generator can inspect the whole subtree.
+    (opa isa SymbolicUtils.Operator || opb isa SymbolicUtils.Operator) && return false
+    (opa === opb || (SymbolicUtils.issym(opa) && same_risch_atom(opa, opb, matched, true))) &&
+        SymbolicUtils.symtype(a) === SymbolicUtils.symtype(b) &&
+        isequal(SymbolicUtils.shape(a), SymbolicUtils.shape(b)) && SymbolicUtils.isterm(a) == SymbolicUtils.isterm(b) || return false
+    visible |= !is_inert_risch_operation(opa)
+    pair = (a, b, visible)
+    haskey(matched, pair) && return true
+    aa, bb = arguments(a), arguments(b)
+    length(aa) == length(bb) || return false
+    (!visible || same_risch_metadata(a, b)) || return false
+    all(i -> same_risch_atom(aa[i], bb[i], matched, visible), eachindex(aa)) || return false
+    matched[pair] = nothing
+    return true
+end
+
+function has_distinct_risch_atom(
+        node, x, seen = IdDict{Any, Nothing}(), matched = IdDict{Tuple{Any, Any, Bool}, Nothing}()
+    )::Bool
+    (iscall(node) || SymbolicUtils.issym(node)) || return false
+    haskey(seen, node) && return false
+    seen[node] = nothing
+    SymbolicUtils.issym(node) && return false
+    is_risch_variable(node) && return !same_risch_atom(node, x, matched)
+    return any(arg -> has_distinct_risch_atom(arg, x, seen, matched), arguments(node))
+end
+
 is_fractional_exponent(n) = n isa Rational && !isone(denominator(n))
 
 function contains_fractional_power(node)
@@ -491,10 +614,69 @@ function collapse_log_exp(node)
     factors = arguments(arg)
     length(factors) == 2 || return nothing
     c, l = factors
-    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log || return nothing
+    SymbolicUtils.isconst(c) && iscall(l) && operation(l) === log && length(arguments(l)) == 1 || return nothing
     c = SymbolicUtils.unwrap_const(c)
     c isa Union{Integer, Rational} || return nothing
     return branch_preserving_power(only(arguments(l)), c)
+end
+
+const _RISCH_CALLBACK_FLOAT = Union{Float16, Float32, Float64, BigFloat}
+
+function callback_log_exp_value(op, args)
+    (op === log || op === exp) && length(args) == 1 || return nothing
+    inner = only(args)
+    iscall(inner) && operation(inner) === (op === log ? exp : log) || return nothing
+    length(arguments(inner)) == 1 && metadata(inner) === nothing || return nothing
+    value = only(arguments(inner))
+    # On their common real domain, both functions preserve these floating types.
+    SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT || return nothing
+    return value
+end
+
+function collapse_callback_argument(node, cache)
+    iscall(node) || return node
+    return get!(cache, node) do
+        type = SymbolicUtils.symtype(node)
+        shape = SymbolicUtils.shape(node)
+        type <: Real && shape isa AbstractVector && isempty(shape) || return node
+        op = operation(node)
+        (SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS) || return node
+        args = arguments(node)
+        rewritten = map(arg -> collapse_callback_argument(arg, cache), args)
+        meta = metadata(node)
+        if meta === nothing
+            value = callback_log_exp_value(op, rewritten)
+            if value !== nothing && SymbolicUtils.symtype(value) <: type && isequal(SymbolicUtils.shape(value), shape)
+                return value
+            end
+        end
+        all(i -> args[i] === rewritten[i], eachindex(args)) && return node
+        if SymbolicUtils.isterm(node)
+            return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, rewritten; type, shape, metadata = meta)
+        end
+        result = maketerm(typeof(node), op, rewritten, meta; type)
+        result_type = SymbolicUtils.symtype(result)
+        iscall(result) && result_type <: type && isequal(SymbolicUtils.shape(result), shape) &&
+            isequal(metadata(result), meta) || return node
+        if op === (/)
+            # Keep the original division domain when its operands simplify.
+            return operation(result) === op && all(i -> arguments(result)[i] === rewritten[i], eachindex(args)) ? result : node
+        end
+        operation(result) === op && length(arguments(result)) == length(args) && return result
+        # Canonical addition can collect equal terms, as in t + t becoming 2t.
+        op === (+) && length(args) == 2 && rewritten[1] === rewritten[2] &&
+            SymbolicUtils.ismul(result) && result_type <: _RISCH_CALLBACK_FLOAT &&
+            SymbolicUtils.symtype(rewritten[1]) === result_type && return result
+        return node
+    end
+end
+
+function collapse_scalar_log_exp(node, callback_cache)
+    iscall(node) || return nothing
+    if SymbolicUtils.issym(operation(node)) && SymbolicUtils.symtype(node) <: Real
+        return collapse_callback_argument(node, callback_cache)
+    end
+    return collapse_log_exp(node)
 end
 
 function has_complex_constant(node)
@@ -557,8 +739,9 @@ function analyze_expr(f, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; 
         vars = SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}[x]
         args = Any[x]
         used_names = copy(reserved_names)
+        memo = IdDict{Any, Any}()
         try
-            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names)
+            p = analyze_expr(f, funs, vars, args, tanArgs, expArgs, used_names, memo)
             return p, funs, vars, args
         catch e
             if e isa UpdatedArgList
@@ -573,7 +756,8 @@ end
 
 function analyze_expr(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}},
-        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars)
+        args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = reserved_symbol_names(f, vars),
+        memo::IdDict{Any, Any} = IdDict{Any, Any}()
     )
     # Handle pure symbols
     if SymbolicUtils.issym(f)
@@ -582,6 +766,9 @@ function analyze_expr(
         end
         return f
     end
+
+    cached = get(memo, f, nothing)
+    cached !== nothing && return cached
 
     # For non-symbols, dispatch based on operation. No catch-all here on
     # purpose: domain limits are raised explicitly as `NotImplementedError`
@@ -593,15 +780,23 @@ function analyze_expr(
     if op in (+, *, /)
         # Handle Add, Mul, Div operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names) for a in as]
-        return op(ps...)
+        ps = [analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names, memo) for a in as]
+        res = op(ps...)
+        memo[f] = res
+        return res
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names)
-        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names)
-        if isa(p2, Integer)
-            return p1^p2
+        p1 = analyze_expr(as[1], funs, vars, args, tanArgs, expArgs, used_names, memo)
+        p2 = analyze_expr(as[2], funs, vars, args, tanArgs, expArgs, used_names, memo)
+        float_exponent = exact_float_coefficient(p2)
+        exponent = exact_integer_exponent(something(float_exponent, p2))
+        if exponent !== nothing
+            base = something(exact_float_coefficient(p1), p1)
+            written = float_exponent === nothing ? written_integer_exponent(p2) : exponent
+            res = exact_integer_power(base, exponent, written)
+            memo[f] = res
+            return res
         elseif isa(p2, Number)
             throw(NotImplementedError("integrand contains power with unsupported exponent $p2"))
         end
@@ -622,7 +817,9 @@ function analyze_expr(
         end
         if n != 1
             f_new = exp(expArgs[i])^n
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+            res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+            memo[f] = res
+            return res
         end
         # Continue to general function handling below
     elseif op == tan
@@ -642,65 +839,91 @@ function analyze_expr(
         if n != 1
             tanArgs.merged[] = true
             f_new = tan_nx(n, tanArgs.angles[i])
-            return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+            res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+            memo[f] = res
+            return res
         end
         # Continue to general function handling below
     elseif op == sinh
         # Transform sinh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cosh
         # Transform cosh to exponentials
         a = arguments(f)[1]
         f_new = 1 // 2 * (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == csch # 1/sinh
         a = arguments(f)[1]
         f_new = 2 / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sech
         a = arguments(f)[1]
         f_new = 2 / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == tanh
         a = arguments(f)[1]
         f_new = (exp(a) - 1 / exp(a)) / (exp(a) + 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == coth
         a = arguments(f)[1]
         f_new = (exp(a) + 1 / exp(a)) / (exp(a) - 1 / exp(a))
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sin # transform to half angle format
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 2 * t / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 - t^2) / (1 + t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == csc # 1/sin
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = 1 // 2 * (1 + t^2) / t
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == sec # 1/cos
         t = tan(divide_tangent_argument(arguments(f)[1], 2))
         f_new = (1 + t^2) / (1 - t^2)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     elseif op == cot
         a = arguments(f)[1]
         f_new = 1 / tan(a)
-        return analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names)
+        res = analyze_expr(f_new, funs, vars, args, tanArgs, expArgs, used_names, memo)
+        memo[f] = res
+        return res
     end
 
     # General function handling for transcendental functions retained in the tower
-    i = findfirst(x -> hash(x) == hash(f), funs)
+    i = findfirst(x -> isequal(x, f), funs)
     if i !== nothing
+        memo[f] = vars[i]
         return vars[i]
     end
     if op == atan && length(arguments(f)) == 2
-        v = SymbolicUtils.unwrap_const(arguments(f)[2])
-        v isa Number && isone(v) ||
+        u, v = arguments(f)
+        v = SymbolicUtils.unwrap_const(v)
+        v isa Number && isone(v) || has_unary_atan_derivative(u, v, funs[1]) ||
             throw(NotImplementedError("integrand contains unsupported two-argument atan"))
     end
     # A tuple, because `in(::BasicSymbolic, ::Vector)` builds a symbolic expression.
@@ -709,16 +932,17 @@ function analyze_expr(
     a = arguments(f)[1]
     SymbolicUtils.isconst(a) &&
         throw(NotImplementedError("integrand contains unsupported $op of a constant"))
-    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names)
+    p = analyze_expr(a, funs, vars, args, tanArgs, expArgs, used_names, memo)
     tname = fresh_tower_symbol!(used_names, length(vars))
     t = SymbolicUtils.Sym{SymbolicUtils.SymReal}(tname; type = Real)
     push!(funs, f)
     push!(vars, t)
     push!(args, p)
+    memo[f] = t
     return t
 end
 
-function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}())
+function analyze_expr(f::Number, funs::Vector, vars::Vector{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}}, args::Vector, tanArgs, expArgs::Vector, used_names::Set{Symbol} = Set{Symbol}(), memo = nothing)
     # TODO distinguish types of number (rational, real,  complex, etc. )
     return f
 end
@@ -743,6 +967,185 @@ end
 #     end
 #     exp(p2*log(p1))
 # end
+
+function _is_proven_pure_atan2_op(op)
+    SymbolicUtils.issym(op) && return true
+    return any(allowed -> op === allowed, (+, -, *, /, ^, //, identity, getindex)) ||
+        any(allowed -> op === allowed, _RISCH_SCALAR_CONSTANT_OPS)
+end
+
+function atom_x_dependence(node, x, seen::IdDict{Any, Symbol})::Symbol
+    raw = SymbolicUtils.unwrap_const(SymbolicUtils.unwrap(node))
+    raw isa Number && !(raw isa SymbolicUtils.BasicSymbolic) && return :independent
+    cached = get(seen, raw, :unseen)
+    cached !== :unseen && return cached
+    if raw === x || ((SymbolicUtils.issym(raw) || !SymbolicUtils.issym(x)) && isequal(raw, x))
+        seen[raw] = :dependent
+        return :dependent
+    end
+    if SymbolicUtils.issym(raw)
+        seen[raw] = :independent
+        return :independent
+    end
+    if iscall(raw)
+        op = operation(raw)
+        if !_is_proven_pure_atan2_op(op)
+            seen[raw] = :opaque
+            return :opaque
+        end
+        dependent = SymbolicUtils.issym(op) && (op === x || isequal(op, x))
+        for arg in arguments(raw)
+            status = atom_x_dependence(arg, x, seen)
+            if status === :opaque
+                seen[raw] = :opaque
+                return :opaque
+            end
+            status === :dependent && (dependent = true)
+        end
+        status = dependent ? :dependent : :independent
+        seen[raw] = status
+        return status
+    end
+    seen[raw] = :opaque
+    return :opaque
+end
+
+function is_certified_positive(f, pos_memo = IdDict{Any, Bool}())
+    f = SymbolicUtils.unwrap_const(f)
+    iscall(f) && operation(f) === (+) || return false
+    return get!(pos_memo, f) do
+        positive(c) = c isa Union{Integer, Rational, AbstractFloat} && isfinite(c) && c > 0
+        nonneg_memo = IdDict{Any, Bool}()
+        function nonnegative(t)
+            t = SymbolicUtils.unwrap_const(t)
+            positive(t) && return true
+            iscall(t) || return false
+            return get!(nonneg_memo, t) do
+                op, as = operation(t), arguments(t)
+                op === (*) && return all(nonnegative, as)
+                op === (^) && length(as) == 2 || return false
+                n = SymbolicUtils.unwrap_const(as[2])
+                return n isa Integer && !(n isa Bool) && n > 0 && iseven(n)
+            end
+        end
+        terms = arguments(f)
+        return all(nonnegative, terms) && any(t -> positive(SymbolicUtils.unwrap_const(t)), terms)
+    end
+end
+
+function collect_atan2_atoms!(f, atoms::Dict{Any, Int}, seen::IdDict{Any, Nothing}, pos_memo::IdDict{Any, Bool})
+    f = SymbolicUtils.unwrap_const(f)
+    if f isa Union{Integer, Rational, AbstractFloat}
+        isfinite(f) || throw(NotImplementedError("integrand contains non-finite number $f"))
+        exact_float_coefficient(f)
+        return nothing
+    end
+    haskey(seen, f) && return nothing
+    seen[f] = nothing
+    if iscall(f)
+        op, as = operation(f), arguments(f)
+        if (op === (+) || op === (*)) && !isempty(as)
+            for a in as
+                collect_atan2_atoms!(a, atoms, seen, pos_memo)
+            end
+            return nothing
+        elseif op === (/) && length(as) == 2
+            collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+            collect_atan2_atoms!(as[2], atoms, seen, pos_memo)
+            return nothing
+        elseif op === (^) && length(as) == 2
+            n = SymbolicUtils.unwrap_const(as[2])
+            if n isa Integer && !(n isa Bool)
+                collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+                return nothing
+            end
+        elseif op === abs && length(as) == 1 && is_certified_positive(as[1], pos_memo)
+            collect_atan2_atoms!(as[1], atoms, seen, pos_memo)
+            return nothing
+        end
+    end
+    f isa Irrational || (f isa SymbolicUtils.BasicSymbolic && SymbolicUtils.symtype(f) <: Real) ||
+        throw(NotImplementedError("integrand contains unsupported constant $f"))
+    get!(atoms, f, length(atoms) + 1)
+    return nothing
+end
+
+function eval_atan2_operand(f, atoms, R, gs, one_R, memo, pos_memo)
+    f = SymbolicUtils.unwrap_const(f)
+    if f isa Union{Integer, Rational, AbstractFloat}
+        q = Nemo.QQ(Rational{BigInt}(something(exact_float_coefficient(f), f)))
+        return R(q) // one_R
+    end
+    cached = get(memo, f, nothing)
+    cached !== nothing && return cached
+    if iscall(f)
+        op, as = operation(f), arguments(f)
+        if (op === (+) || op === (*)) && !isempty(as)
+            acc = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            for i in 2:length(as)
+                term = eval_atan2_operand(as[i], atoms, R, gs, one_R, memo, pos_memo)
+                acc = op === (+) ? acc + term : acc * term
+            end
+            memo[f] = acc
+            return acc
+        elseif op === (/) && length(as) == 2
+            num = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            den = eval_atan2_operand(as[2], atoms, R, gs, one_R, memo, pos_memo)
+            val = divide_operands(num, den)
+            memo[f] = val
+            return val
+        elseif op === (^) && length(as) == 2
+            n = SymbolicUtils.unwrap_const(as[2])
+            if n isa Integer && !(n isa Bool)
+                base = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+                val = n >= 0 ? base^n : divide_operands(one_R // one_R, base^(-n))
+                memo[f] = val
+                return val
+            end
+        elseif op === abs && length(as) == 1 && is_certified_positive(as[1], pos_memo)
+            val = eval_atan2_operand(as[1], atoms, R, gs, one_R, memo, pos_memo)
+            memo[f] = val
+            return val
+        end
+    end
+    val = gs[atoms[f]] // one_R
+    memo[f] = val
+    return val
+end
+
+function divide_operands(num, den)
+    iszero(den) && throw(NotImplementedError("integrand contains a division by zero"))
+    return num // den
+end
+
+# Whether `atan(u, v)` provably has the derivative of `atan(u)` with respect to
+# `x`: `v == -u^2` or `u*(1 - v)/(v + u^2)` is free of `x`.
+function has_unary_atan_derivative(u, v, x)
+    SymbolicUtils.unwrap_const(u) isa Number && return false
+    atoms = Dict{Any, Int}()
+    seen = IdDict{Any, Nothing}()
+    pos_memo = IdDict{Any, Bool}()
+    collect_atan2_atoms!(u, atoms, seen, pos_memo)
+    collect_atan2_atoms!(v, atoms, seen, pos_memo)
+    isempty(atoms) && return false
+    dep_seen = IdDict{Any, Symbol}()
+    dependent = Int[]
+    for (atom, i) in atoms
+        status = atom_x_dependence(atom, x, dep_seen)
+        status === :opaque && return false
+        status === :dependent && push!(dependent, i)
+    end
+    isempty(dependent) && return false
+    R, gs = polynomial_ring(Nemo.QQ, [Symbol(:z, i) for i in 1:length(atoms)])
+    one_R = one(R)
+    eval_memo = IdDict{Any, typeof(one_R // one_R)}()
+    a = eval_atan2_operand(u, atoms, R, gs, one_R, eval_memo, pos_memo)
+    b = eval_atan2_operand(v, atoms, R, gs, one_R, eval_memo, pos_memo)
+    is_constant(q) = all(i -> degree(numerator(q), i) <= 0 && degree(denominator(q), i) <= 0, dependent)
+    is_constant(a) && return false
+    iszero(b + a^2) && return true
+    return is_constant(a * (1 - b) // (b + a^2))
+end
 
 function rational_multiple(a, b)
     q = SymbolicUtils.unwrap_const(SymbolicUtils.simplify(a / b))
@@ -829,11 +1232,15 @@ function transform_symtree_to_mpoly(f::SymbolicUtils.BasicSymbolic{SymbolicUtils
     elseif op == (^)
         # Handle Pow operations
         as = [SymbolicUtils.unwrap_const(x) for x in arguments(f)]
-        @assert isa(as[2], Integer)
-        if as[2] >= 0
-            return transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^as[2]
+        exponent = exact_integer_exponent(something(exact_float_coefficient(as[2]), as[2]))
+        @assert exponent !== nothing
+        base = transform_symtree_to_mpoly(as[1], vars, vars_mpoly)
+        if base isa Union{Integer, Rational}
+            return exact_integer_power(base, exponent)
+        elseif exponent >= 0
+            return base^exponent
         else
-            return 1 // transform_symtree_to_mpoly(as[1], vars, vars_mpoly)^(-as[2])
+            return 1 // base^(-exponent)
         end
     else
         error("Unsupported operation: $op in transform_symtree_to_mpoly")
@@ -1010,8 +1417,9 @@ function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     end
     exponent = if op === (^)
         value = unwrap_const(args[2])
-        if value isa Integer
-            extended && !(0 <= value <= 6) && return false
+        degree = exact_integer_exponent(value)
+        if degree !== nothing
+            extended && !(0 <= degree <= 6) && return false
             return collect_radicals!(radicals, args[1], x, extended, transcendental)
         end
         value
@@ -1029,6 +1437,22 @@ function collect_radicals!(radicals, f, x, extended::Bool, transcendental::Bool)
     collect_radicals!(nothing, base, x, extended, false) || return false
     radicals[f] = (base, exponent)
     return true
+end
+
+# The integrand with integer powers normalized, and the radicals of `x` it contains.
+function find_radicals(f, x)
+    SymbolicUtils.issym(x) || return nothing
+    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+        iscall(term) && operation(term) === (^) || return nothing
+        base, power = arguments(term)
+        exponent = unwrap_const(power)
+        exponent isa Rational && isone(denominator(exponent)) || return nothing
+        return base^numerator(exponent)
+    end
+    f = normalize_integer_powers(f)
+    radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
+    collect_radicals!(radicals, f, x, false, false) && !isempty(radicals) || return nothing
+    return f, radicals
 end
 
 function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
@@ -1085,11 +1509,26 @@ function is_affine_coefficient(coefficient, extended)
         extended && coefficient isa SymbolicUtils.BasicSymbolic && SymbolicUtils.issym(coefficient)
 end
 
-function integrate_linear_radicals(f, x; max_residue_degree::Integer)
+# Whether a polynomial has at most one distinct root, which is real and negative.
+function has_single_negative_pole(q)
+    reduced = divexact(q, gcd(q, derivative(q)))
+    degree(reduced) <= 0 && return true
+    return degree(reduced) == 1 && coeff(reduced, 0) * coeff(reduced, 1) > 0
+end
+
+function integrate_linear_radicals(
+        f, x; max_residue_degree::Integer, decline_zero_denominator::Bool = false, decline_nonnegative_poles::Bool = false
+    )
     change = linear_radical_change(f, x)
     change === nothing && return nothing
     _, u = polynomial_ring(Nemo.QQ, :u)
-    rational = transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    rational = try
+        transform_symtree_to_mpoly(unwrap_const(change.transformed), [x], [u]) // one(u)
+    catch e
+        decline_zero_denominator && e isa DivideError || rethrow()
+        return nothing
+    end
+    decline_nonnegative_poles && !has_single_negative_pole(denominator(rational)) && return nothing
     integral = IntegrateRationalFunction(rational; max_residue_degree)
     return subst_tower(integral, [change.root]; real_logs = true)
 end
@@ -1186,6 +1625,8 @@ function evaluate_radical_result(expr, values, field)
     if op === (^)
         base = evaluate_radical_result(args[1], values, field)
         exponent = unwrap_const(args[2])
+        degree = exact_integer_exponent(exponent)
+        degree === nothing || return base^degree
         return exponent isa Integer ? base^exponent : radical_sqrt(base)^numerator(exponent)
     end
     inputs = map(arg -> evaluate_radical_result(arg, values, field), args)
@@ -1253,6 +1694,61 @@ Symbolics.@register_derivative (p::AffineRadicalResult)(args...) i begin
     i == 1 && p.integrand !== nothing || return nothing
     derivative = AffineRadicalResult(p.variables, p.integrand, nothing, nothing, p.radicand, p.root, p.formula_in_root, nothing)
     return SymbolicUtils.term(derivative, args...; type = Real, shape = SymbolicUtils.shape(first(p.variables)))
+end
+
+function integrate_log_parts(u, factor, divisor, x; max_residue_degree)
+    factor === nothing || return nothing
+    root = sqrt(x)
+    isequal(divisor, root) || isequal(divisor, x^(1 // 2)) || return nothing
+    v = 2root
+    remainder = integrate_linear_radicals(v / x, x; max_residue_degree)
+    isequal(remainder, 2v) || return nothing
+    return v * (u - 2)
+end
+
+function integrate_angular_parts(u, factor, divisor, x)
+    radicand = 1 - x^2
+    root = sqrt(radicand)
+    # The factored radicand retains accuracy at the ends of the real interval.
+    stable_root = sqrt((1 - x) * (1 + x))
+    v, remainder = if divisor === nothing && isequal(factor, x^2)
+        # ∫x³/√(1 - x²) dx = -√(1 - x²) + √(1 - x²)³/3
+        (1 // 3) * x^3, (1 // 3) * (-stable_root + (1 // 3) * stable_root^3)
+    elseif isequal(factor, x) && (isequal(divisor, root) || isequal(divisor, radicand^(1 // 2)))
+        -stable_root, -x
+    else
+        return nothing
+    end
+    return v * u + (operation(u) === asin ? -remainder : remainder)
+end
+
+function integrate_by_parts(f, x; max_residue_degree)
+    iscall(f) && SymbolicUtils.issym(x) || return nothing
+    op = operation(f)
+    numerator, divisor = if op === (/)
+        arguments(f)
+    elseif op === (*)
+        f, nothing
+    else
+        return nothing
+    end
+    u, factor = if iscall(numerator) && operation(numerator) === (*)
+        factors = arguments(numerator)
+        length(factors) == 2 || return nothing
+        a, b = factors
+        iscall(a) && operation(a) in (asin, acos, log) ? (a, b) : (b, a)
+    else
+        numerator, nothing
+    end
+    iscall(u) || return nothing
+    args = arguments(u)
+    length(args) == 1 && isequal(only(args), x) || return nothing
+    if operation(u) === log
+        return integrate_log_parts(u, factor, divisor, x; max_residue_degree)
+    elseif operation(u) in (asin, acos)
+        return integrate_angular_parts(u, factor, divisor, x)
+    end
+    return nothing
 end
 
 algebraic_root_value(root::QQBarFieldElem) = BigFloat(Nemo.ArbField(precision(BigFloat))(root))
@@ -1394,14 +1890,319 @@ function substitute_euler(t::FunctionTerm, u, denominator_roots)
     return euler_coefficient(t.coeff) * t.op(arg)
 end
 
-function euler_primitive(rational, u; max_residue_degree)
+function euler_terms(rational; max_residue_degree)
     roots = nothing
     function denominator_roots()
         roots === nothing && (roots = distinct_euler_roots(denominator(rational)))
         return roots
     end
-    terms = IntegrateRationalFunction(rational; max_residue_degree, denominator_roots)
+    return IntegrateRationalFunction(rational; max_residue_degree, denominator_roots), denominator_roots
+end
+
+function euler_primitive(rational, u; max_residue_degree)
+    terms, denominator_roots = euler_terms(rational; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
+end
+
+struct QuadraticEulerSlope{F, P, H} <: Function
+    ratio::F
+    jacobian::F
+    center::Rational{BigInt}
+    reference::H
+    numerator_at_vertex_removed::P
+    order::Int
+    quadratic_factor::Bool
+end
+
+function QuadraticEulerSlope(ratio, jacobian, center, reference)
+    p = numerator(ratio)
+    u = gen(parent(p))
+    field = base_ring(p)
+    quadratic_factor = field === Nemo.QQ && reference isa QQBarFieldElem
+    factor = quadratic_factor ? u^2 - field(Rational{BigInt}(reference^2)) : u - field(reference)
+    order, reduced = iszero(p) ? (0, p) : Nemo.remove(p, factor)
+    return QuadraticEulerSlope(ratio, jacobian, center, reference, reduced, order, quadratic_factor)
+end
+
+struct QuadraticEulerPrimitive{F, H, S} <: Function
+    rational_part::F
+    functions::Vector{FunctionTerm}
+    center::Rational{BigInt}
+    reference::H
+    slope::S
+end
+
+function quadratic_euler_primitive(rational, center, reference, jacobian; max_residue_degree)
+    terms, _ = euler_terms(rational; max_residue_degree)
+    rational_part = sum((parent(rational)(t.arg) for t in terms if t isa IdTerm); init = zero(rational))
+    functions = FunctionTerm[t for t in terms if t isa FunctionTerm]
+    slope = QuadraticEulerSlope(rational / jacobian, jacobian, center, reference)
+    return QuadraticEulerPrimitive(rational_part, functions, center, reference, slope)
+end
+
+function euler_primitive(rational, x, center, reference, jacobian; max_residue_degree)
+    primitive = quadratic_euler_primitive(rational, center, reference, jacobian; max_residue_degree)
+    return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
+end
+
+struct SplitQuadraticEuler{L, R} <: Function
+    left::L
+    right::R
+    center::Rational{BigInt}
+end
+
+const QuadraticEulerBranch = Union{QuadraticEulerPrimitive, QuadraticEulerSlope}
+const QuadraticEulerResult = Union{QuadraticEulerBranch, SplitQuadraticEuler}
+
+Base.show(io::IO, ::QuadraticEulerPrimitive) = print(io, "QuadraticEulerPrimitive")
+Base.show(io::IO, ::QuadraticEulerSlope) = print(io, "QuadraticEulerSlope")
+Base.show(io::IO, ::SplitQuadraticEuler) = print(io, "SplitQuadraticEuler")
+SymbolicUtils.promote_symtype(::QuadraticEulerResult, Ts...) = Real
+SymbolicUtils.promote_shape(::QuadraticEulerResult, ::SymbolicUtils.ShapeT...) = SymbolicUtils.ShapeVecT()
+
+is_centered(p::QuadraticEulerPrimitive) = iszero(p.reference) || !isempty(p.functions)
+
+function evaluate_euler(p::PolyRingElem, u)
+    field = parent(u)
+    return foldl((acc, i) -> field(coeff(p, i)) + u * acc, degree(p):-1:0; init = zero(u))
+end
+
+evaluate_euler(p::FracElem, u) = evaluate_euler(numerator(p), u) / evaluate_euler(denominator(p), u)
+
+# Divided differences retain u - reference even when both parameters round to the same value.
+function euler_difference(p::PolyRingElem, u, reference, delta)
+    field = parent(u)
+    value, difference = zero(u), zero(u)
+    for i in degree(p):-1:0
+        difference = u * difference + value
+        value = reference * value + field(coeff(p, i))
+    end
+    return delta * difference
+end
+
+function centered_euler_value(p::FracElem, u, reference, delta)
+    n, d = numerator(p), denominator(p)
+    baseline = evaluate_euler(p, reference)
+    return (euler_difference(n, u, reference, delta) - baseline * euler_difference(d, u, reference, delta)) /
+        evaluate_euler(d, u)
+end
+
+function centered_euler_value(t::FunctionTerm, u, reference, delta)
+    baseline = evaluate_euler(t.arg, reference)
+    difference = euler_difference(t.arg, u, reference, delta)
+    value = if t.op === log
+        relative = difference / baseline
+        abs(relative) < 1 // 2 ? log1p(relative) : log(abs(evaluate_euler(t.arg, u) / baseline))
+    else
+        atan(difference, 1 + evaluate_euler(t.arg, u) * baseline)
+    end
+    return parent(u)(t.coeff) * value
+end
+
+function evaluate_euler(p::QuadraticEulerPrimitive, u, reference, delta)
+    is_centered(p) || return evaluate_euler(p.rational_part, u)
+    rational = centered_euler_value(p.rational_part, u, reference, delta)
+    return sum(t -> centered_euler_value(t, u, reference, delta), p.functions; init = rational)
+end
+
+function euler_slope_quotient(p::QuadraticEulerSlope, u, reference)
+    n = evaluate_euler(p.numerator_at_vertex_removed, u)
+    p.quadratic_factor && p.order > 0 && (n *= (u + reference)^p.order)
+    return n / evaluate_euler(denominator(p.ratio), u)
+end
+
+function evaluate_euler(p::QuadraticEulerSlope, u, reference, delta)
+    quotient = euler_slope_quotient(p, u, reference)
+    return p.order == 0 ? quotient : delta^p.order * quotient
+end
+
+function euler_near_vertex(p::QuadraticEulerSlope, u, reference, delta)
+    interval = Nemo.setunion(u, reference)
+    quotient = euler_slope_quotient(p, interval, reference) * evaluate_euler(p.jacobian, interval)
+    # The quotient on the interval bounds the integral after factoring out the vertex zero.
+    return delta^(p.order + 1) / (p.order + 1) * quotient
+end
+
+euler_exact_zero(p::QuadraticEulerSlope, u, _, _) = iszero(evaluate_euler(numerator(p.ratio), u))
+
+function euler_exact_zero_arctangents(arctangents, field, budget)
+    remaining = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    scale = zero(field)
+    common_denominator = big(1)
+    for (cotangent, coefficient) in arctangents
+        iszero(coefficient) && continue
+        iszero(scale) && (scale = coefficient)
+        weight = rationalize_if_possible(coefficient / scale)
+        weight isa Rational || return false
+        common_denominator = lcm(common_denominator, denominator(weight))
+        push!(remaining, (cotangent, weight))
+    end
+    isempty(remaining) && return true
+
+    im_unit = sqrt(field(-1))
+    phase = one(field)
+    powers = Tuple{QQBarFieldElem, Int}[]
+    total_power = 0
+    for (cotangent, weight) in remaining
+        power = numerator(weight * common_denominator)
+        factor = power > 0 ? cotangent + im_unit : cotangent - im_unit
+        exponent = abs(power)
+        budget -= exponent * Nemo.height_bits(factor)
+        budget >= 0 || return false
+        phase *= factor^Int(exponent)
+        total_power += Int(exponent)
+        push!(powers, (cotangent, Int(power)))
+    end
+    isreal(phase) && real(phase) > 0 || return false
+
+    # phase > 0 proves the weighted angle sum is an integer multiple of 2*pi.
+    RR = Nemo.ArbField(max(128, ndigits(total_power; base = 2) + 64))
+    total = sum(
+        ((cotangent, power),) -> power * atan(one(RR), RR(cotangent)), powers; init = zero(RR)
+    )
+    return abs(total) < 1
+end
+
+function euler_exact_zero(p::QuadraticEulerPrimitive, u, reference, budget)
+    value = evaluate_euler(p.rational_part, u)
+    is_centered(p) || return iszero(value)
+    value == evaluate_euler(p.rational_part, reference) || return false
+
+    logarithms = Tuple{QQBarFieldElem, Rational{BigInt}}[]
+    arctangents = Dict{QQBarFieldElem, QQBarFieldElem}()
+    scale = zero(u)
+    common_denominator = big(1)
+    for t in p.functions
+        iszero(t.coeff) && continue
+        argument = evaluate_euler(t.arg, u)
+        baseline = evaluate_euler(t.arg, reference)
+        argument == baseline && continue
+        coefficient = parent(u)(t.coeff)
+        if t.op === log
+            ratio = abs(argument / baseline)
+            isone(ratio) && continue
+
+            iszero(scale) && (scale = coefficient)
+            weight = rationalize_if_possible(coefficient / scale)
+            weight isa Rational || return false
+            common_denominator = lcm(common_denominator, denominator(weight))
+            push!(logarithms, (ratio, weight))
+        elseif t.op === atan
+            # Fold negative increments into the upper half-plane using atan(-y, x) = -atan(y, x).
+            x = 1 + argument * baseline
+            y = argument - baseline
+            if y < 0
+                y = -y
+                coefficient = -coefficient
+            end
+            cotangent = x / y
+            arctangents[cotangent] = get(arctangents, cotangent, zero(u)) + coefficient
+        else
+            return false
+        end
+    end
+
+    product = one(u)
+    for (ratio, weight) in logarithms
+        power = numerator(weight * common_denominator)
+        # Bound the size of the exact powers by the working precision budget.
+        budget -= abs(power) * Nemo.height_bits(ratio)
+        budget >= 0 || return false
+        product *= ratio^Int(power)
+    end
+    isone(product) || return false
+    return isempty(arctangents) || euler_exact_zero_arctangents(arctangents, parent(u), budget)
+end
+
+function quadratic_euler_input_ball(field, x)
+    if x === Base.MathConstants.golden
+        return (one(field) + sqrt(field(5))) / 2
+    elseif x === π
+        return Nemo.const_pi(field)
+    elseif x === ℯ
+        return Nemo.const_e(field)
+    elseif x === Base.MathConstants.catalan
+        return Nemo.const_catalan(field)
+    elseif x === Base.MathConstants.eulergamma
+        return Nemo.const_euler(field)
+    elseif x isa AbstractIrrational
+        throw(
+            AlgorithmFailedError(
+                "Could not certify quadratic Euler evaluation at the requested precision",
+            ),
+        )
+    end
+    return field(x)
+end
+
+function (p::QuadraticEulerBranch)(x::Real)
+    isfinite(x) || return BigFloat(NaN)
+    centered = p isa QuadraticEulerPrimitive && is_centered(p)
+    centered && x == p.center && return zero(BigFloat)
+    linear = iszero(p.reference)
+    bits = precision(BigFloat)
+    work_bits = bits + 32
+    limit = bits + 16384
+    while true
+        field = Nemo.ArbField(work_bits)
+        reference = field(p.reference)
+        shifted = quadratic_euler_input_ball(field, x) - field(p.center)
+        if linear
+            u = shifted
+            delta = shifted
+        else
+            square = shifted^2
+            root = sqrt(square + reference^2; check = false)
+            u = x < p.center ? reference^2 / (root - shifted) : root + shifted
+            delta = abs(shifted) < reference ? shifted + square / (root + reference) : u - reference
+        end
+        if centered && p.slope.order > 0 && (linear || Nemo.overlaps(u, reference))
+            value = euler_near_vertex(p.slope, u, reference, delta)
+            isfinite(value) && Nemo.accuracy_bits(value) >= bits + 8 && return BigFloat(value)
+        end
+        value = evaluate_euler(p, u, reference, delta)
+        if isfinite(value) && (iszero(value) || Nemo.accuracy_bits(value) >= bits + 8)
+            return BigFloat(value)
+        end
+        if work_bits == limit
+            # Exact arithmetic can recognize zeros whose enclosures never reach relative accuracy.
+            if x isa Union{Integer, Rational} || (x isa AbstractFloat && (iszero(x) || abs(exponent(x)) <= limit))
+                algebraic = algebraic_closure(Nemo.QQ)
+                s = algebraic(Rational{BigInt}(x) - p.center)
+                h = algebraic(p.reference)
+                parameter = linear ? s : s + sqrt(s^2 + h^2)
+                euler_exact_zero(p, parameter, h, limit) && return BigFloat(0)
+            end
+            throw(AlgorithmFailedError("Could not certify quadratic Euler evaluation at the requested precision"))
+        end
+        work_bits = min(2work_bits, limit)
+    end
+    return
+end
+
+function (p::SplitQuadraticEuler)(x::Real)
+    isfinite(x) || return BigFloat(NaN)
+    return (x < p.center ? p.left : p.right)(x)
+end
+
+euler_derivative(p::QuadraticEulerPrimitive) = p.slope
+function euler_derivative(p::QuadraticEulerSlope)
+    return QuadraticEulerSlope(derivative(p.ratio) / p.jacobian, p.jacobian, p.center, p.reference)
+end
+
+Symbolics.@register_derivative (p::QuadraticEulerPrimitive)(args...) i begin
+    return SymbolicUtils.term(euler_derivative(p), args...; type = Real, shape = SymbolicUtils.shape(first(args)))
+end
+
+Symbolics.@register_derivative (p::QuadraticEulerSlope)(args...) i begin
+    return SymbolicUtils.term(euler_derivative(p), args...; type = Real, shape = SymbolicUtils.shape(first(args)))
+end
+
+Symbolics.@register_derivative (p::SplitQuadraticEuler)(args...) i begin
+    return SymbolicUtils.term(
+        SplitQuadraticEuler(euler_derivative(p.left), euler_derivative(p.right), p.center),
+        args...; type = Real, shape = SymbolicUtils.shape(first(args))
+    )
 end
 
 # Poles of the rational function in u whose terms cannot be evaluated accurately: a real pole in
@@ -1412,7 +2213,7 @@ end
 # keeps 128 bits. The rational part of the primitive has a numerator in powers of u, which near a
 # nonreal pole r of multiplicity m cancels by up to (2|r|/|Im r|)^(m - 1). The residues at poles
 # r, s of multiplicities m, n cancel by up to (max(|r|, |s|, sqrt(d))/|r - s|)^(m + n - 1).
-function has_unstable_pole(rational, in_range, d = nothing)
+function has_unstable_pole(rational, in_range, d = nothing; match_at_zero = false)
     q = denominator(rational)
     poles = distinct_euler_roots(q)
     any(r -> isreal(r) && in_range(real(r)), poles) && return true
@@ -1421,14 +2222,14 @@ function has_unstable_pole(rational, in_range, d = nothing)
     # Differences of algebraic numbers are expensive to form exactly, so the limits are proved
     # from enclosures; a comparison still undecided at the last precision declines.
     proved(has_residue) =
-        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits), (128, 512, 2048))
+        any(bits -> poles_within_limits(poles, multiplicities, has_residue, d, bits; match_at_zero), (128, 512, 2048))
     proved(trues(length(poles))) && return false
     # Hermite reduction leaves exactly the poles with a nonzero residue.
     _, h = HermiteReduce(numerator(rational), q)
     return !proved([iszero(denominator(h)(r)) for r in poles])
 end
 
-function poles_within_limits(poles, multiplicities, has_residue, d, bits)
+function poles_within_limits(poles, multiplicities, has_residue, d, bits; match_at_zero)
     RR, CC = Nemo.ArbField(bits), Nemo.AcbField(bits)
     enclosures = [CC(r) for r in poles]
     modulus2(z) = real(z)^2 + imag(z)^2
@@ -1440,7 +2241,12 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
         if d !== nothing && !iszero(r)
             half_width2 <= 2^20 * m && m <= 2^20 * half_width2 || return false
         end
-        isreal(r) || (cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1))
+        if !isreal(r)
+            cancellation2 *= (4m / imag(z)^2)^(multiplicities[i] - 1)
+        end
+        if match_at_zero && multiplicities[i] > 1
+            cancellation2 *= max(one(RR), inv(m))^(multiplicities[i] - 1)
+        end
         for j in (i + 1):length(poles)
             size2 = max(m, modulus2(enclosures[j]))
             gap2 = modulus2(z - enclosures[j])
@@ -1453,6 +2259,89 @@ function poles_within_limits(poles, multiplicities, has_residue, d, bits)
         end
     end
     return cancellation2 <= RR(big(2)^256)
+end
+
+function integrate_square_radicand(integrand, u, x, center, scale; max_residue_degree)
+    left = integrand(center + u, -scale * u)
+    right = integrand(center + u, scale * u)
+    (left === nothing || right === nothing) && return nothing
+    has_unstable_pole(left, <=(0); match_at_zero = true) && return nothing
+    has_unstable_pole(right, >=(0); match_at_zero = true) && return nothing
+    value_at_zero(f) = constant_coefficient(numerator(f)) / constant_coefficient(denominator(f))
+    value_at_zero(left) == value_at_zero(right) || return nothing
+    reference = zero(Rational{BigInt})
+    lprimitive = quadratic_euler_primitive(left, center, reference, one(left); max_residue_degree)
+    rprimitive = quadratic_euler_primitive(right, center, reference, one(right); max_residue_degree)
+    primitive = SplitQuadraticEuler(lprimitive, rprimitive, center)
+    return SymbolicUtils.term(primitive, x; type = Real, shape = SymbolicUtils.shape(x))
+end
+
+function quadratic_radical_scope(f, x)
+    found = find_radicals(f, x)
+    found === nothing && return nothing
+    f, radicals = found
+    for (_, exponent) in values(radicals)
+        denominator(exponent) == 2 || return nothing
+        -typemax(Int) <= numerator(exponent) <= typemax(Int) || return nothing
+    end
+    _, z = polynomial_ring(Nemo.QQ, :z)
+    any(((base, _),) -> isempty(Symbolics.get_variables(base)), values(radicals)) && return nothing
+    radicand, _ = first(values(radicals))
+    quadratic = transform_symtree_to_mpoly(radicand, [x], [z]) // one(z)
+    isone(denominator(quadratic)) && degree(numerator(quadratic)) == 2 || return nothing
+    for (base, _) in values(radicals)
+        isequal(base, radicand) || transform_symtree_to_mpoly(base, [x], [z]) == quadratic || return nothing
+    end
+    c, b, a = Rational{BigInt}.(coefficients(numerator(quadratic)))
+    center = -b / (2a)
+    vertex = c + b * center / 2
+    return (; f, radicals, a, center, vertex)
+end
+
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+    scope = quadratic_radical_scope(f, x)
+    scope === nothing && return nothing
+    (; f, radicals, a, center, vertex) = scope
+    # Radicands with two distinct real zeros or without a real domain are not supported.
+    a > 0 && vertex >= 0 || return nothing
+
+    y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
+    replacements = Dict{typeof(x), typeof(x)}()
+    for (radical, (_, exponent)) in radicals
+        replacements[radical] = y^Int(numerator(exponent))
+    end
+    rational_expression = substitute(f, replacements; fold = Val(true))
+
+    # The primitive is accurate next to the center when x - center is exact there, or when
+    # rounding the center stays far below the vertex half-width.
+    binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
+    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
+
+    algebraic = algebraic_closure(Nemo.QQ)
+    scale = rationalize_if_possible(sqrt(algebraic(a)))
+    field = scale isa QQBarFieldElem ? algebraic : Nemo.QQ
+    _, u = polynomial_ring(field, :u)
+    _, xy = polynomial_ring(field, [:x, :y])
+    expression = transform_symtree_to_mpoly(unwrap_const(rational_expression), [x, y], xy) // one(first(xy))
+    function integrand(xparam, yparam)
+        den = denominator(expression)(xparam, yparam)
+        iszero(den) && return nothing
+        return numerator(expression)(xparam, yparam) // den
+    end
+    iszero(vertex) && return integrate_square_radicand(integrand, u, x, center, scale; max_residue_degree)
+
+    # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
+    # u*(root/scale - shifted) = d.
+    d = vertex / a
+    xparam = center + (1 // 2) * (u - d // u)
+    yparam = (scale * (1 // 2)) * (u + d // u)
+    jacobian = (1 // 2) * (1 + d // u^2)
+    rational = integrand(xparam, yparam)
+    rational === nothing && return nothing
+    rational *= jacobian
+    has_unstable_pole(rational, >(0), d) && return nothing
+    half_width = rationalize_if_possible(sqrt(algebraic(d)))
+    return euler_primitive(rational, x, center, half_width, jacobian; max_residue_degree)
 end
 
 const _RISCH_SCALAR_CONSTANT_OPS = (
@@ -1542,18 +2431,89 @@ function _is_risch_symbolic_constant(f, x)
     return _risch_x_independent_check(f, x, IdDict{Any, Bool}()) === true
 end
 
+function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}, matched) where {T}
+    iscall(node) || return node
+    node === x && return coordinate
+    cached = get(cache, node, nothing)
+    cached !== nothing && return cached
+    if same_risch_atom(node, x, matched)
+        return cache[node] = coordinate
+    end
+    if !SymbolicUtils.default_substitute_filter(node)
+        return cache[node] = node
+    end
+    args = @inline arguments(node)
+    replaced = nothing
+    for i in eachindex(args)
+        arg = args[i]
+        new_arg = replace_risch_coordinate(arg, x, coordinate, cache, matched)
+        if new_arg !== arg
+            if replaced === nothing
+                replaced = copy(args)
+            end
+            replaced[i] = new_arg
+        end
+    end
+    result = if replaced === nothing
+        node
+    else
+        op, meta = operation(node), metadata(node)
+        if SymbolicUtils.isterm(node)
+            # Keep held arithmetic intact until the exact-coefficient pass.
+            SymbolicUtils.Term{SymbolicUtils.SymReal}(
+                op, replaced; type = SymbolicUtils.symtype(node), shape = SymbolicUtils.shape(node), metadata = meta
+            )
+        else
+            maketerm(T, op, replaced, meta)
+        end
+    end
+    return cache[node] = result
+end
+
 function integrate_risch(
         f::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, x::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; useQQBar::Bool = false,
         catchNotImplementedError::Bool = true, catchAlgorithmFailedError::Bool = true,
-        max_radical_residue_degree::Integer = 4
+        max_radical_residue_degree::Integer = 4, non_symbol_coordinate::Bool = false
     )
     c = _risch_numeric_constant(f)
     c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
-    _is_risch_symbolic_constant(f, x) && return f * x
+    !non_symbol_coordinate && _is_risch_symbolic_constant(f, x) && return f * x
     return try
-        # Collapse can combine coefficients when it rebuilds arithmetic.
-        exact_f = SymbolicUtils.Rewriters.Postwalk(exact_float_coefficient; maketerm = preserve_fractional_power_term)(f)
-        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; maketerm = preserve_fractional_power_term)(exact_f)
+        if !SymbolicUtils.issym(x)
+            matched = IdDict{Tuple{Any, Any, Bool}, Nothing}()
+            is_risch_variable(x) && !has_distinct_risch_atom(f, x, IdDict{Any, Nothing}(), matched) ||
+                throw(NotImplementedError("unsupported integration variable or distinct callback atom: $x"))
+            coordinate = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:coordinate); type = Real)
+            scalar = replace_risch_coordinate(f, x, coordinate, IdDict{typeof(f), typeof(f)}(), matched)
+            result = integrate_risch(
+                scalar, coordinate; useQQBar, max_radical_residue_degree, non_symbol_coordinate = true,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+            # Keep explicitly shaped algebraic residues intact.
+            filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
+            return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
+        end
+        filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
+        options = (; filter, maketerm = preserve_fractional_power_term)
+        has_constant_power = Ref(false)
+        exact_f = SymbolicUtils.Rewriters.Postwalk(; options...) do node
+            has_constant_power[] |= constant_rational_power(node) !== nothing
+            return exact_float_coefficient(node)
+        end(f)
+        if has_constant_power[]
+            return integrate_risch(
+                SymbolicUtils.Rewriters.Postwalk(constant_rational_power; options...)(f), x;
+                useQQBar, max_radical_residue_degree, non_symbol_coordinate,
+                catchNotImplementedError = false, catchAlgorithmFailedError = false
+            )
+        end
+        rewrite = if non_symbol_coordinate
+            collapse_log_exp
+        else
+            callback_cache = IdDict{typeof(f), typeof(f)}()
+            node -> collapse_scalar_log_exp(node, callback_cache)
+        end
+        collapsed = SymbolicUtils.Rewriters.Postwalk(rewrite; options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
@@ -1561,6 +2521,10 @@ function integrate_risch(
             analyze_expr(collapsed, x; merged_tangents)
         catch e
             e isa NotImplementedError || rethrow()
+            if !non_symbol_coordinate
+                params = supported_parameters(f, x)
+                isempty(params) || return integrate_parameterized(f, x, params)
+            end
             rewritten = !isequal(collapsed, exact_f)
             fallback = rewritten ? collapsed : f
             result = integrate_linear_radicals(fallback, x; max_residue_degree = max_radical_residue_degree)
@@ -1568,15 +2532,24 @@ function integrate_risch(
                 # Use the original expression if back-substitution could
                 # distribute a rewritten fractional power.
                 factor_input = rewritten && contains_fractional_power(fallback) ? f : fallback
-                if iscall(factor_input) && operation(factor_input) in (*, /)
-                    result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                if iscall(factor_input)
+                    op = operation(factor_input)
+                    if op === (*) || op === (/)
+                        result = integrate_factor_substitution(factor_input, x; max_residue_degree = max_radical_residue_degree)
+                    end
                 end
             end
-            if result === nothing
+            if result === nothing && (!non_symbol_coordinate || (iscall(fallback) && operation(fallback) === cos))
                 result = integrate_full_linear_radicals(fallback, x; useQQBar)
             end
             if result === nothing
                 result = integrate_transcendental_linear_radicals(f, x; useQQBar)
+            end
+            if result === nothing && !non_symbol_coordinate
+                result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            end
+            if result === nothing
+                result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
             end
             result === nothing && rethrow()
             return result
@@ -1629,7 +2602,7 @@ function integrate_risch(
                     f, x; useQQBar = true,
                     catchNotImplementedError = catchNotImplementedError,
                     catchAlgorithmFailedError = catchAlgorithmFailedError,
-                    max_radical_residue_degree = max_radical_residue_degree
+                    max_radical_residue_degree = max_radical_residue_degree, non_symbol_coordinate
                 )
             end
             rethrow(e)

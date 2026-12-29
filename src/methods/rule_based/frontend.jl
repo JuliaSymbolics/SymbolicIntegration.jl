@@ -287,22 +287,22 @@ function repeated_prewalk(expr; visited::Set = Set())
         end
     end
 
-    expr = maketerm(
-        typeof(expr),
-        operation(expr),
-        map(arg -> repeated_prewalk(arg; visited = copy(visited)), arguments(expr)),
-        metadata(expr)
-    )
-
-    return expr
+    args = arguments(expr)
+    rewritten_args = map(arg -> repeated_prewalk(arg; visited = copy(visited)), args)
+    # Rebuilding unchanged non-arithmetic calls can discard their explicit
+    # shape, while arithmetic operators still rebuild so held expressions simplify.
+    unchanged = all(arg === rewritten for (arg, rewritten) in zip(args, rewritten_args))
+    unchanged && !(operation(expr) in (+, -, *, /, ^)) && return expr
+    return maketerm(typeof(expr), operation(expr), rewritten_args, metadata(expr))
 end
 
 function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     global VERBOSE
     VERBOSE = verbose
-    result = repeated_prewalk(∫(integrand, int_var))
-    if _contains_real_atanh(integrand) && _real_branch_unsafe(result)
-        return ∫(integrand, int_var)
+    folded = fold_zero_constants(integrand)
+    result = repeated_prewalk(∫(folded, int_var))
+    if _contains_real_atanh(folded) && _real_branch_unsafe(result)
+        return ∫(folded, int_var)
     end
     return result
 end

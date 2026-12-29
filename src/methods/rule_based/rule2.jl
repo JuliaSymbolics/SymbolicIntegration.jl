@@ -26,8 +26,8 @@ expression and the rule, without working about dictionaries.
 - rule3 is the wrapper for check_expr_r used in the integrate function, that
 already assumes the match ~x => your_integration_var, because all integration
 rules are written with the slot ~x as integration var
-- rewrite is the function that if successful match rewrites the rhs. pretty
-simple
+- compiled_rule_rhs turns the rhs into a callable after the first successful
+match and caches it for subsequent bindings.
 """
 
 # TODO rule condition inside the process? leads to faster cycling trough all the rules?
@@ -321,7 +321,29 @@ function check_expr_r(
     elseif !neim_pass && !matches_rule_operation(operation(data), rule.args[1])
         return FAIL_DICT::MatchDict
     end
-    (length(arg_data) != length(arg_rule)) && return FAIL_DICT::MatchDict # :):):)
+    if neim_pass && length(arg_data) > length(arg_rule) && length(arg_rule) == 2
+        s1 = _is_bare_slot(arg_rule[1])
+        s2 = _is_bare_slot(arg_rule[2])
+        if s1 != s2
+            slot_rule, other_rule = s1 ? (arg_rule[1], arg_rule[2]) : (arg_rule[2], arg_rule[1])
+            return _match_quotient_as_product(
+                arguments(data)[1], arguments(data)[2], slot_rule, other_rule, matches;
+                tried = tried, real_atanh_alias = real_atanh_alias
+            )
+        end
+    end
+    if (rule.args[1] === :* || rule.args[1] === :+) && length(arg_data) > length(arg_rule)
+        # Bind the whole constant of a product such as -sqrt(2)*x or a sum such as 2 - sqrt(2) + x^2.
+        constants = SymsType[]
+        others = SymsType[]
+        for arg in arg_data
+            push!(is_constant(arg) ? constants : others, arg)
+        end
+        length(others) + 1 == length(arg_rule) || return FAIL_DICT
+        pushfirst!(others, reduce(operation(data) === (+) ? (+) : (*), constants))
+        arg_data = others
+    end
+    length(arg_data) == length(arg_rule) || return FAIL_DICT
 
     # ((7))
     if (rule.args[1] === :+) || (rule.args[1] === :*)
@@ -351,6 +373,109 @@ function _reciprocal(f)
     c = SymbolicUtils.unwrap_const(f)
     c isa Integer && return SymbolicUtils.Const{SymbolicUtils.SymReal}(1 // c)
     return f^-1
+end
+
+"""
+Return `true` when `r` is a single-argument pattern slot `~name` (or `~name::pred`),
+excluding segment slots (`~~name`) and default slots (`~!name`).
+"""
+function _is_bare_slot(r)
+    return isa(r, Expr) && r.head === :call && r.args[1] === :~ &&
+        !(isa(r.args[2], Expr) && r.args[2].head === :call && (r.args[2].args[1] === :~ || r.args[2].args[1] === :!))
+end
+
+"""
+Multiply all elements of `factors` except the one at index `skip`, returning `nothing`
+when no factors remain.
+"""
+function _product_excluding(factors, skip::Int)
+    acc = nothing
+    for i in eachindex(factors)
+        i == skip && continue
+        acc = acc === nothing ? factors[i] : acc * factors[i]
+    end
+    return acc
+end
+
+"""
+Form the symbolic quotient `num / den`, treating `nothing` as multiplicative identity `1`
+and avoiding `Int / Int` float conversion.
+"""
+function _symbolic_quotient(num, den)::SymsType
+    if den === nothing
+        return num === nothing ? SymbolicUtils.Const{SymbolicUtils.SymReal}(1) : num
+    elseif num === nothing
+        return _reciprocal(den)
+    end
+    num_c = SymbolicUtils.unwrap_const(num)
+    den_c = SymbolicUtils.unwrap_const(den)
+    if num_c isa Union{Integer, Rational} && den_c isa Union{Integer, Rational}
+        return SymbolicUtils.Const{SymbolicUtils.SymReal}(num_c ⨸ den_c)
+    end
+    q = num / den
+    return q isa SymsType ? q : SymbolicUtils.Const{SymbolicUtils.SymReal}(q)
+end
+
+"""
+Match a symbolic quotient `n / d` against a binary product pattern `slot_rule * other_rule`
+by assigning `other_rule` to one numerator factor or reciprocal denominator factor and
+binding the remaining quotient to `slot_rule`. When `:x` is bound in `matches`, the
+remaining quotient must be free of that integration variable; when that variable is real-typed
+(`symtype(x) <: Real`), remainders whose `symtype` is not `<: Real` are declined so downstream
+real-typed rules do not receive abstract `Number` or complex coefficients.
+"""
+function _match_quotient_as_product(
+        n::SymsType, d::SymsType, slot_rule::Expr, other_rule, matches::MatchDict;
+        tried = nothing, real_atanh_alias::Bool = false
+    )::MatchDict
+    has_x = haskey(matches, :x)
+    x_var = has_x ? matches[:x] : nothing
+    n_factors = if iscall(n) && operation(n) === *
+        arguments(n)
+    elseif symbolic_isone(n)
+        SymsType[]
+    else
+        SymsType[n]
+    end
+    d_factors = if iscall(d) && operation(d) === *
+        arguments(d)
+    else
+        SymsType[d]
+    end
+
+    if !(has_x && contains_var(d, x_var))
+        for i in eachindex(n_factors)
+            m1 = check_expr_r(n_factors[i], other_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+            m1 === FAIL_DICT && continue
+            rem = _symbolic_quotient(_product_excluding(n_factors, i), d)
+            has_x && contains_var(rem, x_var) && continue
+            has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
+            m2 = end_of_tree(slot_rule.args[2], rem, m1)
+            m2 === FAIL_DICT && continue
+            already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+            !already && return m2::MatchDict
+        end
+    end
+
+    for i in eachindex(d_factors)
+        f = d_factors[i]
+        inv_f = if iscall(f) && (operation(f) === ^) && !(SymbolicUtils.unwrap_const(arguments(f)[1]) isa Integer)
+            arguments(f)[1]^(-arguments(f)[2])
+        else
+            _reciprocal(f)
+        end
+        m1 = check_expr_r(inv_f, other_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+        m1 === FAIL_DICT && continue
+        rem = _symbolic_quotient(symbolic_isone(n) ? nothing : n, _product_excluding(d_factors, i))
+        has_x && contains_var(rem, x_var) && continue
+        has_x && SymbolicUtils.symtype(x_var) <: Real && !(SymbolicUtils.symtype(rem) <: Real) && continue
+        m2 = end_of_tree(slot_rule.args[2], rem, m1)
+        m2 === FAIL_DICT && continue
+        already = tried !== nothing && any(m -> match_isequal(m2, m), tried)
+        !already && return m2::MatchDict
+    end
+
+    return FAIL_DICT::MatchDict
 end
 
 """
@@ -439,39 +564,15 @@ function check_expr_r(
     return FAIL_DICT::MatchDict
 end
 
-"""
-recursively traverse the rhs, and if it finds a expression like:
-Expr
-  head: Symbol call
-  args: Array{Any}((2,))
-    1: Symbol ~
-    2: Symbol m
-substitute it with the value found in matches dictionary.
-"""
-function rewrite(matches::MatchDict, rhs::Expr)
-    #    printdb(6, "called rewrite with rhs $rhs")
-    # if a expression of a slot, change it with the matches
-    if rhs.head == :call && rhs.args[1] == :(~)
-        var_name = rhs.args[2]
-        if haskey(matches, var_name)
-            return SymbolicUtils.unwrap_const(matches[var_name])
-        else
-            error("No match found for variable $(var_name)") #it should never happen
-        end
-    end
-    # otherwise call recursively on arguments and then reconstruct expression
-    args = [rewrite(matches, a) for a in rhs.args]
-    return Expr(rhs.head, args...)::Expr
+const RULE_RHS_CACHE = IdDict{Expr, Function}()
+const REAL_ATANH_RULE_RHS_CACHE = IdDict{Expr, Function}()
+const RULE_RHS_LOCK = ReentrantLock()
+
+function rule_rhs_slot(matches::MatchDict, slot)
+    haskey(matches, slot) || error("No match found for variable $(slot)")
+    return SymbolicUtils.unwrap_const(matches[slot])
 end
 
-# called every time in the rhs::Expr there is a symbol like
-# - custom function names (contains_var, ...)
-# - normal functions names (+, ^, ...)
-# - nothing
-function rewrite(matches::MatchDict, rhs::Symbol)
-    rhs === :atanh && haskey(matches, :_real_atanh) && return :real_atanh
-    return rhs::Symbol
-end
 # Operations that are not real-valued on every real interval where
 # `real_atanh` is finite. A primitive built through the `real_atanh` alias
 # that contains one of them, whether from the rule itself or from a
@@ -482,16 +583,54 @@ _real_branch_unsafe(expr) = any(op -> contains_op(op, expr), _REAL_BRANCH_UNSAFE
 
 _contains_real_atanh(expr) = contains_op(real_atanh, expr)
 
-# called each time in the rhs there is a real (like +1 or -2)
-rewrite(matches::MatchDict, rhs::Real) = rhs::Real
-# string, like in int_and_subst calls
-rewrite(matches::MatchDict, rhs::String) = rhs::String
-# LineNumberNode, ignoring it
-rewrite(matches::MatchDict, rhs::LineNumberNode) = nothing::Nothing
-# Symbolics.derivative, or other stuff with .
-rewrite(matches::MatchDict, rhs::QuoteNode) = rhs::QuoteNode
-# rewrite(matches::MatchDict, rhs) = rhs <--- NOT PRESENT ON PURPOSE,
-# i want to know each type exactly
+function lower_rule_rhs(rhs::Expr, matches::Symbol, slots, body::Expr; use_real_atanh::Bool = false)
+    if rhs.head === :call && rhs.args[1] === :~
+        slot = rhs.args[2]
+        return get!(slots, slot) do
+            name = gensym(slot)
+            push!(body.args, :($name = rule_rhs_slot($matches, $(QuoteNode(slot)))))
+            name
+        end
+    end
+    lowered = Expr(rhs.head)
+    append!(
+        lowered.args,
+        lower_rule_rhs(arg, matches, slots, body; use_real_atanh = use_real_atanh) for arg in rhs.args
+    )
+    if rhs.head === :call && rhs.args[1] === :sqrt
+        lowered.args[1] = :rubi_sqrt
+    end
+    return lowered
+end
+
+function lower_rule_rhs(rhs::Symbol, matches, slots, body; use_real_atanh::Bool = false)
+    return use_real_atanh && rhs === :atanh ? :real_atanh : rhs
+end
+lower_rule_rhs(rhs::Union{QuoteNode, Real, String}, matches, slots, body; use_real_atanh::Bool = false) = rhs
+lower_rule_rhs(::LineNumberNode, matches, slots, body; use_real_atanh::Bool = false) = nothing
+
+function compiled_rule_rhs(rhs::Expr; use_real_atanh::Bool = false)
+    cache = use_real_atanh ? REAL_ATANH_RULE_RHS_CACHE : RULE_RHS_CACHE
+    return lock(RULE_RHS_LOCK) do
+        get!(cache, rhs) do
+            matches = gensym(:matches)
+            body = Expr(:block)
+            # Resolve every slot before evaluating the rule, including untaken branches.
+            lowered = lower_rule_rhs(
+                rhs, matches, Dict{Symbol, Symbol}(), body; use_real_atanh = use_real_atanh
+            )
+            push!(body.args, lowered)
+            eval(:(($matches::MatchDict) -> $body))
+        end
+    end
+end
+
+function clear_rule_rhs_cache!()
+    return lock(RULE_RHS_LOCK) do
+        empty!(RULE_RHS_CACHE)
+        empty!(REAL_ATANH_RULE_RHS_CACHE)
+    end
+end
 
 """
 rule2 is a way to do pattern matching alternative to SymbolicUtils.jl
@@ -512,10 +651,9 @@ function rule2(
     m === FAIL_DICT && return nothing::Nothing
     #    printdb(1,"Rule matched successfully")
     # rule.second==:(~~) && return m # useful for debug
-    r = rewrite(m, rule.second)
-    #    printdb(2,"About to return eval of $r")
-    result = eval(r)
-    if haskey(m, :_real_atanh) && result isa SymsType && _real_branch_unsafe(result)
+    use_real_atanh = haskey(m, :_real_atanh)
+    result = Base.invokelatest(compiled_rule_rhs(rule.second; use_real_atanh = use_real_atanh), m)
+    if use_real_atanh && result isa SymsType && _real_branch_unsafe(result)
         return nothing::Nothing
     end
     return result
@@ -553,11 +691,10 @@ function rule3(
         push!(tried_bindings, m)
         #    printdb(1,"Rule matched successfully")
         # rule.second==:(~~) && return m # useful for debug
-        r = rewrite(m, rule.second)
-        #    printdb(2,"About to return eval of $r")
-        result = eval(r)
+        use_real_atanh = haskey(m, :_real_atanh)
+        result = Base.invokelatest(compiled_rule_rhs(rule.second; use_real_atanh = use_real_atanh), m)
         result === nothing && continue
-        if haskey(m, :_real_atanh) && result isa SymsType && _real_branch_unsafe(result)
+        if use_real_atanh && result isa SymsType && _real_branch_unsafe(result)
             continue
         end
         return result
