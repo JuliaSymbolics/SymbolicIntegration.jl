@@ -35,7 +35,7 @@ module SymbolicIntegration
     using Nemo: Nemo, FieldElem, FieldElement, FracElem, FracField, MPolyRingElem,
         PolyRing, PolyRingElem, QQBarField, QQBarFieldElem, QQFieldElem, RingElem,
         RingElement, algebraic_closure, base_ring, coeff, coefficients, conjugates,
-        constant_coefficient, content, data, degree, derivative, det, divexact,
+        constant_coefficient, content, data, degree, derivative, divexact,
         factor, fraction_field, gen, gens, hnf, integral, is_rational,
         leading_coefficient, map_coefficients, minpoly, modulus, nullspace, nvars,
         polynomial, polynomial_ring, pseudodivrem, residue_field, resultant, roots,
