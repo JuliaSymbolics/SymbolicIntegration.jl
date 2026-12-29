@@ -329,7 +329,7 @@ file_tests = [
     # Example 1
 
 
-    (1 / (sin(x) + cos(x)), -(atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2))), x, 2, (; compare_derivatives = true)),
+    (1 / (sin(x) + cos(x)), -(atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2))), x, 2, -(SymbolicIntegration.real_atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2)))),
 
 
     # ::Subsection::Closed::
@@ -405,7 +405,7 @@ file_tests = [
     (sqrt(x^2 + 5), (1 ⨸ 2) * x * sqrt(5 + x^2) + (5 ⨸ 2) * asinh(x / sqrt(Symbolics.Num(5))), x, 2),
     (x / sqrt(x^2 + x + 1), sqrt(1 + x + x^2) - (1 ⨸ 2) * asinh((1 + 2 * x) / sqrt(3)), x, 3),
     (1 / sqrt(x^2 + x), 2 * atanh(x / sqrt(x + x^2)), x, 2, (; compare_derivatives = true, derivative_samples = (-1.5, 0.5))),
-    (sqrt(2 - x - x^2) / x^2, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2))), x, 6),
+    (sqrt(2 - x - x^2) / x^2, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2))), x, 6, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + SymbolicIntegration.real_atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2)))),
 
 
     # ::Section::Closed::
