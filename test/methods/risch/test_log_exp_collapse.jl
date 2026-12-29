@@ -37,6 +37,19 @@ import SymbolicUtils
     end
 end
 
+@testset "[Risch] Timofeev 569 exp(log(cos(x))) rewrite" begin
+    @variables x
+    # `log(cos(x))` is real only where `cos(x) > 0`.
+    f = (exp(log(cos(x))) + exp(-log(cos(x)))) * tan(x)
+    F = integrate(f, x, RischMethod(catch_errors = false))
+    @test !SymbolicIntegration.contains_int(Symbolics.unwrap(F))
+    integrand = build_function(f, x; expression = Val(false))
+    slope = build_function(Symbolics.derivative(F, x), x; expression = Val(false))
+    for p in (-1.13, -0.67, -0.31, 0.31, 0.67, 1.13)
+        @test isapprox(slope(p), integrand(p); rtol = 1.0e-10, atol = 1.0e-12)
+    end
+end
+
 @testset "[Risch] branch-preserving log/exp collapse" begin
     @variables x
     for coefficient in (4, 4.0, 2)
