@@ -255,35 +255,6 @@ function Base.gcdx(a::T, b::T, c::T) where {T <: RingElem}
     return s, t
 end
 
-function PartialFraction(a::T, d::Vector{T}) where {T <: RingElem}
-    # See Bronstein's book, Section 1.3, p. 15
-    n = length(d)
-    if n == 1
-        q, r = divrem(a, d[1])
-        return q, [r]
-    end
-    prod_d2n = prod(d[2:n])
-    a0, r = divrem(a, d[1] * prod_d2n)
-    a1, t = gcdx(prod_d2n, d[1], r)
-    b0, a2n = PartialFraction(t, d[2:n])
-    return a0 + b0, vcat(a1, a2n)
-end
-
-function PartialFraction(a::T, d::Vector{T}, e::Vector{Int}) where {T <: RingElem}
-    # See Bronstein's book, Section 1.3, p. 17
-    n = length(d)
-    a0, aa = PartialFraction(a, [d[i]^e[i] for i in 1:n])
-    A = [zero_array(parent(a), e[i]) for i in 1:n]
-    for i in 1:n
-        for j in e[i]:-1:1
-            q, A[i][j] = divrem(aa[i], d[i])
-            aa[i] = q
-        end
-        a0 += aa[i]
-    end
-    return a0, A
-end
-
 function SubResultant(A::PolyRingElem{T}, B::PolyRingElem{T}) where {T <: RingElement}
     # See Bronstein's book, Section 1.5, p. 24
     degree(A) >= degree(B) || error("degree(A) must be >= degree(B)")

@@ -90,6 +90,7 @@ function reload_rules(path; verbose = true)
     # Use Base.invokelatest to handle world age issues in Julia 1.12+
     local_file_rules = Base.invokelatest(() -> file_rules)
 
+    clear_rule_rhs_cache!()
     for r in local_file_rules
         idx = findfirst(i -> identifier_ge(i, r[1]), IDENTIFIERS)
 
@@ -153,6 +154,7 @@ function reload_rules(; verbose = true)
     global RULES
     global IDENTIFIERS
 
+    clear_rule_rhs_cache!()
     empty!(RULES)
     empty!(IDENTIFIERS)
 
