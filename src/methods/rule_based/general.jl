@@ -1061,7 +1061,10 @@ the constant `±im * π / 2`.
 """
 real_atanh(z::Real) = -1 <= z <= 1 ? atanh(z) : atanh(inv(z))
 real_atanh(z::Number) = atanh(z)
-@register_symbolic real_atanh(z)
+@register_symbolic real_atanh(z::Number)::Number false
+SymbolicUtils.promote_symtype(::typeof(real_atanh), ::Type{T}) where {T} =
+    T <: Real ? Real : Number
+real_atanh(z::Num) = wrap_scalar_result(real_atanh(Symbolics.unwrap(z)))
 @register_derivative real_atanh(z) 1 1 / (1 - z^2)
 
 """
@@ -1074,7 +1077,10 @@ derivative is `1 / z` on every interval and off the real axis.
 """
 branch_log(z::Real) = log(abs(z))
 branch_log(z::Number) = log(z)
-@register_symbolic branch_log(z)
+@register_symbolic branch_log(z::Number)::Number false
+SymbolicUtils.promote_symtype(::typeof(branch_log), ::Type{T}) where {T} =
+    T <: Real ? Real : Number
+branch_log(z::Num) = wrap_scalar_result(branch_log(Symbolics.unwrap(z)))
 @register_derivative branch_log(z) 1 1 / z
 
 # Antiderivative of `a + b * real_atanh(c * x^n)` for `n` equal to `1` or `-1`,
@@ -1093,11 +1099,16 @@ end
 # affect an unrelated operation that happens to share a name such as
 # `branch_log`.
 symbolicintegration_c_real_atanh(z) = real_atanh(z)
-@register_symbolic symbolicintegration_c_real_atanh(z)
+@register_symbolic symbolicintegration_c_real_atanh(z::Number)::Number false
+SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_real_atanh), ::Type{T}) where {T} =
+    T <: Real ? Real : Number
 symbolicintegration_c_branch_log(z) = branch_log(z)
-@register_symbolic symbolicintegration_c_branch_log(z)
+@register_symbolic symbolicintegration_c_branch_log(z::Number)::Number false
+SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_branch_log), ::Type{T}) where {T} =
+    T <: Real ? Real : Number
 
 function _contains_c_lowered_op(expr)
+    expr = Symbolics.unwrap(expr)
     iscall(expr) || return false
     op = operation(expr)
     (op === real_atanh || op === branch_log) && return true
@@ -1105,6 +1116,7 @@ function _contains_c_lowered_op(expr)
 end
 
 function _c_lowering_substitute(expr)
+    expr = Symbolics.unwrap(expr)
     iscall(expr) || return expr
     op = operation(expr)
     args = map(_c_lowering_substitute, arguments(expr))
@@ -1113,55 +1125,105 @@ function _c_lowering_substitute(expr)
     return maketerm(typeof(expr), op, args, metadata(expr))
 end
 
-function _expand_c_placeholder(src::String, name::String, expand)
-    while true
-        r = findfirst(name, src)
-        r === nothing && return src
-        open = last(r) + 1
-        (open <= ncodeunits(src) && codeunit(src, open) == UInt8('(')) || return src
-        depth = 0
-        close = 0
-        for i in open:ncodeunits(src)
-            c = codeunit(src, i)
-            if c == UInt8('(')
-                depth += 1
-            elseif c == UInt8(')')
-                depth -= 1
-                if depth == 0
-                    close = i
-                    break
-                end
-            end
-        end
-        close == 0 && return src
-        arg = src[(open + 1):(close - 1)]
-        src = src[1:(first(r) - 1)] * expand(arg) * src[(close + 1):end]
+_ctarget_unwrap(e::Num) = Symbolics.value(e)
+_ctarget_unwrap(e) = e
+
+_ctarget_needs_lowering(ex) = any(e -> _contains_c_lowered_op(_ctarget_unwrap(e)), ex)
+
+_ctarget_lowered_array(ex) = map(e -> _c_lowering_substitute(_ctarget_unwrap(e)), ex)
+
+const _C_REAL_ATANH_HELPER = "static double symbolicintegration_c_real_atanh(double z) { return atanh(fabs(z) > 1.0 ? 1.0 / z : z); }\n"
+const _C_BRANCH_LOG_HELPER = "static double symbolicintegration_c_branch_log(double z) { return log(fabs(z)); }\n"
+
+function _inject_c_helpers(src::String)
+    helpers = IOBuffer()
+    occursin("symbolicintegration_c_real_atanh(", src) && print(helpers, _C_REAL_ATANH_HELPER)
+    occursin("symbolicintegration_c_branch_log(", src) && print(helpers, _C_BRANCH_LOG_HELPER)
+    position(helpers) == 0 && return src
+    text = String(take!(copy(helpers)))
+    include_line = "#include <math.h>"
+    r = findfirst(include_line, src)
+    r === nothing && return include_line * "\n" * text * src
+    return src[1:last(r)] * "\n" * text * src[(last(r) + 1):end]
+end
+
+_ctarget_finish_source(src::AbstractString) = _inject_c_helpers(String(src))
+_ctarget_finish_source(src) = src
+
+_ctarget_dlext() = Sys.iswindows() ? "dll" : Sys.isapple() ? "dylib" : "so"
+
+function _ctarget_compile_callable(target, lowered, args, kwargs)
+    kw = NamedTuple(kwargs)
+    libpath = string(get(kw, :libpath, tempname()))
+    fname = Symbol(get(kw, :fname, :diffeqf))
+    compiler = string(get(kw, :compiler, :gcc))
+    src = Symbolics._build_function(
+        target, lowered, args...;
+        merge(kw, (; expression = Val{true}, libpath = libpath))...
+    )
+    src = _inject_c_helpers(String(src))
+    lib = libpath * "." * _ctarget_dlext()
+    cmd = `$compiler -fPIC -O3 -xc -shared -o $lib -`
+    proc = open(cmd, "w")
+    print(proc, src)
+    close(proc)
+    wait(proc)
+    success(proc) ||
+        throw(ArgumentError("C compilation of the generated code failed."))
+    return (du, u, p, t) -> _ctarget_ccall(Val(fname), Val(libpath), du, u, p, t)
+end
+
+@generated function _ctarget_ccall(
+        ::Val{fname}, ::Val{libpath}, du, u, p, t
+    ) where {fname, libpath}
+    return quote
+        ccall(
+            ($fname, $libpath), Cvoid,
+            (Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cdouble}, Cdouble), du, u, p, t
+        )
     end
-    return
 end
 
 # Symbolics' C target emits a call named after each symbolic operation and
-# has no operation-specific lowering, so intercept only the arrays that
+# has no operation-specific lowering, so intercept only the expressions that
 # contain this package's two operations, identified by the actual function
-# objects. The lowered array has `BasicSymbolic` elements, which dispatch
-# to Symbolics' own `CTarget` method.
+# objects. The placeholder calls are kept as calls (their argument is
+# evaluated once by C) and the helper definitions above are emitted once.
+macro _ctarget_method(decl)
+    exname = decl.args[3].args[1]
+    quote
+        function Symbolics._build_function(
+                target::Symbolics.CTarget, $(esc(decl.args[3])), args...; kwargs...
+            )
+            _ctarget_needs_lowering($(esc(exname))) || return invoke(
+                Symbolics._build_function,
+                Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
+                target, $(esc(exname)), args...; kwargs...
+            )
+            lowered = _ctarget_lowered_array($(esc(exname)))
+            expression = haskey(kwargs, :expression) ? kwargs[:expression] : Val(true)
+            if expression === Val{true} || expression == Val(true)
+                src = invoke(
+                    Symbolics._build_function,
+                    Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
+                    target, lowered, args...; kwargs...
+                )
+                return _ctarget_finish_source(src)
+            else
+                return _ctarget_compile_callable(target, lowered, args, kwargs)
+            end
+        end
+    end
+end
+
+@_ctarget_method f(target, ex::AbstractArray{Num})
+@_ctarget_method f(target, ex::AbstractArray{Any})
+@_ctarget_method f(target, ex::AbstractArray{<:SymbolicUtils.BasicSymbolic})
+
 function Symbolics._build_function(
-        target::Symbolics.CTarget, ex::AbstractArray{Num}, args...; kwargs...
+        target::Symbolics.CTarget, ex::SymbolicUtils.BasicSymbolic, args...; kwargs...
     )
-    any(e -> _contains_c_lowered_op(Symbolics.value(e)), ex) ||
-        return Symbolics._build_function(
-        target, map(e -> Symbolics.value(e), ex), args...; kwargs...
-    )
-    lowered = map(e -> _c_lowering_substitute(Symbolics.value(e)), ex)
-    src = Symbolics._build_function(target, lowered, args...; kwargs...)
-    src = _expand_c_placeholder(
-        src, "symbolicintegration_c_branch_log", a -> "log(fabs($a))"
-    )
-    src = _expand_c_placeholder(
-        src, "symbolicintegration_c_real_atanh",
-        a -> "atanh(fabs($a) > 1.0 ? 1.0 / ($a) : ($a))"
-    )
-    return src
+    return Symbolics._build_function(target, [ex], args...; kwargs...)
 end
 
 

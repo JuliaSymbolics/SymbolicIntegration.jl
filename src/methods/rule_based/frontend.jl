@@ -306,7 +306,7 @@ function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUti
     VERBOSE = verbose
     folded = fold_zero_constants(integrand)
     result = repeated_prewalk(∫(folded, int_var))
-    if _contains_real_atanh(folded) && _real_branch_unsafe(result)
+    if _contains_real_atanh(folded) && _real_branch_pair_unsafe(result)
         return ∫(folded, int_var)
     end
     return result

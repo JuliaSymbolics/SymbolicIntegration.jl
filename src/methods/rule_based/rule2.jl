@@ -583,6 +583,49 @@ _real_branch_unsafe(expr) = any(op -> contains_op(op, expr), _REAL_BRANCH_UNSAFE
 
 _contains_real_atanh(expr) = contains_op(real_atanh, expr)
 
+function _leaf_vars(expr, vars = Set{Any}())
+    expr = SymbolicUtils.unwrap(expr)
+    if iscall(expr)
+        for arg in arguments(expr)
+            _leaf_vars(arg, vars)
+        end
+    elseif SymbolicUtils.issym(expr)
+        push!(vars, expr)
+    end
+    return vars
+end
+
+function _op_argument_vars(expr, matches, vars = Set{Any}())
+    expr = SymbolicUtils.unwrap(expr)
+    iscall(expr) || return vars
+    if matches(operation(expr))
+        for arg in arguments(expr)
+            _leaf_vars(arg, vars)
+        end
+    end
+    for arg in arguments(expr)
+        _op_argument_vars(arg, matches, vars)
+    end
+    return vars
+end
+
+_is_real_branch_unsafe_op(op) = any(o -> o === op, _REAL_BRANCH_UNSAFE_OPS)
+
+# Whether one additive term mixes `real_atanh` with an operation that is not
+# real-valued on its domain, over a shared variable. Independent summands
+# and constant factors are judged separately, so a logarithm from an
+# unrelated summand does not discard the whole primitive.
+function _real_branch_pair_unsafe(expr)
+    expr = SymbolicUtils.unwrap(expr)
+    if issum(expr)
+        return any(_real_branch_pair_unsafe, arguments(expr))
+    end
+    atanh_vars = _op_argument_vars(expr, op -> op === real_atanh)
+    isempty(atanh_vars) && return false
+    unsafe_vars = _op_argument_vars(expr, _is_real_branch_unsafe_op)
+    return !isempty(intersect(atanh_vars, unsafe_vars))
+end
+
 function lower_rule_rhs(rhs::Expr, matches::Symbol, slots, body::Expr; use_real_atanh::Bool = false)
     if rhs.head === :call && rhs.args[1] === :~
         slot = rhs.args[2]
