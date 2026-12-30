@@ -39,7 +39,8 @@ tagged_read(x) = x
 Symbolics.@register_symbolic tagged_read(x::Real)::Real
 
 function SymbolicUtils.Code.function_to_expr(::typeof(tagged_read), node, state)
-    return :(Float64($(SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Calibration, 0))))
+    calibration = SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Calibration, 0)
+    return :(Float64($(SymbolicUtils.Code.toexpr(calibration, state))))
 end
 
 default_read(x) = x
@@ -521,6 +522,29 @@ end
         @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(g), Symbolics.unwrap(t2)))
         for method in (strict, relaxed)
             @test isequal(integrate(g, t1, method), atan(t1))
+        end
+    end
+
+    @testset "Callback summands with metadata-dependent lowering" begin
+        @variables cb(..)
+        tagged = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(t), Calibration, Symbolics.unwrap(x)))
+        calibrated = tagged_read(tagged)
+        rational = inv(1 + x^2)
+        for (term, expected) in ((cb(calibrated), (p, q) -> p), (cb(t) * calibrated, (p, q) -> p * q))
+            integrand = rational + term
+            evaluate = Symbolics.build_function(integrand, x, t, cb; expression = Val(false))
+            for point in (0.3, 0.75)
+                @test evaluate(point, 2.0, identity) ≈ inv(1 + point^2) + expected(point, 2.0)
+            end
+            @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, strict)
+            uneval = Symbolics.unwrap(integrate(integrand, x, relaxed))
+            @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(x)))
+        end
+
+        for method in (strict, relaxed)
+            primitive = integrate(rational + cb(t), x, method)
+            evaluate = Symbolics.build_function(primitive, x, t, cb; expression = Val(false))
+            @test evaluate(0.75, 2.0, identity) ≈ atan(0.75) + 1.5
         end
     end
 

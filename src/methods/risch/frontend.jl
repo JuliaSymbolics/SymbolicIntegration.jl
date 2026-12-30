@@ -616,32 +616,40 @@ function collapse_log_exp(node)
     return branch_preserving_power(only(arguments(l)), c)
 end
 
-function is_risch_callback_call(node)
-    iscall(node) || return false
+is_declared_risch_callback(op) =
+    SymbolicUtils.issym(op) && SymbolicUtils.hasmetadata(op, Symbolics.VariableSource)
+
+function prevents_callback_extraction(node, coordinate_name)
+    # Generated code uses names for both symbolic values and callables.
+    SymbolicUtils.issym(node) && return nameof(node) === coordinate_name
+    iscall(node) || return !(unwrap_const(node) isa Number)
     op = operation(node)
-    SymbolicUtils.issym(op) || return false
-    # A declared dependent variable such as `u(t)` tags the call, while
-    # a callback declared as `cb(..)` tags the callable symbol as well.
-    source = Symbolics.VariableSource
-    return SymbolicUtils.hasmetadata(op, source) || !SymbolicUtils.hasmetadata(node, source)
+    if SymbolicUtils.issym(op)
+        return !is_declared_risch_callback(op) || nameof(op) === coordinate_name
+    end
+    return !(op === floor || is_inert_risch_operation(op))
 end
 
 function split_callback_summands(f, x)
     SymbolicUtils.isadd(f) || return nothing
     constants, remainder = typeof(f)[], typeof(f)[]
-    callbacks, dependent = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}(), SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    callbacks = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    unproven = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    coordinate_name = nameof(x)
+    prevents_extraction = node -> prevents_callback_extraction(node, coordinate_name)
     for term in arguments(f)
         has_callback = SymbolicUtils.query(
-            is_risch_callback_call, term;
-            recurse = node -> is_inert_risch_operation(operation(node)), cache = callbacks
+            node -> iscall(node) && is_declared_risch_callback(operation(node)), term;
+            recurse = node -> operation(node) === floor || is_inert_risch_operation(operation(node)), cache = callbacks
         )
-        if has_callback && !SymbolicUtils.query(isequal(x), term; cache = dependent)
+        if has_callback && !SymbolicUtils.query(prevents_extraction, term; cache = unproven)
             push!(constants, term)
         else
             push!(remainder, term)
         end
     end
     isempty(constants) && return nothing
+    dependent = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     any(term -> SymbolicUtils.query(isequal(x), term; cache = dependent), remainder) || return nothing
     return SymbolicUtils.add_worker(SymbolicUtils.SymReal, constants),
         SymbolicUtils.add_worker(SymbolicUtils.SymReal, remainder)
