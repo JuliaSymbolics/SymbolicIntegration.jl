@@ -611,13 +611,17 @@ end
 
     # Nested calls grow linearly: one short call per level.
     nested8 = foldl((a, _) -> SymbolicIntegration.real_atanh(a), 1:8, init = x)
-    len1 = length(Symbolics.build_function(
-        [SymbolicIntegration.real_atanh(x)], [x];
-        target = Symbolics.CTarget(), expression = Val{true}
-    ))
-    len8 = length(Symbolics.build_function(
-        [nested8], [x]; target = Symbolics.CTarget(), expression = Val{true}
-    ))
+    len1 = length(
+        Symbolics.build_function(
+            [SymbolicIntegration.real_atanh(x)], [x];
+            target = Symbolics.CTarget(), expression = Val{true}
+        )
+    )
+    len8 = length(
+        Symbolics.build_function(
+            [nested8], [x]; target = Symbolics.CTarget(), expression = Val{true}
+        )
+    )
     @test len8 < len1 + 8 * 60
 
     # Mixed and unwrapped arrays lower through the same helpers.

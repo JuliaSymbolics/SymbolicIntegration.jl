@@ -1203,7 +1203,7 @@ end
 # evaluated once by C) and the helper definitions above are emitted once.
 macro _ctarget_method(decl)
     exname = decl.args[3].args[1]
-    quote
+    return quote
         function Symbolics._build_function(
                 target::Symbolics.CTarget, $(esc(decl.args[3])), args...; kwargs...
             )
