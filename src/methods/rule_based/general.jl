@@ -1062,12 +1062,11 @@ the constant `±im * π / 2`.
 real_atanh(z::Real) = -1 <= z <= 1 ? atanh(z) : atanh(inv(z))
 real_atanh(z::Number) = atanh(z)
 @register_symbolic real_atanh(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(real_atanh), ::Type{T}) where {T} =
-    T <: Real ? Real : Number
+SymbolicUtils.promote_symtype(::typeof(real_atanh), args...) = Number
+real_atanh(z::Num) = wrap_scalar_result(real_atanh(Symbolics.unwrap(z)))
 function SymbolicUtils.promote_shape(::typeof(real_atanh), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
 end
-real_atanh(z::Num) = wrap_scalar_result(real_atanh(Symbolics.unwrap(z)))
 @register_derivative real_atanh(z) 1 1 / (1 - z^2)
 
 """
@@ -1081,12 +1080,11 @@ derivative is `1 / z` on every interval and off the real axis.
 branch_log(z::Real) = log(abs(z))
 branch_log(z::Number) = log(z)
 @register_symbolic branch_log(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(branch_log), ::Type{T}) where {T} =
-    T <: Real ? Real : Number
+SymbolicUtils.promote_symtype(::typeof(branch_log), args...) = Number
+branch_log(z::Num) = wrap_scalar_result(branch_log(Symbolics.unwrap(z)))
 function SymbolicUtils.promote_shape(::typeof(branch_log), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
 end
-branch_log(z::Num) = wrap_scalar_result(branch_log(Symbolics.unwrap(z)))
 @register_derivative branch_log(z) 1 1 / z
 
 # Antiderivative of `a + b * real_atanh(c * x^n)` for `n` equal to `1` or `-1`,
@@ -1106,15 +1104,13 @@ end
 # `branch_log`.
 symbolicintegration_c_real_atanh(z) = real_atanh(z)
 @register_symbolic symbolicintegration_c_real_atanh(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_real_atanh), ::Type{T}) where {T} =
-    T <: Real ? Real : Number
+SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_real_atanh), args...) = Number
 function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_real_atanh), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
 end
 symbolicintegration_c_branch_log(z) = branch_log(z)
 @register_symbolic symbolicintegration_c_branch_log(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_branch_log), ::Type{T}) where {T} =
-    T <: Real ? Real : Number
+SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_branch_log), args...) = Number
 function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_branch_log), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
 end
