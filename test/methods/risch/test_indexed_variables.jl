@@ -1,4 +1,5 @@
 using Test
+using ForwardDiff: ForwardDiff
 using SymbolicIntegration
 using Symbolics
 using SymbolicUtils: SymbolicUtils
@@ -48,6 +49,55 @@ Symbolics.@register_symbolic default_read(x::Real)::Real
 
 function SymbolicUtils.Code.function_to_expr(::typeof(default_read), node, state)
     return :(Float64($(SymbolicUtils.getmetadata(first(SymbolicUtils.arguments(node)), Symbolics.VariableDefaultValue, 0))))
+end
+
+function test_declared_callback_lowering()
+    @variables x t cb(..) calibrated(..)
+    tag(node, value) = Num(SymbolicUtils.setmetadata(Symbolics.unwrap(node), Calibration, Symbolics.unwrap(value)))
+    tagged_argument = calibrated(tag(t, x))
+    tagged_call = tag(calibrated(t), 2x)
+    for (term, reference) in (
+            (cb(t) * tagged_argument, (p, q) -> p * q),
+            (cb(tagged_argument), (p, q) -> p),
+            (cb(tagged_call), (p, q) -> 2p),
+            (calibrated(t), (p, q) -> p),
+        )
+        integrand = inv(1 + x^2) + term
+        evaluate = Symbolics.build_function(integrand, x, t, cb, calibrated; expression = Val(false))
+        for point in (0.3, 0.75)
+            @test evaluate(point, 2.0, identity, identity) ≈ inv(1 + point^2) + reference(point, 2.0)
+        end
+        @test_throws SymbolicIntegration.NotImplementedError integrate(integrand, x, RischMethod(catch_errors = false))
+        raw = Symbolics.unwrap(integrand)
+        uneval = Symbolics.unwrap(integrate(integrand, x, RischMethod()))
+        @test isequal(uneval, SymbolicIntegration.∫(raw, Symbolics.unwrap(x)))
+        @test first(SymbolicUtils.arguments(uneval)) === raw
+    end
+    return
+end
+
+@testset "[Risch] Declared callbacks with custom lowering" begin
+    @eval function SymbolicUtils.Code.function_to_expr(
+            op::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, node, state::SymbolicUtils.Code.LazyState
+        )
+        if SymbolicUtils.issym(op) && nameof(op) === :calibrated
+            argument = only(SymbolicUtils.arguments(node))
+            calibration = SymbolicUtils.getmetadata(
+                node, Calibration, SymbolicUtils.getmetadata(argument, Calibration, nothing)
+            )
+            return calibration === nothing ? :x : SymbolicUtils.Code.toexpr(calibration, state)
+        end
+        return invoke(SymbolicUtils.Code.function_to_expr, Tuple{Any, Any, Any}, op, node, state)
+    end
+    lowering = Base.invokelatest(
+        which, SymbolicUtils.Code.function_to_expr,
+        Tuple{SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, Any, SymbolicUtils.Code.LazyState}
+    )
+    try
+        Base.invokelatest(test_declared_callback_lowering)
+    finally
+        Base.delete_method(lowering)
+    end
 end
 
 @testset "[Risch] Indexed and non-scalar symbolic variables" begin
@@ -541,10 +591,13 @@ end
             @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(x)))
         end
 
+        integrand = rational + cb(t)
+        evaluate_integrand = Symbolics.build_function(integrand, x, t, cb; expression = Val(false))
         for method in (strict, relaxed)
-            primitive = integrate(rational + cb(t), x, method)
+            primitive = integrate(integrand, x, method)
             evaluate = Symbolics.build_function(primitive, x, t, cb; expression = Val(false))
-            @test evaluate(0.75, 2.0, identity) ≈ atan(0.75) + 1.5
+            @test ForwardDiff.derivative(p -> evaluate(p, 2.0, identity), 0.75) ≈
+                evaluate_integrand(0.75, 2.0, identity)
         end
     end
 

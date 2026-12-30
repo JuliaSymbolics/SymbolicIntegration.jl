@@ -213,6 +213,27 @@ end
         @test SymbolicUtils.arguments(uneval)[2] === ux
     end
 
+    @testset "Reuse callback summands across integration coordinates" begin
+        @variables y
+        f = x + y + cb(log(exp(t))) - cb(t)
+        raw = Symbolics.unwrap(f)
+        args = copy(SymbolicUtils.arguments(raw))
+        threshold(z) = Float64(z >= 1)
+        sample = (0.75, 0.25, prevfloat(1.0), threshold)
+        evaluate = build_function(f, x, y, t, cb; expression = Val(false))
+        strict = RischMethod(catch_errors = false)
+        first_x = integrate(f, x, strict)
+        for (coordinate, primitive) in ((x, first_x), (y, integrate(f, y, strict)))
+            slope = build_function(Symbolics.derivative(primitive, coordinate), x, y, t, cb; expression = Val(false))
+            @test slope(sample...) ≈ evaluate(sample...)
+        end
+        uneval = Symbolics.unwrap(integrate(f, t, RischMethod()))
+        @test isequal(uneval, SymbolicIntegration.∫(raw, Symbolics.unwrap(t)))
+        @test first(SymbolicUtils.arguments(uneval)) === raw
+        @test isequal(integrate(f, x, strict), first_x)
+        @test all(a === b for (a, b) in zip(SymbolicUtils.arguments(raw), args))
+    end
+
     @testset "Discontinuous and numerically distinct scalar callback arguments" begin
         threshold_one(z) = Float64(z >= 1)
         threshold_nine(z) = Float64(z > 9)

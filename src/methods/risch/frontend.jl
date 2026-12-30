@@ -628,16 +628,11 @@ function has_callback_annotation_metadata(node)
     return false
 end
 
-function custom_callback_lowering(op, node, cache)
-    return get!(cache, op) do
-        signature = Tuple{typeof(op), typeof(node), SymbolicUtils.Code.LazyState}
-        method = try
-            which(SymbolicUtils.Code.function_to_expr, signature)
-        catch e
-            e isa InterruptException && rethrow()
-            nothing
-        end
-        method === nothing || parentmodule(method) !== SymbolicUtils.Code
+function has_custom_risch_lowering(op, node, cache)
+    signature = Tuple{typeof(op), typeof(node), SymbolicUtils.Code.LazyState}
+    return get!(cache, signature) do
+        lower = SymbolicUtils.Code.function_to_expr
+        !hasmethod(lower, signature) || parentmodule(which(lower, signature)) !== SymbolicUtils.Code
     end
 end
 
@@ -652,9 +647,10 @@ function prevents_callback_extraction(node, coordinate_name, lowering_cache)
         has_callback_annotation_metadata(op) && return true
         !is_declared_risch_callback(op) && return true
         nameof(op) === coordinate_name && return true
-        return custom_callback_lowering(op, node, lowering_cache)
+    elseif !(op === floor || is_inert_risch_operation(op))
+        return true
     end
-    return !(op === floor || is_inert_risch_operation(op))
+    return has_custom_risch_lowering(op, node, lowering_cache)
 end
 
 function split_callback_summands(f, x)
@@ -663,7 +659,7 @@ function split_callback_summands(f, x)
     callbacks = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     unproven = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     coordinate_name = nameof(x)
-    lowering_cache = IdDict{Any, Bool}()
+    lowering_cache = IdDict{DataType, Bool}()
     prevents_extraction = node -> prevents_callback_extraction(node, coordinate_name, lowering_cache)
     for term in arguments(f)
         has_callback = SymbolicUtils.query(

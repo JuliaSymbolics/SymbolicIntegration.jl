@@ -512,11 +512,13 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 For plain-symbol integration, exact coefficient conversion and log-exp simplification
 reach symbolic operators through array indices and record fields. Dependent calls
 and symbolic callbacks keep their original arguments. For a plain-symbol coordinate,
-Risch can factor out summands containing declared callbacks such as `cb(..)` when
-the entire summand uses supported operations independent of the coordinate and the
-remaining terms depend on the coordinate and can be integrated. This treats callbacks
-as fixed functions of their arguments. Terms containing operations with custom
-lowering are left to the usual integration path. Non-symbol integration coordinates
+Risch can factor out top-level summands containing declared callbacks such as `cb(..)`
+when the entire summand uses supported operations with standard Julia lowering and
+is independent of the coordinate. The remaining terms must depend on the coordinate
+and be integrable.
+This treats callbacks as fixed functions of their arguments. Custom lowering and
+annotations in a candidate summand prevent extraction, except for the metadata
+that identifies symbolic declarations. Non-symbol integration coordinates
 stay opaque and external `SymbolicUtils.Operator` terms in coordinates are matched
 by identity.
 
