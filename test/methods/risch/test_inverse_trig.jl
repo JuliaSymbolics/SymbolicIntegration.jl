@@ -72,6 +72,24 @@
         end
     end
 
+    @testset "Radical quotient domain preservation" begin
+        for integrand in (asin(sqrt((1 + x) / (x - 1))), asin(sqrt(x / (x - 1))))
+            @test isequal(
+                integrate(integrand, x, RischMethod()),
+                SymbolicIntegration.∫(Symbolics.unwrap(integrand), Symbolics.unwrap(x))
+            )
+            @test_throws SymbolicIntegration.NotImplementedError integrate(
+                integrand, x, RischMethod(catch_errors = false)
+            )
+        end
+        rem = SymbolicIntegration.rewrite_inverse_remainder(sqrt((1 + x) / (x - 1)), x)
+        @test isfinite(evaluate(rem, -2))
+        @test isapprox(evaluate(rem, -2), sqrt(1 / 3); rtol = 1.0e-12)
+        neg_const = SymbolicIntegration.rewrite_inverse_remainder(sqrt(-2 / (x - 1)), x)
+        @test isfinite(evaluate(neg_const, -2))
+        @test isapprox(evaluate(neg_const, -2), sqrt(2 / 3); rtol = 1.0e-12)
+    end
+
     @testset "Complex logarithms in inverse-trigonometric sums" begin
         method = RischMethod(use_algebraic_closure = true, catch_errors = false)
         for (integrand, point) in (

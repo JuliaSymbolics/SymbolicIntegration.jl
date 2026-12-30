@@ -256,23 +256,55 @@ function complementary_tanh(node)
     return z[]
 end
 
-function rewrite_inverse_remainder(f, x)
+function real_half_radical_bases(expr, x)
+    x = Symbolics.unwrap(x)
+    bases = typeof(x)[]
+    SymbolicUtils.query(Symbolics.unwrap(expr)) do node
+        found = half_radical_power(node)
+        found === nothing && return false
+        base = found[1]
+        !SymbolicUtils.isconst(base) && depends_on_symbol(base, x) && push!(bases, base)
+        return false
+    end
+    return bases
+end
+
+function split_radical_quotient(base, power, x, z, domain_bases)
+    iscall(base) && operation(base) === (/) || return nothing
+    top, bottom = arguments(base)
+    top = Symbolics.unwrap(expand(top))
+    bottom = Symbolics.unwrap(expand(bottom))
+    safe = is_strictly_positive_radicand(top, x, z) || is_strictly_positive_radicand(bottom, x, z)
+    if !safe
+        neg_top = Symbolics.unwrap(expand(-top))
+        neg_bottom = Symbolics.unwrap(expand(-bottom))
+        if is_strictly_positive_radicand(neg_top, x, z) || is_strictly_positive_radicand(neg_bottom, x, z)
+            top, bottom = neg_top, neg_bottom
+            safe = true
+        end
+    end
+    safe = safe || is_nonnegative_radicand(bottom, x, z) ||
+        any(rad -> expanded_equal(bottom, rad), domain_bases)
+    safe || return nothing
+    return (sqrt(top) / sqrt(bottom))^power
+end
+
+function rewrite_inverse_remainder(f, x; domain_bases = real_half_radical_bases(f, x))
+    x = Symbolics.unwrap(x)
+    _, z = polynomial_ring(Nemo.QQ, :z)
     expanded = simplify(f; expand = true)
     rewritten = map_expression(
         expanded, function (node)
-            z = complementary_tanh(node)
-            z !== nothing && return sech(z)^2
+            z_tanh = complementary_tanh(node)
+            z_tanh !== nothing && return sech(z_tanh)^2
             found = half_radical_power(node)
             found === nothing && return nothing
             base, power = found
-            z = complementary_tanh(base)
-            z !== nothing && return sech(z)^power
+            z_tanh = complementary_tanh(base)
+            z_tanh !== nothing && return sech(z_tanh)^power
             expanded_equal(base, 1 - x^4) && power == 1 &&
                 return sqrt(1 - x^2) * sqrt(1 + x^2)
-            if iscall(base) && operation(base) === (/)
-                top, bottom = arguments(base)
-                return (sqrt(expand(top)) / sqrt(expand(bottom)))^power
-            end
+            return split_radical_quotient(base, power, x, z, domain_bases)
         end
     )
     return simplify(rewritten)
@@ -420,7 +452,9 @@ function integrate_inverse_by_parts(f, x, atom; useQQBar, max_residue_degree, in
     )
     rest_primitive === nothing && return nothing
     derivative = Symbolics.derivative(inverse_part, x)
-    remainder = rewrite_inverse_remainder(rest_primitive * derivative, x)
+    remainder = rewrite_inverse_remainder(
+        rest_primitive * derivative, x; domain_bases = real_half_radical_bases(f, x)
+    )
     remainder_primitive = integrate_solved(
         remainder, x; useQQBar, max_residue_degree, inverse_trig_depth
     )
