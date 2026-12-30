@@ -1192,7 +1192,8 @@ function _ctarget_compile_callable(target, lowered, args, kwargs)
         Expr(:tuple, types...), :du, argnames...
     )
     fun = Expr(:->, Expr(:tuple, :du, argnames...), call)
-    return Base.invokelatest(eval, fun)
+    inner = Base.invokelatest(eval, fun)
+    return (du, args...) -> Base.invokelatest(inner, du, args...)
 end
 
 # Symbolics' C target emits a call named after each symbolic operation and

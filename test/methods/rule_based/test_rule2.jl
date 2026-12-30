@@ -683,7 +683,7 @@ end
         Fy = Symbolics.substitute(F, x => y)
         H = route(2 * Fy / x, method)
         @test !SymbolicIntegration.contains_int(H)
-        hfun = Symbolics.build_function(H, [x, y]; expression = Val(false))
+        hfun = Symbolics.build_function(H, x, y; expression = Val(false))
         @test (hfun(0.5 + h, 0.3) - hfun(0.5 - h, 0.3)) / (2h) ≈
             2 * SymbolicIntegration.real_atanh(0.3) / 0.5 rtol = 1.0e-6
     end
