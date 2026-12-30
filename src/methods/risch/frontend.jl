@@ -619,13 +619,40 @@ end
 is_declared_risch_callback(op) =
     SymbolicUtils.issym(op) && SymbolicUtils.hasmetadata(op, Symbolics.VariableSource)
 
-function prevents_callback_extraction(node, coordinate_name)
-    # Generated code uses names for both symbolic values and callables.
+function has_callback_annotation_metadata(node)
+    meta = metadata(node)
+    meta === nothing && return false
+    for (key, _) in meta
+        key === Symbolics.VariableSource || return true
+    end
+    return false
+end
+
+function custom_callback_lowering(op, node, cache)
+    return get!(cache, op) do
+        signature = Tuple{typeof(op), typeof(node), SymbolicUtils.Code.LazyState}
+        method = try
+            which(SymbolicUtils.Code.function_to_expr, signature)
+        catch e
+            e isa InterruptException && rethrow()
+            nothing
+        end
+        method === nothing || parentmodule(method) !== SymbolicUtils.Code
+    end
+end
+
+function prevents_callback_extraction(node, coordinate_name, lowering_cache)
+    # Generated code uses names for both symbolic values and callables. Other
+    # metadata is visible to custom lowering and is not part of the independence proof.
+    has_callback_annotation_metadata(node) && return true
     SymbolicUtils.issym(node) && return nameof(node) === coordinate_name
     iscall(node) || return !(unwrap_const(node) isa Number)
     op = operation(node)
     if SymbolicUtils.issym(op)
-        return !is_declared_risch_callback(op) || nameof(op) === coordinate_name
+        has_callback_annotation_metadata(op) && return true
+        !is_declared_risch_callback(op) && return true
+        nameof(op) === coordinate_name && return true
+        return custom_callback_lowering(op, node, lowering_cache)
     end
     return !(op === floor || is_inert_risch_operation(op))
 end
@@ -636,7 +663,8 @@ function split_callback_summands(f, x)
     callbacks = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     unproven = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
     coordinate_name = nameof(x)
-    prevents_extraction = node -> prevents_callback_extraction(node, coordinate_name)
+    lowering_cache = IdDict{Any, Bool}()
+    prevents_extraction = node -> prevents_callback_extraction(node, coordinate_name, lowering_cache)
     for term in arguments(f)
         has_callback = SymbolicUtils.query(
             node -> iscall(node) && is_declared_risch_callback(operation(node)), term;
