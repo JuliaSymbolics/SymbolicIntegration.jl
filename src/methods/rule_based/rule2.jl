@@ -611,18 +611,45 @@ end
 
 _is_real_branch_unsafe_op(op) = any(o -> o === op, _REAL_BRANCH_UNSAFE_OPS)
 
-# Whether one additive term mixes `real_atanh` with an operation that is not
-# real-valued on its domain, over a shared variable. Independent summands
-# and constant factors are judged separately, so a logarithm from an
-# unrelated summand does not discard the whole primitive.
-function _real_branch_pair_unsafe(expr)
+function _is_monomial(expr)
     expr = SymbolicUtils.unwrap(expr)
-    if issum(expr)
-        return any(_real_branch_pair_unsafe, arguments(expr))
+    SymbolicUtils.unwrap_const(expr) isa Number && return true
+    SymbolicUtils.issym(expr) && return true
+    if ispow(expr)
+        base, exponent = arguments(expr)
+        return _is_monomial(base) && SymbolicUtils.unwrap_const(exponent) isa Number
     end
+    return isprod(expr) && all(_is_monomial, arguments(expr))
+end
+
+function _branch_unsafe_argument_vars(expr, vars = Set{Any}())
+    expr = SymbolicUtils.unwrap(expr)
+    iscall(expr) || return vars
+    op = operation(expr)
+    args = arguments(expr)
+    # A logarithm of a monomial is the ordinary primitive of a monomial
+    # reciprocal summand. A logarithm of a sum next to `real_atanh` is a
+    # fragment of the `log(1 - z^2)` branch instead.
+    if !(op === log && length(args) == 1 && _is_monomial(args[1])) &&
+            _is_real_branch_unsafe_op(op)
+        for arg in args
+            _leaf_vars(arg, vars)
+        end
+    end
+    for arg in args
+        _branch_unsafe_argument_vars(arg, vars)
+    end
+    return vars
+end
+
+# Whether `real_atanh` occurs together with an operation that is not
+# real-valued on its domain, over a shared variable. A logarithm of a
+# monomial, from an independent reciprocal summand or a constant factor,
+# does not make the primitive branch-unsafe.
+function _real_branch_pair_unsafe(expr)
     atanh_vars = _op_argument_vars(expr, op -> op === real_atanh)
     isempty(atanh_vars) && return false
-    unsafe_vars = _op_argument_vars(expr, _is_real_branch_unsafe_op)
+    unsafe_vars = _branch_unsafe_argument_vars(expr)
     return !isempty(intersect(atanh_vars, unsafe_vars))
 end
 

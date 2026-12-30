@@ -1064,6 +1064,9 @@ real_atanh(z::Number) = atanh(z)
 @register_symbolic real_atanh(z::Number)::Number false
 SymbolicUtils.promote_symtype(::typeof(real_atanh), ::Type{T}) where {T} =
     T <: Real ? Real : Number
+function SymbolicUtils.promote_shape(::typeof(real_atanh), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
 real_atanh(z::Num) = wrap_scalar_result(real_atanh(Symbolics.unwrap(z)))
 @register_derivative real_atanh(z) 1 1 / (1 - z^2)
 
@@ -1080,6 +1083,9 @@ branch_log(z::Number) = log(z)
 @register_symbolic branch_log(z::Number)::Number false
 SymbolicUtils.promote_symtype(::typeof(branch_log), ::Type{T}) where {T} =
     T <: Real ? Real : Number
+function SymbolicUtils.promote_shape(::typeof(branch_log), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
 branch_log(z::Num) = wrap_scalar_result(branch_log(Symbolics.unwrap(z)))
 @register_derivative branch_log(z) 1 1 / z
 
@@ -1102,10 +1108,16 @@ symbolicintegration_c_real_atanh(z) = real_atanh(z)
 @register_symbolic symbolicintegration_c_real_atanh(z::Number)::Number false
 SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_real_atanh), ::Type{T}) where {T} =
     T <: Real ? Real : Number
+function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_real_atanh), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
 symbolicintegration_c_branch_log(z) = branch_log(z)
 @register_symbolic symbolicintegration_c_branch_log(z::Number)::Number false
 SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_branch_log), ::Type{T}) where {T} =
     T <: Real ? Real : Number
+function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_branch_log), ::SymbolicUtils.ShapeT...)
+    return SymbolicUtils.ShapeVecT()
+end
 
 function _contains_c_lowered_op(expr)
     expr = Symbolics.unwrap(expr)
