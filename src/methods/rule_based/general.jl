@@ -1182,18 +1182,17 @@ function _ctarget_compile_callable(target, lowered, args, kwargs)
     wait(proc)
     success(proc) ||
         throw(ArgumentError("C compilation of the generated code failed."))
-    return (du, u, p, t) -> _ctarget_ccall(Val(fname), Val(libpath), du, u, p, t)
-end
-
-@generated function _ctarget_ccall(
-        ::Val{fname}, ::Val{libpath}, du, u, p, t
-    ) where {fname, libpath}
-    return quote
-        ccall(
-            ($fname, $libpath), Cvoid,
-            (Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cdouble}, Cdouble), du, u, p, t
-        )
+    argnames = [Symbol("arg", i) for i in eachindex(args)]
+    types = Any[Expr(:curly, :Ptr, :Cdouble)]
+    for a in args
+        push!(types, a isa AbstractArray ? Expr(:curly, :Ptr, :Cdouble) : :Cdouble)
     end
+    call = Expr(
+        :call, :ccall, Expr(:tuple, QuoteNode(fname), libpath), :Cvoid,
+        Expr(:tuple, types...), :du, argnames...
+    )
+    fun = Expr(:->, Expr(:tuple, :du, argnames...), call)
+    return Base.invokelatest(eval, fun)
 end
 
 # Symbolics' C target emits a call named after each symbolic operation and

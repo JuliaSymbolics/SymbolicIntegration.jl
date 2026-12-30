@@ -13,6 +13,13 @@ module CustomBranchLogOps
     Symbolics.@register_symbolic branch_log(t)
 end
 
+module CountedOps
+    import Symbolics
+
+    counted(t) = t
+    Symbolics.@register_symbolic counted(t)
+end
+
 
 @testset "General" begin
     @syms a
@@ -509,7 +516,7 @@ end
         @test !haskey(renames, :real_atanh)
         @test !haskey(renames, :branch_log)
     end
-    function compile_and_call(csrc, points)
+    function compile_and_call(csrc, points; nout = 1)
         cc = Sys.which("gcc")
         (Sys.islinux() && cc !== nothing) || return nothing
         values = Float64[]
@@ -522,12 +529,12 @@ end
             isfile(lib) || return
             handle = Libdl.dlopen(lib)
             for t in points
-                du, rhs = zeros(1), [t]
+                du, rhs = zeros(nout), [t]
                 ccall(
                     Libdl.dlsym(handle, :diffeqf), Cvoid,
                     (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
                 )
-                push!(values, du[1])
+                append!(values, du)
             end
             Libdl.dlclose(handle)
         end
@@ -538,8 +545,14 @@ end
         csrc = Symbolics.build_function(
             [expr], [x]; target = Symbolics.CTarget(), expression = Val{true}
         )
-        @test !occursin("real_atanh", csrc)
-        @test !occursin("branch_log", csrc)
+        @test !occursin(" real_atanh(", csrc)
+        @test !occursin(" branch_log(", csrc)
+        @test occursin("symbolicintegration_c_real_atanh(double z)", csrc)
+        if expr === first
+            @test !occursin("symbolicintegration_c_branch_log(", csrc)
+        else
+            @test occursin("symbolicintegration_c_branch_log(double z)", csrc)
+        end
         values = compile_and_call(csrc, points)
         if values !== nothing
             expected = [
@@ -564,6 +577,116 @@ end
     )
     values = compile_and_call(with_helper, (0.5,))
     values === nothing || @test values ≈ [7.5] rtol = 1.0e-12
+
+    # The C argument to `real_atanh` is evaluated exactly once.
+    counted_expr = SymbolicIntegration.real_atanh(CountedOps.counted(x))
+    csrc = Symbolics.build_function(
+        [counted_expr], [x]; target = Symbolics.CTarget(), expression = Val{true}
+    )
+    counted_src = replace(
+        csrc, "#include <math.h>" =>
+            "#include <math.h>\nint n_calls = 0;\nstatic double counted(double v) { n_calls++; return v; }"
+    )
+    cc = Sys.which("gcc")
+    if Sys.islinux() && cc !== nothing
+        mktempdir() do dir
+            cfile = joinpath(dir, "counted.c")
+            lib = joinpath(dir, "counted.so")
+            write(cfile, counted_src)
+            cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
+            @test success(cmd)
+            if isfile(lib)
+                handle = Libdl.dlopen(lib)
+                du, rhs = zeros(1), [0.5]
+                ccall(
+                    Libdl.dlsym(handle, :diffeqf), Cvoid,
+                    (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
+                )
+                @test du[1] ≈ atanh(0.5) rtol = 1.0e-12
+                @test unsafe_load(Ptr{Cint}(Libdl.dlsym(handle, :n_calls))) == 1
+                Libdl.dlclose(handle)
+            end
+        end
+    end
+
+    # Nested calls grow linearly: one short call per level.
+    nested8 = foldl((a, _) -> SymbolicIntegration.real_atanh(a), 1:8, init = x)
+    len1 = length(Symbolics.build_function(
+        [SymbolicIntegration.real_atanh(x)], [x];
+        target = Symbolics.CTarget(), expression = Val{true}
+    ))
+    len8 = length(Symbolics.build_function(
+        [nested8], [x]; target = Symbolics.CTarget(), expression = Val{true}
+    ))
+    @test len8 < len1 + 8 * 60
+
+    # Mixed and unwrapped arrays lower through the same helpers.
+    for (arr, expected) in (
+            (Any[first, 1], [atanh(0.5), 1.0, SymbolicIntegration.real_atanh(1.25), 1.0]),
+            ([first, Num(1)], [atanh(0.5), 1.0, SymbolicIntegration.real_atanh(1.25), 1.0]),
+            (Symbolics.value.([first]), [atanh(0.5), SymbolicIntegration.real_atanh(1.25)]),
+        )
+        csrc = Symbolics.build_function(
+            arr, [x]; target = Symbolics.CTarget(), expression = Val{true}
+        )
+        @test !occursin(" real_atanh(", csrc)
+        @test occursin("symbolicintegration_c_real_atanh(double z)", csrc)
+        values = compile_and_call(csrc, (0.5, 1.25); nout = length(expected) ÷ 2)
+        if values !== nothing
+            @test values ≈ expected rtol = 1.0e-12
+        end
+    end
+
+    # The callable `expression = Val(false)` form compiles through the helpers.
+    if Sys.islinux() && Sys.which("gcc") !== nothing
+        f = Symbolics.build_function(
+            [first], [x]; target = Symbolics.CTarget(), expression = Val(false)
+        )
+        du = zeros(1)
+        f(du, [0.5])
+        @test du[1] ≈ atanh(0.5) rtol = 1.0e-12
+        f(du, [1.25])
+        @test du[1] ≈ SymbolicIntegration.real_atanh(1.25) rtol = 1.0e-12
+    end
+end
+
+@testset "Number-typed variable in quadratic reciprocals" begin
+    rawn = Symbolics.variable(:rawn_number; T = Number)
+    xn = Num(rawn)
+    for expr in (1 / (xn + xn^2), 1 / (1 - xn^2))
+        g = Symbolics.build_function(expr, xn; expression = Val(false))
+        h = 1.0e-6
+        for F in (
+                integrate(expr, xn),
+                integrate(expr, xn, SymbolicIntegration.RuleBasedMethod()),
+            )
+            @test !SymbolicIntegration.contains_int(F)
+            f = Symbolics.build_function(F, xn; expression = Val(false))
+            @test (f(0.5 + h) - f(0.5 - h)) / (2h) ≈ g(0.5) rtol = 1.0e-6
+            z = 0.5im
+            @test (f(z + h) - f(z - h)) / (2h) ≈ g(z) rtol = 1.0e-6
+        end
+    end
+end
+
+@testset "real_atanh primitive with independent summands" begin
+    @variables x y
+    route(g, method) = isnothing(method) ? SymbolicIntegration.integrate(g, x) :
+        SymbolicIntegration.integrate(g, x, method)
+    for method in (nothing, SymbolicIntegration.RuleBasedMethod())
+        F = route(1 / (1 - x^2), method)
+        G = route(F + 2 / x, method)
+        @test !SymbolicIntegration.contains_int(G)
+        gfun = Symbolics.build_function(G, x; expression = Val(false))
+        h = 1.0e-6
+        @test (gfun(0.5 + h) - gfun(0.5 - h)) / (2h) ≈ atanh(0.5) + 4 rtol = 1.0e-6
+        Fy = Symbolics.substitute(F, x => y)
+        H = route(2 * Fy / x, method)
+        @test !SymbolicIntegration.contains_int(H)
+        hfun = Symbolics.build_function(H, [x, y]; expression = Val(false))
+        @test (hfun(0.5 + h, 0.3) - hfun(0.5 - h, 0.3)) / (2h) ≈
+            2 * SymbolicIntegration.real_atanh(0.3) / 0.5 rtol = 1.0e-6
+    end
 end
 
 @testset "Quadratic reciprocals across discriminant cases" begin
@@ -577,7 +700,7 @@ end
         ((1, 2, 1), (-3.0, -1.5, -0.5, 2.0)),
         ((0, 1, 1), (-2.0, -0.5, 0.5, 2.0)),
     )
-    for ((a, b, c), points) in cases, method in (nothing, RuleBasedMethod())
+    for ((a, b, c), points) in cases, method in (nothing, SymbolicIntegration.RuleBasedMethod())
         g(t) = 1 / (a + b * t + c * t^2)
         integral = isnothing(method) ? integrate(g(x), x) : integrate(g(x), x, method)
         f = Symbolics.build_function(integral, x; expression = Val(false))
