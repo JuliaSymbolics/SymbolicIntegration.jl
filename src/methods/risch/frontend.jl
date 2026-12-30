@@ -1921,6 +1921,16 @@ function euler_primitive(rational, u; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
+function euler_radical_parameter(v, d)
+    root = sqrt(v^2 + d)
+    return real(v) < 0 ? d / (root - v) : root + v
+end
+
+@register_symbolic euler_radical_parameter(v, d)
+
+@register_derivative euler_radical_parameter(v, d) 1 euler_radical_parameter(v, d) / sqrt(v^2 + d)
+@register_derivative euler_radical_parameter(v, d) 2 inv(2sqrt(v^2 + d))
+
 struct QuadraticEulerSlope{F, P, H} <: Function
     ratio::F
     jacobian::F
@@ -2355,8 +2365,7 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer, nested:
     rational === nothing && return nothing
     rational *= jacobian
     if nested
-        radicand, _ = first(values(radicals))
-        t = x - center + sqrt(radicand) / euler_coefficient(field(scale))
+        t = SymbolicUtils.term(euler_radical_parameter, x - center, d; type = Real, shape = SymbolicUtils.shape(x))
         return euler_primitive(rational, t; max_residue_degree)
     end
     has_unstable_pole(rational, >(0), d) && return nothing

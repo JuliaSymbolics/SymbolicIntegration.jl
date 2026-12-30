@@ -1,3 +1,5 @@
+using ForwardDiff: ForwardDiff
+
 @testset "Risch integration of nested radicals" begin
     @variables x
     evaluate(expr, t) = Symbolics.value(substitute(expr, Dict(x => t); fold = Val(true)))
@@ -125,6 +127,23 @@
             for point in points
                 @test isfinite(evaluate(primitive, point))
                 @test isapprox(evaluate(derivative, point), reference(BigFloat(point)); rtol = 1.0e-9, atol = 0)
+            end
+        end
+    end
+
+    @testset "Shifted quadratic Euler back-substitution" begin
+        method = RischMethod(catch_errors = false)
+        for center in (10, 100_000_000)
+            integrand = sqrt(x - 2center * sqrt(x) + (center^2 - 1))
+            primitive = integrate(integrand, x, method)
+            derivative = Symbolics.expand_derivatives(Differential(x)(primitive))
+            compiled = Symbolics.build_function(primitive, x; expression = Val(false))
+            for point in (1.0, 4.0, (2.0 * center)^2)
+                expected = sqrt((sqrt(BigFloat(point)) - center)^2 - 1)
+                @test isfinite(evaluate(primitive, point))
+                @test isfinite(compiled(point))
+                @test isapprox(evaluate(derivative, point), expected; rtol = 1.0e-9, atol = 0)
+                @test isapprox(ForwardDiff.derivative(compiled, point), expected; rtol = 1.0e-9, atol = 0)
             end
         end
     end

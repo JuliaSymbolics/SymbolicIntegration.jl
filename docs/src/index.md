@@ -51,7 +51,7 @@ Here is a quick table to see what each method can integrate:
 feature | Risch | Rule based
 --------|-------|-----------
 rational functions | ✅ | ✅
-non-integer powers | linear radicals and quadratic square roots | ✅
+non-integer powers | linear radicals, quadratic square roots, and [some nested radicals](methods/risch.md) that admit an exact rationalizing substitution | ✅
 exponential functions | ✅ | ✅
 logarithms  | ✅ | ✅
 trigonometric functions | ? | sometimes
