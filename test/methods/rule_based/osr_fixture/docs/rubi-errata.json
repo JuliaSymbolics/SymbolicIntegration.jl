@@ -1,0 +1,66 @@
+[
+  {
+    "file_identity": "rubi:1 Algebraic functions/1.1 Binomial products/1.1.1 Linear/1.1.1.1 (a+b x)^m",
+    "rule_id": 3,
+    "action": "replace",
+    "reason": "Test record: restates rule 3 so the test can check that a replacement is applied.",
+    "replacement": {
+      "constraints": [
+        [
+          "FreeQ",
+          [
+            "List",
+            "a",
+            "b"
+          ],
+          "x"
+        ]
+      ],
+      "pattern": [
+        "Int",
+        [
+          "Multiply",
+          1,
+          [
+            "Power",
+            [
+              "Add",
+              "a_",
+              [
+                "Multiply",
+                "b.",
+                "x_"
+              ]
+            ],
+            -1
+          ]
+        ],
+        "x_symbol"
+      ],
+      "result": [
+        "Multiply",
+        [
+          "Log",
+          [
+            "RemoveContent",
+            [
+              "Add",
+              "a",
+              [
+                "Multiply",
+                "b",
+                "x"
+              ]
+            ],
+            "x"
+          ]
+        ],
+        [
+          "Power",
+          "b",
+          -1
+        ]
+      ]
+    }
+  }
+]

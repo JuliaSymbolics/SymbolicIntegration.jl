@@ -15,6 +15,11 @@ AbstractIntegrationMethod
 integrate
 RischMethod
 RuleBasedMethod
+OSRRuleMethod
+OSRRuleSet
+load_osr_rules
+osr_rules
+osr_rule
 RischIntegrateMethod
 reload_rules
 ```
