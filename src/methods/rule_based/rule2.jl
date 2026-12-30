@@ -45,35 +45,6 @@ const op_map = Dict{Symbol, SymsType}(:+ => 0, :* => 1, :^ => 1)
 
 const SPECIAL_RULE_OPERATIONS = Dict(nameof(op) => op for op in SPECIAL_FUNCTION_OPERATIONS)
 
-# Integration rules whose `atanh` pattern may also match `real_atanh`. Each
-# entry was audited together with the integral in its right hand side: it
-# only uses the derivative of `atanh`, substitutes a new variable, or is the
-# direct polylogarithm form. Rules that rewrite `atanh` into `acoth`, into
-# plain logarithms, or into an `atanh` of a different argument are absent.
-# A primitive that still gains a plain logarithm, `atanh` or `acoth` from a
-# recursive integral is declined by `_real_branch_unsafe`.
-const REAL_ATANH_AUDITED_RULES = Set(
-    [
-        "7_3_1_1", "7_3_1_7",
-        "7_3_2_1", "7_3_2_5", "7_3_2_7", "7_3_2_9", "7_3_2_13",
-        "7_3_2_17", "7_3_2_19", "7_3_2_21",
-        "7_3_3_9", "7_3_3_11", "7_3_3_17", "7_3_3_19",
-    ]
-)
-
-function _expr_contains_symbol(expr, name::Symbol)
-    expr === name && return true
-    expr isa Expr || return false
-    return any(arg -> _expr_contains_symbol(arg, name), expr.args)
-end
-
-function _real_atanh_alias_allowed(rule::Pair{Expr, Expr}, identifier)
-    identifier !== nothing && return identifier in REAL_ATANH_AUDITED_RULES
-    _expr_contains_symbol(rule.first, :atanh) || return false
-    idx = findfirst(r -> r === rule, RULES)
-    return idx !== nothing && IDENTIFIERS[idx] in REAL_ATANH_AUDITED_RULES
-end
-
 function matches_rule_operation(op, name)
     name isa Symbol || return false
     if isdefined(@__MODULE__, name)
@@ -162,16 +133,8 @@ The function checks in this order:
 ((7)) finally for normal call confronts operation and arguments with data (by 
       calling ceoaa function). If operation of rule is + or *, does commutative
       checks
-
-An `atanh` in a rule also matches `real_atanh`, which has the same derivative,
-only when `rule2` or `rule3` passes `real_atanh_alias` for a rule listed in
-`REAL_ATANH_AUDITED_RULES`. The right hand side of such a match is built with
-`real_atanh` in place of `atanh`.
 """
-function check_expr_r(
-        data::SymsType, rule::Expr, matches::MatchDict;
-        tried = nothing, real_atanh_alias::Bool = false
-    )::MatchDict
+function check_expr_r(data::SymsType, rule::Expr, matches::MatchDict; tried = nothing)::MatchDict
     #    printdb(3,"Checking $data against $rule, with matches: $(matches...)")
     # rule.head != :call && error("It happened, rule head is not a call") #it should never happen TODO remove
     # ((1)) rule is a slot
@@ -185,7 +148,7 @@ function check_expr_r(
         tmp = rule.args[2:end]; tmp[p] = :(~$(rule.args[p + 1].args[2].args[2]))
         newr = Expr(:call, rule.args[1], tmp...)
         #        printdb(4, "$(rule.args[p+1]) deflost detected. first trying normal match")
-        rdict = check_expr_r(data, newr, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+        rdict = check_expr_r(data, newr, matches; tried = tried)
         rdict !== FAIL_DICT && return rdict::MatchDict
         #        printdb(4, "defslot normal match failed, trying modified one")
         # ((2.2)) if no normal match, check only the non-defslot part of the rule
@@ -198,7 +161,7 @@ function check_expr_r(
             deleteat!(tmp.args, p + 1)
         end
 
-        rdict = check_expr_r(data, tmp, matches; tried = tried, real_atanh_alias = real_atanh_alias) # this possibly contains more stuff than matches
+        rdict = check_expr_r(data, tmp, matches; tried = tried) # this possibly contains more stuff than matches
 
         rdict !== FAIL_DICT && return end_of_tree(rule.args[p + 1].args[2].args[2], get(op_map, rule.args[1], -1), rdict)
         #        printdb(4, "defslot failed also with the modified match :(")
@@ -227,7 +190,7 @@ function check_expr_r(
     if rule.args[1] === :^
         # try first normal checks
         if (operation(data) === ^)
-            rdict = ceoaa(arg_data, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+            rdict = ceoaa(arg_data, arg_rule, matches; tried = tried)
             rdict !== FAIL_DICT && return rdict::MatchDict
         end
         # try building frankestein arg_data (f.a.d.), a matemathically equivalent but in different form
@@ -258,7 +221,7 @@ function check_expr_r(
             return FAIL_DICT::MatchDict
         end
 
-        return ceoaa(fad, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)::MatchDict
+        return ceoaa(fad, arg_rule, matches; tried = tried)::MatchDict
     elseif rule.args[1] === :sqrt
         if (operation(data) === sqrt)
             tocheck = arg_data # normal checks
@@ -267,7 +230,7 @@ function check_expr_r(
         else
             return FAIL_DICT::MatchDict
         end
-        return ceoaa(tocheck, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)::MatchDict
+        return ceoaa(tocheck, arg_rule, matches; tried = tried)::MatchDict
     elseif rule.args[1] === :exp
         if (operation(data) === exp)
             tocheck = arg_data # normal checks
@@ -276,7 +239,7 @@ function check_expr_r(
         else
             return FAIL_DICT::MatchDict
         end
-        return ceoaa(tocheck, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)::MatchDict
+        return ceoaa(tocheck, arg_rule, matches; tried = tried)::MatchDict
     end
 
     neim_pass = false
@@ -315,12 +278,7 @@ function check_expr_r(
         #        printdb(4,"Applying neim trick, new arg_data is $arg_data")
     end
 
-    if rule.args[1] === :atanh && operation(data) === real_atanh
-        real_atanh_alias || return FAIL_DICT::MatchDict
-        matches = MatchDict(matches, :_real_atanh, data)
-    elseif !neim_pass && !matches_rule_operation(operation(data), rule.args[1])
-        return FAIL_DICT::MatchDict
-    end
+    neim_pass || matches_rule_operation(operation(data), rule.args[1]) || return FAIL_DICT::MatchDict
     if neim_pass && length(arg_data) > length(arg_rule) && length(arg_rule) == 2
         s1 = _is_bare_slot(arg_rule[1])
         s2 = _is_bare_slot(arg_rule[2])
@@ -328,7 +286,7 @@ function check_expr_r(
             slot_rule, other_rule = s1 ? (arg_rule[1], arg_rule[2]) : (arg_rule[2], arg_rule[1])
             return _match_quotient_as_product(
                 arguments(data)[1], arguments(data)[2], slot_rule, other_rule, matches;
-                tried = tried, real_atanh_alias = real_atanh_alias
+                tried = tried
             )
         end
     end
@@ -350,7 +308,7 @@ function check_expr_r(
         # commutative checks
         for perm_arg_data in permutations(arg_data) # is the same if done on arg_rule right?
             #            printdb(5,"trying this permutation $perm_arg_data")
-            matches_this_perm = ceoaa(perm_arg_data, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+            matches_this_perm = ceoaa(perm_arg_data, arg_rule, matches; tried = tried)
             # a binding that a previous condition already rejected is not retried
             already = tried !== nothing && any(m -> match_isequal(matches_this_perm, m), tried)
             if matches_this_perm !== FAIL_DICT && !already
@@ -362,7 +320,7 @@ function check_expr_r(
         return FAIL_DICT::MatchDict
     end
     # normal checks
-    return ceoaa(arg_data, arg_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)::MatchDict
+    return ceoaa(arg_data, arg_rule, matches; tried = tried)::MatchDict
 end
 
 """
@@ -426,7 +384,7 @@ real-typed rules do not receive abstract `Number` or complex coefficients.
 """
 function _match_quotient_as_product(
         n::SymsType, d::SymsType, slot_rule::Expr, other_rule, matches::MatchDict;
-        tried = nothing, real_atanh_alias::Bool = false
+        tried = nothing
     )::MatchDict
     has_x = haskey(matches, :x)
     x_var = has_x ? matches[:x] : nothing
@@ -445,7 +403,7 @@ function _match_quotient_as_product(
 
     if !(has_x && contains_var(d, x_var))
         for i in eachindex(n_factors)
-            m1 = check_expr_r(n_factors[i], other_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+            m1 = check_expr_r(n_factors[i], other_rule, matches; tried = tried)
             m1 === FAIL_DICT && continue
             rem = _symbolic_quotient(_product_excluding(n_factors, i), d)
             has_x && contains_var(rem, x_var) && continue
@@ -464,7 +422,7 @@ function _match_quotient_as_product(
         else
             _reciprocal(f)
         end
-        m1 = check_expr_r(inv_f, other_rule, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+        m1 = check_expr_r(inv_f, other_rule, matches; tried = tried)
         m1 === FAIL_DICT && continue
         rem = _symbolic_quotient(symbolic_isone(n) ? nothing : n, _product_excluding(d_factors, i))
         has_x && contains_var(rem, x_var) && continue
@@ -487,14 +445,11 @@ and calls check_expr_r for every couple.
 - arg_rule is a vector of Expr or Real
 - arg_data is of type ??? TODO maybe SymsType[]
 """
-@inline function ceoaa(
-        arg_data, arg_rule::Vector{Any}, matches::MatchDict;
-        tried = nothing, real_atanh_alias::Bool = false
-    )
+@inline function ceoaa(arg_data, arg_rule::Vector{Any}, matches::MatchDict; tried = nothing)
     #    printdb(4,"ceoaa start <---")
     for (a, b) in zip(arg_data, arg_rule)
         #        printdb(4,"ceoaa iter")
-        matches = check_expr_r(a, b, matches; tried = tried, real_atanh_alias = real_atanh_alias)
+        matches = check_expr_r(a, b, matches; tried = tried)
         #        matches===FAIL_DICT && printdb(4, "ceoaa fail <---")
         matches === FAIL_DICT && return FAIL_DICT::MatchDict
         # else the match has been added (or not added but confirmed)
@@ -537,10 +492,7 @@ helper function for when you reach the end of the symbolic tree and you either:
 end
 
 # for when the rule contains a symbol, like ℯ
-function check_expr_r(
-        data::SymsType, rule::Symbol, matches::MatchDict;
-        tried = nothing, real_atanh_alias::Bool = false
-    )
+function check_expr_r(data::SymsType, rule::Symbol, matches::MatchDict; tried = nothing)
     #    printdb(3,"Checking $data against ℯ, with matches: $(matches...)")
     if rule == :ℯ
         SymbolicUtils.unwrap_const(data) === ℯ && return matches::MatchDict
@@ -550,10 +502,7 @@ function check_expr_r(
     error("rule is a symbol that is not ℯ")
 end
 # for when the rule contains a constant, a literal number
-function check_expr_r(
-        data::SymsType, rule::Real, matches::MatchDict;
-        tried = nothing, real_atanh_alias::Bool = false
-    )
+function check_expr_r(data::SymsType, rule::Real, matches::MatchDict; tried = nothing)
     #    printdb(3,"Checking $data against the real $rule, with matches: $(matches...)")
     unw = unwrap_const(data)
     if isa(unw, Real)
@@ -565,7 +514,6 @@ function check_expr_r(
 end
 
 const RULE_RHS_CACHE = IdDict{Expr, Function}()
-const REAL_ATANH_RULE_RHS_CACHE = IdDict{Expr, Function}()
 const RULE_RHS_LOCK = ReentrantLock()
 
 function rule_rhs_slot(matches::MatchDict, slot)
@@ -573,87 +521,7 @@ function rule_rhs_slot(matches::MatchDict, slot)
     return SymbolicUtils.unwrap_const(matches[slot])
 end
 
-# Operations that are not real-valued on every real interval where
-# `real_atanh` is finite. A primitive built through the `real_atanh` alias
-# that contains one of them, whether from the rule itself or from a
-# recursive integral, is declined in favour of the held integral.
-const _REAL_BRANCH_UNSAFE_OPS = (log, log1p, log2, log10, atanh, acoth)
-
-_real_branch_unsafe(expr) = any(op -> contains_op(op, expr), _REAL_BRANCH_UNSAFE_OPS)
-
-_contains_real_atanh(expr) = contains_op(real_atanh, expr)
-
-function _leaf_vars(expr, vars = Set{Any}())
-    expr = SymbolicUtils.unwrap(expr)
-    if iscall(expr)
-        for arg in arguments(expr)
-            _leaf_vars(arg, vars)
-        end
-    elseif SymbolicUtils.issym(expr)
-        push!(vars, expr)
-    end
-    return vars
-end
-
-function _op_argument_vars(expr, matches, vars = Set{Any}())
-    expr = SymbolicUtils.unwrap(expr)
-    iscall(expr) || return vars
-    if matches(operation(expr))
-        for arg in arguments(expr)
-            _leaf_vars(arg, vars)
-        end
-    end
-    for arg in arguments(expr)
-        _op_argument_vars(arg, matches, vars)
-    end
-    return vars
-end
-
-_is_real_branch_unsafe_op(op) = any(o -> o === op, _REAL_BRANCH_UNSAFE_OPS)
-
-function _is_monomial(expr)
-    expr = SymbolicUtils.unwrap(expr)
-    SymbolicUtils.unwrap_const(expr) isa Number && return true
-    SymbolicUtils.issym(expr) && return true
-    if ispow(expr)
-        base, exponent = arguments(expr)
-        return _is_monomial(base) && SymbolicUtils.unwrap_const(exponent) isa Number
-    end
-    return isprod(expr) && all(_is_monomial, arguments(expr))
-end
-
-function _branch_unsafe_argument_vars(expr, vars = Set{Any}())
-    expr = SymbolicUtils.unwrap(expr)
-    iscall(expr) || return vars
-    op = operation(expr)
-    args = arguments(expr)
-    # A logarithm of a monomial is the ordinary primitive of a monomial
-    # reciprocal summand. A logarithm of a sum next to `real_atanh` is a
-    # fragment of the `log(1 - z^2)` branch instead.
-    if !(op === log && length(args) == 1 && _is_monomial(args[1])) &&
-            _is_real_branch_unsafe_op(op)
-        for arg in args
-            _leaf_vars(arg, vars)
-        end
-    end
-    for arg in args
-        _branch_unsafe_argument_vars(arg, vars)
-    end
-    return vars
-end
-
-# Whether `real_atanh` occurs together with an operation that is not
-# real-valued on its domain, over a shared variable. A logarithm of a
-# monomial, from an independent reciprocal summand or a constant factor,
-# does not make the primitive branch-unsafe.
-function _real_branch_pair_unsafe(expr)
-    atanh_vars = _op_argument_vars(expr, op -> op === real_atanh)
-    isempty(atanh_vars) && return false
-    unsafe_vars = _branch_unsafe_argument_vars(expr)
-    return !isempty(intersect(atanh_vars, unsafe_vars))
-end
-
-function lower_rule_rhs(rhs::Expr, matches::Symbol, slots, body::Expr; use_real_atanh::Bool = false)
+function lower_rule_rhs(rhs::Expr, matches::Symbol, slots, body::Expr)
     if rhs.head === :call && rhs.args[1] === :~
         slot = rhs.args[2]
         return get!(slots, slot) do
@@ -663,32 +531,23 @@ function lower_rule_rhs(rhs::Expr, matches::Symbol, slots, body::Expr; use_real_
         end
     end
     lowered = Expr(rhs.head)
-    append!(
-        lowered.args,
-        lower_rule_rhs(arg, matches, slots, body; use_real_atanh = use_real_atanh) for arg in rhs.args
-    )
+    append!(lowered.args, lower_rule_rhs(arg, matches, slots, body) for arg in rhs.args)
     if rhs.head === :call && rhs.args[1] === :sqrt
         lowered.args[1] = :rubi_sqrt
     end
     return lowered
 end
 
-function lower_rule_rhs(rhs::Symbol, matches, slots, body; use_real_atanh::Bool = false)
-    return use_real_atanh && rhs === :atanh ? :real_atanh : rhs
-end
-lower_rule_rhs(rhs::Union{QuoteNode, Real, String}, matches, slots, body; use_real_atanh::Bool = false) = rhs
-lower_rule_rhs(::LineNumberNode, matches, slots, body; use_real_atanh::Bool = false) = nothing
+lower_rule_rhs(rhs::Union{QuoteNode, Symbol, Real, String}, matches, slots, body) = rhs
+lower_rule_rhs(::LineNumberNode, matches, slots, body) = nothing
 
-function compiled_rule_rhs(rhs::Expr; use_real_atanh::Bool = false)
-    cache = use_real_atanh ? REAL_ATANH_RULE_RHS_CACHE : RULE_RHS_CACHE
+function compiled_rule_rhs(rhs::Expr)
     return lock(RULE_RHS_LOCK) do
-        get!(cache, rhs) do
+        get!(RULE_RHS_CACHE, rhs) do
             matches = gensym(:matches)
             body = Expr(:block)
             # Resolve every slot before evaluating the rule, including untaken branches.
-            lowered = lower_rule_rhs(
-                rhs, matches, Dict{Symbol, Symbol}(), body; use_real_atanh = use_real_atanh
-            )
+            lowered = lower_rule_rhs(rhs, matches, Dict{Symbol, Symbol}(), body)
             push!(body.args, lowered)
             eval(:(($matches::MatchDict) -> $body))
         end
@@ -698,7 +557,6 @@ end
 function clear_rule_rhs_cache!()
     return lock(RULE_RHS_LOCK) do
         empty!(RULE_RHS_CACHE)
-        empty!(REAL_ATANH_RULE_RHS_CACHE)
     end
 end
 
@@ -710,23 +568,15 @@ rule: of the form :(e1) => :(e2), where e1 is a Expr representing any
 symbolic operation
 expr: the input symbolic expression to check
 """
-function rule2(
-        rule::Pair{Expr, Expr}, expr::SymsType; identifier = nothing
-    )::Union{SymsType, Nothing}
+function rule2(rule::Pair{Expr, Expr}, expr::SymsType)::Union{SymsType, Nothing}
     # global indentation_zero = length(stacktrace())
     #    printdb(1, "Applying $rule on $expr")
-    alias = _real_atanh_alias_allowed(rule, identifier)
-    m = check_expr_r(expr, rule.first, MatchDict(); real_atanh_alias = alias)
+    m = check_expr_r(expr, rule.first, MatchDict())
     #    m===FAIL_DICT && printdb(1,"Rule failed to match")
     m === FAIL_DICT && return nothing::Nothing
     #    printdb(1,"Rule matched successfully")
     # rule.second==:(~~) && return m # useful for debug
-    use_real_atanh = haskey(m, :_real_atanh)
-    result = Base.invokelatest(compiled_rule_rhs(rule.second; use_real_atanh = use_real_atanh), m)
-    if use_real_atanh && result isa SymsType && _real_branch_unsafe(result)
-        return nothing::Nothing
-    end
-    return result
+    return Base.invokelatest(compiled_rule_rhs(rule.second), m)
 end
 
 """
@@ -739,35 +589,23 @@ integration variable. So every rule is written assuming ~x is the integration va
 - integrand: the input integration expression
 - integration_var: the input integration variable
 """
-function rule3(
-        rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType;
-        identifier = nothing
-    )::Union{SymsType, Nothing, Declined}
+function rule3(rule::Pair{Expr, Expr}, integrand::SymsType, integration_var::SymsType)::Union{SymsType, Nothing, Declined}
     # global indentation_zero = length(stacktrace())
     #    printdb(1, "Applying $rule on $integrand")
     # a matched binding whose condition fails can still have another valid
     # binding for the same LHS, so retry matching with rejected bindings
     # excluded instead of moving on to the next rule
-    alias = _real_atanh_alias_allowed(rule, identifier)
     tried_bindings = MatchDict[]
     for _ in 1:64
-        m = check_expr_r(
-            integrand, rule.first, MatchDict(:x, integration_var);
-            tried = tried_bindings, real_atanh_alias = alias
-        )
+        m = check_expr_r(integrand, rule.first, MatchDict(:x, integration_var); tried = tried_bindings)
         #    m===FAIL_DICT && printdb(1,"Rule failed to match")
         m === FAIL_DICT && return nothing::Nothing
         any(t -> match_isequal(m, t), tried_bindings) && return nothing::Nothing
         push!(tried_bindings, m)
         #    printdb(1,"Rule matched successfully")
         # rule.second==:(~~) && return m # useful for debug
-        use_real_atanh = haskey(m, :_real_atanh)
-        result = Base.invokelatest(compiled_rule_rhs(rule.second; use_real_atanh = use_real_atanh), m)
-        result === nothing && continue
-        if use_real_atanh && result isa SymsType && _real_branch_unsafe(result)
-            continue
-        end
-        return result
+        result = Base.invokelatest(compiled_rule_rhs(rule.second), m)
+        result !== nothing && return result
     end
     return nothing::Nothing
 end

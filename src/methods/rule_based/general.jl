@@ -1098,6 +1098,39 @@ function real_atanh_primitive(a, b, c, n, x)
     end
 end
 
+const _REAL_BRANCH_UNSAFE_OPS = (log, log1p, log2, log10, atanh, acoth)
+
+function _guard_real_atanh_rule(result)
+    result isa SymbolicUtils.BasicSymbolic || return result
+    return any(op -> contains_op(op, result), _REAL_BRANCH_UNSAFE_OPS) ? nothing : result
+end
+
+function _is_monomial(expr)
+    expr = SymbolicUtils.unwrap(expr)
+    SymbolicUtils.unwrap_const(expr) isa Number && return true
+    SymbolicUtils.issym(expr) && return true
+    if ispow(expr)
+        base, exponent = arguments(expr)
+        return _is_monomial(base) && SymbolicUtils.unwrap_const(exponent) isa Number
+    end
+    return isprod(expr) && all(_is_monomial, arguments(expr))
+end
+
+function _real_branch_pair_unsafe(expr::SymbolicUtils.BasicSymbolic{T}) where {T}
+    atanh_vars = Set{SymbolicUtils.BasicSymbolic{T}}()
+    unsafe_vars = empty(atanh_vars)
+    return SymbolicUtils.query(expr) do node
+        iscall(node) || return false
+        op = operation(node)
+        if op === real_atanh
+            SymbolicUtils.search_variables!(atanh_vars, node; is_atomic = SymbolicUtils.issym)
+        elseif op in _REAL_BRANCH_UNSAFE_OPS && !(op === log && length(arguments(node)) == 1 && _is_monomial(only(arguments(node))))
+            SymbolicUtils.search_variables!(unsafe_vars, node; is_atomic = SymbolicUtils.issym)
+        end
+        return !isdisjoint(atanh_vars, unsafe_vars)
+    end
+end
+
 # Placeholder operations used only while generating C code. Their names are
 # unique to this package, so expanding them in the generated source cannot
 # affect an unrelated operation that happens to share a name such as
@@ -1115,61 +1148,30 @@ function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_branch_log),
     return SymbolicUtils.ShapeVecT()
 end
 
+const _C_LOWERING = Dict(
+    real_atanh => symbolicintegration_c_real_atanh,
+    branch_log => symbolicintegration_c_branch_log,
+)
+
 function _contains_c_lowered_op(expr)
     expr = Symbolics.unwrap(expr)
-    iscall(expr) || return false
-    op = operation(expr)
-    (op === real_atanh || op === branch_log) && return true
-    return any(_contains_c_lowered_op, arguments(expr))
+    return expr isa SymbolicUtils.BasicSymbolic &&
+        SymbolicUtils.query(node -> iscall(node) && haskey(_C_LOWERING, operation(node)), expr)
 end
-
-function _c_lowering_substitute(expr)
-    expr = Symbolics.unwrap(expr)
-    iscall(expr) || return expr
-    op = operation(expr)
-    args = map(_c_lowering_substitute, arguments(expr))
-    op === real_atanh && return symbolicintegration_c_real_atanh(args...)
-    op === branch_log && return symbolicintegration_c_branch_log(args...)
-    return maketerm(typeof(expr), op, args, metadata(expr))
-end
-
-_ctarget_unwrap(e::Num) = Symbolics.value(e)
-_ctarget_unwrap(e) = e
-
-_ctarget_needs_lowering(ex) = any(e -> _contains_c_lowered_op(_ctarget_unwrap(e)), ex)
-
-_ctarget_lowered_array(ex) = map(e -> _c_lowering_substitute(_ctarget_unwrap(e)), ex)
 
 const _C_REAL_ATANH_HELPER = "static double symbolicintegration_c_real_atanh(double z) { return atanh(fabs(z) > 1.0 ? 1.0 / z : z); }\n"
 const _C_BRANCH_LOG_HELPER = "static double symbolicintegration_c_branch_log(double z) { return log(fabs(z)); }\n"
 
-function _inject_c_helpers(src::String)
-    helpers = IOBuffer()
-    occursin("symbolicintegration_c_real_atanh(", src) && print(helpers, _C_REAL_ATANH_HELPER)
-    occursin("symbolicintegration_c_branch_log(", src) && print(helpers, _C_BRANCH_LOG_HELPER)
-    position(helpers) == 0 && return src
-    text = String(take!(copy(helpers)))
-    include_line = "#include <math.h>"
-    r = findfirst(include_line, src)
-    r === nothing && return include_line * "\n" * text * src
-    return src[1:last(r)] * "\n" * text * src[(last(r) + 1):end]
+function _inject_c_helpers(src)
+    return "#include <math.h>\n" *
+        (occursin("symbolicintegration_c_real_atanh(", src) ? _C_REAL_ATANH_HELPER : "") *
+        (occursin("symbolicintegration_c_branch_log(", src) ? _C_BRANCH_LOG_HELPER : "") *
+        replace(src, "#include <math.h>\n" => ""; count = 1)
 end
-
-_ctarget_finish_source(src::AbstractString) = _inject_c_helpers(String(src))
-_ctarget_finish_source(src) = src
 
 _ctarget_dlext() = Sys.iswindows() ? "dll" : Sys.isapple() ? "dylib" : "so"
 
-function _ctarget_compile_callable(target, lowered, args, kwargs)
-    kw = NamedTuple(kwargs)
-    libpath = string(get(kw, :libpath, tempname()))
-    fname = Symbol(get(kw, :fname, :diffeqf))
-    compiler = string(get(kw, :compiler, :gcc))
-    src = Symbolics._build_function(
-        target, lowered, args...;
-        merge(kw, (; expression = Val{true}, libpath = libpath))...
-    )
-    src = _inject_c_helpers(String(src))
+function _ctarget_compile_callable(src, args, libpath, fname, compiler)
     lib = libpath * "." * _ctarget_dlext()
     cmd = `$compiler -fPIC -O3 -xc -shared -o $lib -`
     proc = open(cmd, "w")
@@ -1192,41 +1194,37 @@ function _ctarget_compile_callable(target, lowered, args, kwargs)
     return (du, args...) -> Base.invokelatest(inner, du, args...)
 end
 
-# Symbolics' C target emits a call named after each symbolic operation and
-# has no operation-specific lowering, so intercept only the expressions that
-# contain this package's two operations, identified by the actual function
-# objects. The placeholder calls are kept as calls (their argument is
-# evaluated once by C) and the helper definitions above are emitted once.
-macro _ctarget_method(decl)
-    exname = decl.args[3].args[1]
-    return quote
-        function Symbolics._build_function(
-                target::Symbolics.CTarget, $(esc(decl.args[3])), args...; kwargs...
-            )
-            _ctarget_needs_lowering($(esc(exname))) || return invoke(
-                Symbolics._build_function,
-                Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
-                target, $(esc(exname)), args...; kwargs...
-            )
-            lowered = _ctarget_lowered_array($(esc(exname)))
-            expression = haskey(kwargs, :expression) ? kwargs[:expression] : Val(true)
-            if expression === Val{true} || expression == Val(true)
-                src = invoke(
-                    Symbolics._build_function,
-                    Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
-                    target, lowered, args...; kwargs...
-                )
-                return _ctarget_finish_source(src)
-            else
-                return _ctarget_compile_callable(target, lowered, args, kwargs)
-            end
-        end
-    end
+# Lower by operation identity so unrelated functions with the same name keep
+# their own C spelling. C helpers evaluate each argument once.
+function Symbolics._build_function(
+        target::Symbolics.CTarget,
+        ex::AbstractArray{T}, args...;
+        expression = Val{true}, libpath = tempname(), fname = :diffeqf, compiler = :gcc,
+        kwargs...
+    ) where {T <: Union{Num, SymbolicUtils.BasicSymbolic}}
+    return _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
 end
 
-@_ctarget_method f(target, ex::AbstractArray{Num})
-@_ctarget_method f(target, ex::AbstractArray{Any})
-@_ctarget_method f(target, ex::AbstractArray{<:SymbolicUtils.BasicSymbolic})
+function Symbolics._build_function(
+        target::Symbolics.CTarget, ex::AbstractArray{Any}, args...;
+        expression = Val{true}, libpath = tempname(), fname = :diffeqf, compiler = :gcc, kwargs...
+    )
+    return _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
+end
+
+function _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
+    lower = any(_contains_c_lowered_op, ex)
+    lowered = lower ? map(e -> SymbolicUtils.substitute(Symbolics.unwrap(e), _C_LOWERING), ex) : ex
+    src = invoke(
+        Symbolics._build_function, Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
+        target, lowered, args...;
+        expression = lower ? Val{true} : expression, libpath, fname, compiler, kwargs...
+    )
+    lower || return src
+    src = _inject_c_helpers(src)
+    return expression === Val{true} || expression == Val(true) ?
+        src : _ctarget_compile_callable(src, args, string(libpath), Symbol(fname), string(compiler))
+end
 
 function Symbolics._build_function(
         target::Symbolics.CTarget, ex::SymbolicUtils.BasicSymbolic, args...; kwargs...
