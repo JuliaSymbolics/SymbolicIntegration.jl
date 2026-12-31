@@ -31,7 +31,6 @@ module SymbolicIntegration
     using Elliptic: Elliptic, E, F, K
     using FresnelIntegrals: FresnelIntegrals
     using HypergeometricFunctions: HypergeometricFunctions
-    using Logging: Logging
     using Nemo: Nemo, FieldElem, FieldElement, FracElem, FracField, MPolyRingElem,
         PolyRing, PolyRingElem, QQBarField, QQBarFieldElem, QQFieldElem, RingElem,
         RingElement, algebraic_closure, base_ring, coeff, coefficients, conjugates,
