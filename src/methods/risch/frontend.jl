@@ -288,6 +288,10 @@ end
 
 algebraic_real(a::AlgebraicRoot) = BigFloat(real(Nemo.AcbField(precision(BigFloat))(a.value)))
 algebraic_imag(a::AlgebraicRoot) = BigFloat(imag(Nemo.AcbField(precision(BigFloat))(a.value)))
+SymbolicUtils.promote_symtype(::typeof(algebraic_real), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_real), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
+SymbolicUtils.promote_symtype(::typeof(algebraic_imag), ::Type{AlgebraicRoot}) = Real
+SymbolicUtils.promote_shape(::typeof(algebraic_imag), ::SymbolicUtils.ShapeT) = SymbolicUtils.ShapeVecT()
 
 function pole_log_primitive(residue::QQBarFieldElem, pole::QQBarFieldElem, x)
     # The exact complex roots are constants in the symbolic expression.
@@ -2428,22 +2432,40 @@ end
 function replace_risch_coordinate(node::T, x::T, coordinate::T, cache::IdDict{T, T}, matched) where {T}
     iscall(node) || return node
     node === x && return coordinate
-    return get!(cache, node) do
-        same_risch_atom(node, x, matched) && return coordinate
-        SymbolicUtils.default_substitute_filter(node) || return node
-        args = arguments(node)
-        all(SymbolicUtils.isconst, args) && return node
-        replaced = map(arg -> replace_risch_coordinate(arg, x, coordinate, cache, matched), args)
-        all(i -> args[i] === replaced[i], eachindex(args)) && return node
+    cached = get(cache, node, nothing)
+    cached !== nothing && return cached
+    if same_risch_atom(node, x, matched)
+        return cache[node] = coordinate
+    end
+    if !SymbolicUtils.default_substitute_filter(node)
+        return cache[node] = node
+    end
+    args = @inline arguments(node)
+    replaced = nothing
+    for i in eachindex(args)
+        arg = args[i]
+        new_arg = replace_risch_coordinate(arg, x, coordinate, cache, matched)
+        if new_arg !== arg
+            if replaced === nothing
+                replaced = copy(args)
+            end
+            replaced[i] = new_arg
+        end
+    end
+    result = if replaced === nothing
+        node
+    else
         op, meta = operation(node), metadata(node)
         if SymbolicUtils.isterm(node)
             # Keep held arithmetic intact until the exact-coefficient pass.
-            return SymbolicUtils.Term{SymbolicUtils.SymReal}(
+            SymbolicUtils.Term{SymbolicUtils.SymReal}(
                 op, replaced; type = SymbolicUtils.symtype(node), shape = SymbolicUtils.shape(node), metadata = meta
             )
+        else
+            maketerm(T, op, replaced, meta)
         end
-        return maketerm(T, op, replaced, meta)
     end
+    return cache[node] = result
 end
 
 function integrate_risch(

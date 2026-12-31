@@ -6,47 +6,6 @@
 #
 
 
-function HermiteReduce_original(A::PolyRingElem{T}, D::PolyRingElem{T}) where {T <: FieldElement}
-    # See Bronstein's book, Section 2.2, p. 40
-    Ds = Squarefree(D)
-    n = length(Ds)
-    P, As = PartialFraction(A, [Ds[j]^j for j in 1:n])
-    g = zero(D) // one(D) # rational function with value 0
-    h = P + As[1] // Ds[1] # rational function
-    for k in 2:n
-        if degree(Ds[k]) > 0
-            V = Ds[k]
-            for j in (k - 1):-1:1
-                B, C = gcdx(derivative(V), V, -divexact(As[k], j))
-                g += B // V^j
-                As[k] = -j * C - derivative(B)
-            end
-            h += As[k] // V
-        end
-    end
-    return g, h
-end
-
-function HermiteReduce_quadratic(A::PolyRingElem{T}, D::PolyRingElem{T}) where {T <: FieldElement}
-    # See Bronstein's book, Section 2.2, p. 41
-    g = zero(D) // one(D) # rational function with value 0
-    Ds = Squarefree(D)
-    m = length(Ds)
-    for i in 2:m
-        if degree(Ds[i]) > 0
-            V = Ds[i]
-            U = divexact(D, V^i)
-            for j in (i - 1):-1:1
-                B, C = gcdx(U * derivative(V), V, -divexact(A, j))
-                g += B // V^j
-                A = -j * C - U * derivative(B)
-            end
-            D = U * V
-        end
-    end
-    return g, A // D
-end
-
 function HermiteReduce(A::PolyRingElem{T}, D::PolyRingElem{T}) where {T <: FieldElement}
     # See Bronstein's book, Section 2.2, p. 44
     g = zero(D) // one(D) # rational function with value 0

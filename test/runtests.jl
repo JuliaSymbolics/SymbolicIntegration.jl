@@ -8,10 +8,13 @@ const TEST_GROUP = get(ENV, "TEST_GROUP", "all")
 
 if lowercase(TEST_GROUP) == "qa"
     using Pkg
-    Pkg.activate(joinpath(@__DIR__, "qa"))
-    Pkg.develop(Pkg.PackageSpec(path = dirname(@__DIR__)))
-    Pkg.instantiate()
-    include("qa/qa.jl")
+    mktempdir() do qa_project
+        cp(joinpath(@__DIR__, "qa", "Project.toml"), joinpath(qa_project, "Project.toml"))
+        Pkg.activate(qa_project)
+        Pkg.develop(Pkg.PackageSpec(path = dirname(@__DIR__)))
+        Pkg.instantiate()
+        include("qa/qa.jl")
+    end
     exit()
 end
 
