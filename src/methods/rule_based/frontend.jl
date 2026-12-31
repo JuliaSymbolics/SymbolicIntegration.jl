@@ -229,11 +229,18 @@ end
 const _LINEARITY_RULES = ("0_1_0", "0_1_8", "0_1_12", "0_1_12_1", "0_1_12_2", "0_1_12_3")
 
 function _resolve_rule_result(problem, rewritten, rule_id, visited, check_branches)
+    # This rule integrates the logarithmic derivative of a quadratic.
+    if check_branches && rule_id == "1_1_2_2_1"
+        return substitute(rewritten, log => branch_log)
+    end
     result = repeated_prewalk(rewritten; visited, check_branches)
-    # Linearity rules leave each dependent integral to be checked separately.
-    if check_branches && !(rule_id in _LINEARITY_RULES) &&
-            SymbolicUtils.query(_is_real_atanh_call, first(arguments(problem))) &&
-            _real_branch_pair_unsafe(result)
+    if !check_branches || !SymbolicUtils.query(_is_real_atanh_call, first(arguments(problem)))
+        return result
+    end
+    if rule_id in _LINEARITY_RULES
+        # Linearity checks each integral separately. Keep the original if none advanced.
+        return isequal(result, rewritten) && contains_int(result) ? problem : result
+    elseif _real_branch_pair_unsafe(result)
         return problem
     end
     return result

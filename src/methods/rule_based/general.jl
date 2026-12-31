@@ -1177,7 +1177,7 @@ const _C_BRANCH_BODIES = (
     (branch_log, :symbolicintegration_c_branch_log, "log(fabs(z))"),
 )
 
-_c_rhs(expr) = Symbolics.unwrap(expr)
+_c_rhs(expr) = Symbolics.value(expr)
 _c_rhs(eq::Symbolics.Equation) = eq.rhs
 
 function _contains_c_lowered_op(expr)

@@ -679,6 +679,15 @@ end
             @test values ≈ expected rtol = 1.0e-12
         end
     end
+    outputs = Union{Num, Int}[first 2; 1 3]
+    for (columnmajor, expected) in (
+            (true, [atanh(0.5), 1.0, 2.0, 3.0]),
+            (false, [atanh(0.5), 2.0, 1.0, 3.0]),
+        )
+        csrc = Symbolics.build_function(outputs, [x]; target = Symbolics.CTarget(), columnmajor)
+        values = compile_and_call(csrc, (0.5,); nout = 4)
+        values === nothing || @test values ≈ expected
+    end
 
     # The callable `expression = Val(false)` form compiles through the helpers.
     if Sys.islinux() && Sys.which("gcc") !== nothing
@@ -760,11 +769,15 @@ end
         hfun = Symbolics.build_function(H, x, y; expression = Val(false))
         @test (hfun(0.5 + h, 0.3) - hfun(0.5 - h, 0.3)) / (2h) ≈
             2 * SymbolicIntegration.real_atanh(0.3) / 0.5 rtol = 1.0e-6
-        for (term, slope) in ((2 / (1 + x), 2 / 1.5), (2x / (1 + x^2), 1 / 1.25))
-            mixed = route(F + term, method)
+        for summand in (2 / (1 + x), 2x / (1 + x^2), x / (1 - x^2))
+            mixed = route(F + summand, method)
             @test !SymbolicIntegration.contains_int(mixed)
             f = Symbolics.build_function(mixed, x; expression = Val(false))
-            @test (f(0.5 + h) - f(0.5 - h)) / (2h) ≈ atanh(0.5) + slope rtol = 1.0e-6
+            summand_at = Symbolics.build_function(summand, x; expression = Val(false))
+            for (t, atanh_arg) in ((0.5, 0.5), (1.25, 0.8))
+                @test isfinite(f(t))
+                @test (f(t + h) - f(t - h)) / (2h) ≈ atanh(atanh_arg) + summand_at(t) rtol = 1.0e-6
+            end
         end
         indexed = Symbolics.substitute(F, x => a[2]) / (1 + a[1])
         primitive = isnothing(method) ? integrate(indexed, a[1]) : integrate(indexed, a[1], method)

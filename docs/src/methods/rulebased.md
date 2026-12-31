@@ -158,6 +158,7 @@ If I define a rule with this pattern `@rule ((~!a) + (~!b)*(~x))^(~m)*((~!c) + (
 
 
 ## Minor
+- Quadratic antiderivatives can contain private branch operations supported by Symbolics' Julia and C targets. MATLAB, Stan and Maxima require separate lowering for those operations.
 - in runtests, exp(x) is not recognized as ℯ^x. This is because integration produces a ℯ^x that doesnt get automatically translated into exp(x) like happens in the REPL
 - some constants other than roots of numbers are not treated symbolically but immediately calculated. So instead of the beautiful `integrate(2^x) = 2^x / log(2)`, i have `integrate(2^x) = 2^x / 0.6931471805599453`. Or instead of `integrate((2/sqrt(π))*exp(-x^2)) = SpecialFunctions.erf(x)` I have  `integrate((2/sqrt(π))*exp(-x^2)) = 0.9999999999999999SpecialFunctions.erf(x)`
 - the variable USE_GAMMA is used to choose if gamma function is used in the results or not. But right now is not configurable by the user, and if changed doesnt change the behaviour of th eintegration but a reload_rules() is needed, i dont know why.
