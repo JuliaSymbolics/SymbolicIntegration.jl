@@ -42,23 +42,34 @@ import SymbolicIntegration
             @test !occursin("Internal error: encountered unexpected error during compilation", diagnostics)
         end
 
-        warm_script = """
-        using SymbolicIntegration, Symbolics
-        @variables x
-        integrate(exp(x) * sin(x), x, RischMethod(; catch_errors = false))
-        """
-        trace = joinpath(project, "trace.jl")
         cache_flags = VERSION >= v"1.11" ? ["--compiled-modules=strict", "--pkgimages=existing"] : String[]
-        warm_cmd = `$cmd $cache_flags --trace-compile=$trace -e $warm_script`
-        mktemp(project) do _, output
-            loaded = success(pipeline(addenv(warm_cmd, "JULIA_DEPOT_PATH" => depot); stdout = output, stderr = output))
-            diagnostics = read(seekstart(output), String)
-            loaded || print(stderr, diagnostics)
-            @test loaded
-            @test !occursin(r"Loaded \d+ rules from \d+ files", diagnostics)
-            @test !occursin("Internal error: encountered unexpected error during compilation", diagnostics)
-            unexpected = filter(line -> occursin("CoupledDECancelExp", line), readlines(trace))
-            @test isempty(unexpected)
+        for (integrand, specialization) in (
+                ("exp(x) * sin(x)", "CoupledDECancelExp"),
+                ("log(x) + log(1 + x) + log(2 + x)", "ParamPolyRischDE"),
+            )
+            @testset "$specialization cache reuse" begin
+                warm_script = """
+                using SymbolicIntegration, Symbolics
+                @variables x
+                f = $integrand
+                result = integrate(f, x, RischMethod(; catch_errors = false))
+                residual = Symbolics.derivative(result, x) - f
+                evaluate = Symbolics.build_function(residual, x; expression = Val(false))
+                @assert all(point -> abs(evaluate(point)) < 1.0e-8, (0.7 + 0im, 1.2 + 0im, 1.8 + 0im))
+                """
+                trace = joinpath(project, "$specialization.jl")
+                warm_cmd = `$cmd $cache_flags --trace-compile=$trace -e $warm_script`
+                mktemp(project) do _, output
+                    loaded = success(pipeline(addenv(warm_cmd, "JULIA_DEPOT_PATH" => depot); stdout = output, stderr = output))
+                    diagnostics = read(seekstart(output), String)
+                    loaded || print(stderr, diagnostics)
+                    @test loaded
+                    @test !occursin(r"Loaded \d+ rules from \d+ files", diagnostics)
+                    @test !occursin("Internal error: encountered unexpected error during compilation", diagnostics)
+                    unexpected = filter(line -> occursin(specialization, line), readlines(trace))
+                    @test isempty(unexpected)
+                end
+            end
         end
     end
 end
