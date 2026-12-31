@@ -1061,8 +1061,12 @@ the constant `±im * π / 2`.
 """
 real_atanh(z::Real) = -1 <= z <= 1 ? atanh(z) : atanh(inv(z))
 real_atanh(z::Number) = atanh(z)
-@register_symbolic real_atanh(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(real_atanh), args...) = Number
+real_atanh(z::Missing) = missing
+function real_atanh(z::SymbolicUtils.BasicSymbolic{T}) where {T}
+    value = unwrap_const(z)
+    return value === z ? SymbolicUtils.term(real_atanh, z; vartype = T) : real_atanh(value)
+end
+SymbolicUtils.promote_symtype(::typeof(real_atanh), ::Type{T}) where {T} = T <: Real ? Real : Number
 real_atanh(z::Num) = wrap_scalar_result(real_atanh(Symbolics.unwrap(z)))
 function SymbolicUtils.promote_shape(::typeof(real_atanh), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
@@ -1079,8 +1083,12 @@ derivative is `1 / z` on every interval and off the real axis.
 """
 branch_log(z::Real) = log(abs(z))
 branch_log(z::Number) = log(z)
-@register_symbolic branch_log(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(branch_log), args...) = Number
+branch_log(z::Missing) = missing
+function branch_log(z::SymbolicUtils.BasicSymbolic{T}) where {T}
+    value = unwrap_const(z)
+    return value === z ? SymbolicUtils.term(branch_log, z; vartype = T) : branch_log(value)
+end
+SymbolicUtils.promote_symtype(::typeof(branch_log), ::Type{T}) where {T} = T <: Real ? Real : Number
 branch_log(z::Num) = wrap_scalar_result(branch_log(Symbolics.unwrap(z)))
 function SymbolicUtils.promote_shape(::typeof(branch_log), ::SymbolicUtils.ShapeT...)
     return SymbolicUtils.ShapeVecT()
@@ -1100,130 +1108,174 @@ end
 
 const _REAL_BRANCH_UNSAFE_OPS = (log, log1p, log2, log10, atanh, acoth)
 
+_is_real_atanh_call(node) = iscall(node) && operation(node) === real_atanh
+_is_unsafe_branch_call(node) = iscall(node) && operation(node) in _REAL_BRANCH_UNSAFE_OPS
+
 function _guard_real_atanh_rule(result)
     result isa SymbolicUtils.BasicSymbolic || return result
-    return any(op -> contains_op(op, result), _REAL_BRANCH_UNSAFE_OPS) ? nothing : result
+    return SymbolicUtils.query(_is_unsafe_branch_call, result) ? nothing : result
 end
 
-function _is_monomial(expr)
-    expr = SymbolicUtils.unwrap(expr)
-    SymbolicUtils.unwrap_const(expr) isa Number && return true
-    SymbolicUtils.issym(expr) && return true
-    if ispow(expr)
-        base, exponent = arguments(expr)
-        return _is_monomial(base) && SymbolicUtils.unwrap_const(exponent) isa Number
+function _is_monomial(expr, cache)
+    return get!(cache, expr) do
+        unwrap_const(expr) isa Number && return true
+        SymbolicUtils.default_is_atomic(expr) && return true
+        if ispow(expr)
+            base, exponent = arguments(expr)
+            return unwrap_const(exponent) isa Number && _is_monomial(base, cache)
+        end
+        return isprod(expr) && all(arg -> _is_monomial(arg, cache), arguments(expr))
     end
-    return isprod(expr) && all(_is_monomial, arguments(expr))
+end
+
+function _collect_branch_variables!(vars, seen, expr)
+    expr in seen && return nothing
+    function descend(node)
+        node in seen && return false
+        push!(seen, node)
+        return !SymbolicUtils.default_is_atomic(node)
+    end
+    SymbolicUtils.query(expr; recurse = descend) do node
+        if SymbolicUtils.default_is_atomic(node)
+            push!(vars, node)
+        end
+        return false
+    end
+    return nothing
 end
 
 function _real_branch_pair_unsafe(expr::SymbolicUtils.BasicSymbolic{T}) where {T}
     atanh_vars = Set{SymbolicUtils.BasicSymbolic{T}}()
     unsafe_vars = empty(atanh_vars)
-    return SymbolicUtils.query(expr) do node
+    atanh_seen = Base.IdSet{SymbolicUtils.BasicSymbolic{T}}()
+    unsafe_seen = empty(atanh_seen)
+    monomials = IdDict{SymbolicUtils.BasicSymbolic{T}, Bool}()
+    SymbolicUtils.query(expr) do node
         iscall(node) || return false
         op = operation(node)
         if op === real_atanh
-            SymbolicUtils.search_variables!(atanh_vars, node; is_atomic = SymbolicUtils.issym)
-        elseif op in _REAL_BRANCH_UNSAFE_OPS && !(op === log && length(arguments(node)) == 1 && _is_monomial(only(arguments(node))))
-            SymbolicUtils.search_variables!(unsafe_vars, node; is_atomic = SymbolicUtils.issym)
+            _collect_branch_variables!(atanh_vars, atanh_seen, node)
+        elseif op in _REAL_BRANCH_UNSAFE_OPS &&
+                !(op === log && length(arguments(node)) == 1 && _is_monomial(only(arguments(node)), monomials))
+            _collect_branch_variables!(unsafe_vars, unsafe_seen, node)
         end
-        return !isdisjoint(atanh_vars, unsafe_vars)
+        return false
+    end
+    return !isdisjoint(atanh_vars, unsafe_vars)
+end
+
+struct CBranchHelper
+    name::Symbol
+end
+
+Base.Symbol(helper::CBranchHelper) = helper.name
+SymbolicUtils.promote_symtype(::CBranchHelper, ::Type{T}) where {T} = T <: Real ? Real : Number
+SymbolicUtils.promote_shape(::CBranchHelper, shape::SymbolicUtils.ShapeT) = shape
+
+const _C_BRANCH_BODIES = (
+    (real_atanh, :symbolicintegration_c_real_atanh, "atanh(fabs(z) > 1.0 ? 1.0 / z : z)"),
+    (branch_log, :symbolicintegration_c_branch_log, "log(fabs(z))"),
+)
+
+_c_rhs(expr) = Symbolics.unwrap(expr)
+_c_rhs(eq::Symbolics.Equation) = eq.rhs
+
+function _contains_c_lowered_op(expr)
+    rhs = _c_rhs(expr)
+    return rhs isa SymbolicUtils.BasicSymbolic && SymbolicUtils.query(rhs) do node
+        iscall(node) && (operation(node) === real_atanh || operation(node) === branch_log)
     end
 end
 
-# Placeholder operations used only while generating C code. Their names are
-# unique to this package, so expanding them in the generated source cannot
-# affect an unrelated operation that happens to share a name such as
-# `branch_log`.
-symbolicintegration_c_real_atanh(z) = real_atanh(z)
-@register_symbolic symbolicintegration_c_real_atanh(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_real_atanh), args...) = Number
-function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_real_atanh), ::SymbolicUtils.ShapeT...)
-    return SymbolicUtils.ShapeVecT()
-end
-symbolicintegration_c_branch_log(z) = branch_log(z)
-@register_symbolic symbolicintegration_c_branch_log(z::Number)::Number false
-SymbolicUtils.promote_symtype(::typeof(symbolicintegration_c_branch_log), args...) = Number
-function SymbolicUtils.promote_shape(::typeof(symbolicintegration_c_branch_log), ::SymbolicUtils.ShapeT...)
-    return SymbolicUtils.ShapeVecT()
-end
-
-const _C_LOWERING = Dict(
-    real_atanh => symbolicintegration_c_real_atanh,
-    branch_log => symbolicintegration_c_branch_log,
-)
-
-function _contains_c_lowered_op(expr)
-    expr = Symbolics.unwrap(expr)
-    return expr isa SymbolicUtils.BasicSymbolic &&
-        SymbolicUtils.query(node -> iscall(node) && haskey(_C_LOWERING, operation(node)), expr)
-end
-
-const _C_REAL_ATANH_HELPER = "static double symbolicintegration_c_real_atanh(double z) { return atanh(fabs(z) > 1.0 ? 1.0 / z : z); }\n"
-const _C_BRANCH_LOG_HELPER = "static double symbolicintegration_c_branch_log(double z) { return log(fabs(z)); }\n"
-
-function _inject_c_helpers(src)
-    return "#include <math.h>\n" *
-        (occursin("symbolicintegration_c_real_atanh(", src) ? _C_REAL_ATANH_HELPER : "") *
-        (occursin("symbolicintegration_c_branch_log(", src) ? _C_BRANCH_LOG_HELPER : "") *
-        replace(src, "#include <math.h>\n" => ""; count = 1)
+_lower_c_rhs(expr, replacements) = unwrap_const(substitute(_c_rhs(expr), replacements))
+function _lower_c_rhs(eq::Symbolics.Equation, replacements)
+    return Symbolics.Equation(eq.lhs, substitute(eq.rhs, replacements))
 end
 
 _ctarget_dlext() = Sys.iswindows() ? "dll" : Sys.isapple() ? "dylib" : "so"
 
 function _ctarget_compile_callable(src, args, libpath, fname, compiler)
-    lib = libpath * "." * _ctarget_dlext()
+    dir = isnothing(libpath) ? mktempdir() : nothing
+    path = isnothing(dir) ? string(libpath) : joinpath(dir, "generated")
+    lib = path * "." * _ctarget_dlext()
     cmd = `$compiler -fPIC -O3 -xc -shared -o $lib -`
-    proc = open(cmd, "w")
-    print(proc, src)
-    close(proc)
-    wait(proc)
-    success(proc) ||
-        throw(ArgumentError("C compilation of the generated code failed."))
-    argnames = [Symbol("arg", i) for i in eachindex(args)]
-    types = Any[Expr(:curly, :Ptr, :Cdouble)]
-    for a in args
-        push!(types, a isa AbstractArray ? Expr(:curly, :Ptr, :Cdouble) : :Cdouble)
+    try
+        open(cmd, "w") do proc
+            print(proc, src)
+        end
+
+        params = Expr(:tuple, :du)
+        types = Expr(:tuple, Expr(:curly, :Ptr, :Cdouble))
+        for (i, arg) in enumerate(args)
+            push!(params.args, Symbol("arg", i))
+            push!(types.args, arg isa AbstractArray ? Expr(:curly, :Ptr, :Cdouble) : :Cdouble)
+        end
+        call = Expr(:call, :ccall, Expr(:tuple, QuoteNode(fname), path), :Cvoid, types)
+        append!(call.args, params.args)
+        inner = Base.invokelatest(eval, Expr(:->, params, call))
+        return (du, args...) -> Base.invokelatest(inner, du, args...)
+    catch
+        isnothing(dir) || rm(dir; recursive = true)
+        rethrow()
     end
-    call = Expr(
-        :call, :ccall, Expr(:tuple, QuoteNode(fname), libpath), :Cvoid,
-        Expr(:tuple, types...), :du, argnames...
-    )
-    fun = Expr(:->, Expr(:tuple, :du, argnames...), call)
-    inner = Base.invokelatest(eval, fun)
-    return (du, args...) -> Base.invokelatest(inner, du, args...)
 end
 
-# Lower by operation identity so unrelated functions with the same name keep
-# their own C spelling. C helpers evaluate each argument once.
+# Symbolics' C emitter spells operations as identifiers without a per-operation hook.
 function Symbolics._build_function(
-        target::Symbolics.CTarget,
-        ex::AbstractArray{T}, args...;
-        expression = Val{true}, libpath = tempname(), fname = :diffeqf, compiler = :gcc,
-        kwargs...
-    ) where {T <: Union{Num, SymbolicUtils.BasicSymbolic}}
-    return _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
+        target::Symbolics.CTarget, ex::AbstractArray, arg, args...; kwargs...
+    )
+    return _build_branch_c(target, ex, (arg, args...), AbstractArray; kwargs...)
 end
 
 function Symbolics._build_function(
-        target::Symbolics.CTarget, ex::AbstractArray{Any}, args...;
-        expression = Val{true}, libpath = tempname(), fname = :diffeqf, compiler = :gcc, kwargs...
+        target::Symbolics.CTarget, ex::Array{<:Symbolics.Equation}, arg, args...; kwargs...
     )
-    return _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
+    return _build_branch_c(target, ex, (arg, args...), Array{<:Symbolics.Equation}; kwargs...)
 end
 
-function _build_branch_c(target, ex, args, expression, libpath, fname, compiler, kwargs)
-    lower = any(_contains_c_lowered_op, ex)
-    lowered = lower ? map(e -> SymbolicUtils.substitute(Symbolics.unwrap(e), _C_LOWERING), ex) : ex
+function _build_branch_c(
+        target, ex, args, array_type;
+        expression = Val{true}, libpath = nothing, fname = :diffeqf, compiler = :gcc, kwargs...
+    )
+    signature = Tuple{Symbolics.CTarget, array_type, Vararg{Any}}
+    options = (; fname, compiler, kwargs...)
+    if libpath !== nothing
+        options = (; libpath, options...)
+    end
+    source = expression === Val{true} || expression === Val(true)
+    callable = expression === Val{false} || expression === Val(false)
+    if !(source || callable) || !any(_contains_c_lowered_op, ex)
+        return invoke(Symbolics._build_function, signature, target, ex, args...; expression, options...)
+    end
+
+    original = invoke(
+        Symbolics._build_function, signature, target, ex, args...; expression = Val{true}, options...
+    )
+    reserved = Set(Symbol(m.match) for m in eachmatch(r"[A-Za-z_][A-Za-z_0-9]*", original))
+    replacements = IdDict{Function, CBranchHelper}()
+    for (op, name, _) in _C_BRANCH_BODIES
+        while name in reserved
+            name = Symbol(name, "_")
+        end
+        replacements[op] = CBranchHelper(name)
+        push!(reserved, name)
+    end
+    lowered = map(expr -> _lower_c_rhs(expr, replacements), ex)
     src = invoke(
-        Symbolics._build_function, Tuple{Symbolics.CTarget, AbstractArray, Vararg{Any}},
-        target, lowered, args...;
-        expression = lower ? Val{true} : expression, libpath, fname, compiler, kwargs...
+        Symbolics._build_function, signature, target, lowered, args...; expression = Val{true}, options...
     )
-    lower || return src
-    src = _inject_c_helpers(src)
-    return expression === Val{true} || expression == Val(true) ?
-        src : _ctarget_compile_callable(src, args, string(libpath), Symbol(fname), string(compiler))
+
+    buffer = IOBuffer()
+    println(buffer, "#include <math.h>")
+    for (op, _, body) in _C_BRANCH_BODIES
+        name = Symbol(replacements[op])
+        if occursin(string(name, "("), src)
+            println(buffer, "static double ", name, "(double z) { return ", body, "; }")
+        end
+    end
+    print(buffer, replace(src, "#include <math.h>\n" => ""; count = 1))
+    csrc = String(take!(buffer))
+    return source ? csrc : _ctarget_compile_callable(csrc, args, libpath, Symbol(fname), string(compiler))
 end
 
 function Symbolics._build_function(

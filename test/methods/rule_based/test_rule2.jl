@@ -20,6 +20,16 @@ module CountedOps
     Symbolics.@register_symbolic counted(t)
 end
 
+module BranchTestOps
+    import Symbolics
+
+    symbolicintegration_c_real_atanh(t) = t + 7
+    Symbolics.@register_symbolic symbolicintegration_c_real_atanh(t)
+
+    real_only(t) = t
+    Symbolics.@register_symbolic real_only(t)
+end
+
 
 @testset "General" begin
     @syms a
@@ -516,22 +526,24 @@ end
         @test !haskey(renames, :real_atanh)
         @test !haskey(renames, :branch_log)
     end
-    function compile_and_call(csrc, points; nout = 1)
+    function compile_and_call(csrc, points; nout = 1, fname = :diffeqf, callback_source = "")
         cc = Sys.which("gcc")
         (Sys.islinux() && cc !== nothing) || return nothing
         values = Float64[]
         mktempdir() do dir
             cfile = joinpath(dir, "generated.c")
+            callback_file = joinpath(dir, "callback.c")
             lib = joinpath(dir, "generated.so")
             write(cfile, csrc)
-            cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile -lm -o $lib`
+            write(callback_file, callback_source)
+            cmd = `$cc -shared -fPIC -Werror=implicit-function-declaration -Wl,--no-undefined $cfile $callback_file -lm -o $lib`
             @test success(cmd)
             isfile(lib) || return
             handle = Libdl.dlopen(lib)
             for t in points
                 du, rhs = zeros(nout), [t]
                 ccall(
-                    Libdl.dlsym(handle, :diffeqf), Cvoid,
+                    Libdl.dlsym(handle, fname), Cvoid,
                     (Ptr{Cdouble}, Ptr{Cdouble}), du, rhs
                 )
                 append!(values, du)
@@ -577,6 +589,29 @@ end
     )
     values = compile_and_call(with_helper, (0.5,))
     values === nothing || @test values ≈ [7.5] rtol = 1.0e-12
+
+    @testset "Helper names are scoped to the translation unit" begin
+        callback = BranchTestOps.symbolicintegration_c_real_atanh(x)
+        csrc = Symbolics.build_function([first, callback], [x]; target = Symbolics.CTarget())
+        linked = replace(
+            csrc, "void diffeqf(" =>
+                "extern double symbolicintegration_c_real_atanh(double);\nvoid diffeqf("
+        )
+        values = compile_and_call(
+            linked, (0.5,); nout = 2,
+            callback_source = "double symbolicintegration_c_real_atanh(double z) { return z + 7; }"
+        )
+        values === nothing || @test values ≈ [atanh(0.5), 7.5]
+
+        name = :symbolicintegration_c_real_atanh
+        csrc = Symbolics.build_function([first], [x]; target = Symbolics.CTarget(), fname = name)
+        values = compile_and_call(csrc, (0.5,); fname = name)
+        values === nothing || @test values ≈ [atanh(0.5)]
+
+        csrc = Symbolics.build_function([first], [x]; target = Symbolics.CTarget(), rhsnames = [name])
+        values = compile_and_call(csrc, (0.5,))
+        values === nothing || @test values ≈ [atanh(0.5)]
+    end
 
     # The C argument to `real_atanh` is evaluated exactly once.
     counted_expr = SymbolicIntegration.real_atanh(CountedOps.counted(x))
@@ -629,6 +664,10 @@ end
             (Any[first, 1], [atanh(0.5), 1.0, SymbolicIntegration.real_atanh(1.25), 1.0]),
             ([first, Num(1)], [atanh(0.5), 1.0, SymbolicIntegration.real_atanh(1.25), 1.0]),
             (Symbolics.value.([first]), [atanh(0.5), SymbolicIntegration.real_atanh(1.25)]),
+            (Real[first, 1], [atanh(0.5), 1.0, atanh(0.8), 1.0]),
+            (Union{Num, Int}[first, 1], [atanh(0.5), 1.0, atanh(0.8), 1.0]),
+            (Union{SymbolicUtils.BasicSymbolic, Int}[Symbolics.value(first), 1], [atanh(0.5), 1.0, atanh(0.8), 1.0]),
+            ([x ~ first], [atanh(0.5), atanh(0.8)]),
         )
         csrc = Symbolics.build_function(
             arr, [x]; target = Symbolics.CTarget(), expression = Val{true}
@@ -673,8 +712,39 @@ end
     end
 end
 
+@testset "Real quadratic primitives compose with real operations" begin
+    @variables x
+    for (g, expected) in ((1 / (1 - x^2), atanh(0.5)), (1 / (x + x^2), log(3.0)))
+        for F in (integrate(g, x), integrate(g, x, SymbolicIntegration.RuleBasedMethod()))
+            @test SymbolicUtils.symtype(Symbolics.value(F)) <: Real
+            piecewise = ifelse(F < 0, -F, F)
+            @test Symbolics.build_function(piecewise, x; expression = Val(false))(0.5) ≈ expected
+            consumed = BranchTestOps.real_only(Symbolics.value(F))
+            @test Symbolics.build_function(Num(consumed), x; expression = Val(false))(0.5) ≈
+                Symbolics.build_function(F, x; expression = Val(false))(0.5)
+            @test ismissing(Symbolics.build_function(F, x; expression = Val(false))(missing))
+        end
+    end
+end
+
+@testset "Real branch guard on shared expressions" begin
+    @syms x y
+    guard = SymbolicIntegration._real_branch_pair_unsafe
+    product = foldl(1:24; init = x) do expr, _
+        SymbolicUtils.term(*, expr, expr)
+    end
+    dag = SymbolicIntegration.real_atanh(x) + log(product)
+    @test !guard(dag)
+    bytes = @allocated guard(dag)
+    @test bytes < 1_000_000
+    @test !guard(SymbolicIntegration.real_atanh(x) + log(2x^2))
+    @test guard(SymbolicIntegration.real_atanh(x) + log(1 + x))
+    @test !guard(SymbolicIntegration.real_atanh(y) + log(1 + product))
+end
+
 @testset "real_atanh primitive with independent summands" begin
     @variables x y
+    @variables a[1:2]
     route(g, method) = isnothing(method) ? SymbolicIntegration.integrate(g, x) :
         SymbolicIntegration.integrate(g, x, method)
     for method in (nothing, SymbolicIntegration.RuleBasedMethod())
@@ -690,6 +760,17 @@ end
         hfun = Symbolics.build_function(H, x, y; expression = Val(false))
         @test (hfun(0.5 + h, 0.3) - hfun(0.5 - h, 0.3)) / (2h) ≈
             2 * SymbolicIntegration.real_atanh(0.3) / 0.5 rtol = 1.0e-6
+        for (term, slope) in ((2 / (1 + x), 2 / 1.5), (2x / (1 + x^2), 1 / 1.25))
+            mixed = route(F + term, method)
+            @test !SymbolicIntegration.contains_int(mixed)
+            f = Symbolics.build_function(mixed, x; expression = Val(false))
+            @test (f(0.5 + h) - f(0.5 - h)) / (2h) ≈ atanh(0.5) + slope rtol = 1.0e-6
+        end
+        indexed = Symbolics.substitute(F, x => a[2]) / (1 + a[1])
+        primitive = isnothing(method) ? integrate(indexed, a[1]) : integrate(indexed, a[1], method)
+        @test !SymbolicIntegration.contains_int(primitive)
+        f = Symbolics.build_function(primitive, a; expression = Val(false))
+        @test (f([0.5 + h, 0.3]) - f([0.5 - h, 0.3])) / (2h) ≈ atanh(0.3) / 1.5 rtol = 1.0e-6
     end
 end
 
