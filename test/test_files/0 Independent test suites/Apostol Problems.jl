@@ -7,6 +7,10 @@ function ⨸(x::Union{Rational, Integer}, y::Union{Rational, Integer})
     return SymbolicIntegration.ext_isinteger(res) ? Int(res) : res
 end
 ⨸(x, y) = x / y
+# The Maxima sublibrary tests load this file against the released
+# SymbolicIntegration, which predates `real_atanh`.
+_apostol_real_atanh(z) = isdefined(SymbolicIntegration, :real_atanh) ?
+    SymbolicIntegration.real_atanh(z) : atanh(z)
 # Each tuple is (integrand, result, integration variable, mystery value)
 file_tests = [
     # ::Package::
@@ -240,7 +244,7 @@ file_tests = [
     (asec(x), x * asec(x) - atanh(sqrt(1 - 1 / x^2)), x, 4),
     (acsc(x), x * acsc(x) + atanh(sqrt(1 - 1 / x^2)), x, 4),
     (asin(x)^2, -2 * x + 2 * sqrt(1 - x^2) * asin(x) + x * asin(x)^2, x, 3),
-    (asin(x) / x^2, -(asin(x) / x) - atanh(sqrt(1 - x^2)), x, 4),
+    (asin(x) / x^2, -(asin(x) / x) - atanh(sqrt(1 - x^2)), x, 4, (; compare_derivatives = true)),
 
 
     # ::Subsection::Closed::
@@ -329,7 +333,7 @@ file_tests = [
     # Example 1
 
 
-    (1 / (sin(x) + cos(x)), -(atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2))), x, 2),
+    (1 / (sin(x) + cos(x)), -(atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2))), x, 2, -(_apostol_real_atanh((cos(x) - sin(x)) / sqrt(Symbolics.Num(2))) / sqrt(Symbolics.Num(2)))),
 
 
     # ::Subsection::Closed::
@@ -369,7 +373,7 @@ file_tests = [
     ((x + 2) / (x^2 - 4 * x + 4), 4 / (2 - x) + log(2 - x), x, 3),
     (1 / ((x^2 - 4 * x + 4) * (x^2 - 4 * x + 5)), 1 / (2 - x) + atan(2 - x), x, 4),
     ((x - 3) / (x^3 + 3 * x^2 + 2 * x), -((3 * log(x)) / 2) + 4 * log(1 + x) - (5 ⨸ 2) * log(2 + x), x, 3),
-    (1 / (x^2 - 1)^2, x / (2 * (1 - x^2)) + atanh(x) / 2, x, 2),
+    (1 / (x^2 - 1)^2, x / (2 * (1 - x^2)) + atanh(x) / 2, x, 2, (; compare_derivatives = true)),
     ((x + 1) / (x^3 - 1), (2 ⨸ 3) * log(1 - x) - (1 ⨸ 3) * log(1 + x + x^2), x, 3, (2 ⨸ 3) * log(abs(1 - x)) - (1 ⨸ 3) * log(1 + x + x^2)),
     ((x^4 + 1) / (x * (x^2 + 1)^2), 1 / (1 + x^2) + log(x), x, 3),
     (1 / (x^4 - 2 * x^3), 1 / (4 * x^2) + 1 / (4 * x) + (1 ⨸ 8) * log(2 - x) - log(x) / 8, x, 3),
@@ -380,7 +384,7 @@ file_tests = [
 
 
     ((1 - x^3) / (x * (x^2 + 1)), -x + atan(x) + log(x) - log(1 + x^2) / 2, x, 5),
-    (1 / (x^4 - 1), -(atan(x) / 2) - atanh(x) / 2, x, 3),
+    (1 / (x^4 - 1), -(atan(x) / 2) - atanh(x) / 2, x, 3, (; compare_derivatives = true)),
     (1 / (x^4 + 1), -(atan(1 - sqrt(2) * x) / (2 * sqrt(2))) + atan(1 + sqrt(2) * x) / (2 * sqrt(2)) - log(1 - sqrt(2) * x + x^2) / (4 * sqrt(2)) + log(1 + sqrt(2) * x + x^2) / (4 * sqrt(2)), x, 9),
     (x^2 / (x^2 + 2 * x + 2)^2, -((x * (2 + x)) / (2 * (2 + 2 * x + x^2))) + atan(1 + x), x, 3),
     ((4 * x^5 - 1) / (x^5 + x + 1)^2, -(x / (1 + x + x^5)), x, 1),
@@ -401,11 +405,11 @@ file_tests = [
     (sqrt(3 - x^2), (1 ⨸ 2) * x * sqrt(3 - x^2) + (3 ⨸ 2) * asin(x / sqrt(Symbolics.Num(3))), x, 2),
     (x / sqrt(3 - x^2), -sqrt(3 - x^2), x, 1),
     (sqrt(3 - x^2) / x, sqrt(3 - x^2) - sqrt(3) * atanh(sqrt(3 - x^2) / sqrt(3)), x, 4),
-    (sqrt(x^2 + x) / x, sqrt(x + x^2) + atanh(x / sqrt(x + x^2)), x, 3),
+    (sqrt(x^2 + x) / x, sqrt(x + x^2) + atanh(x / sqrt(x + x^2)), x, 3, (; compare_derivatives = true)),
     (sqrt(x^2 + 5), (1 ⨸ 2) * x * sqrt(5 + x^2) + (5 ⨸ 2) * asinh(x / sqrt(Symbolics.Num(5))), x, 2),
     (x / sqrt(x^2 + x + 1), sqrt(1 + x + x^2) - (1 ⨸ 2) * asinh((1 + 2 * x) / sqrt(3)), x, 3),
-    (1 / sqrt(x^2 + x), 2 * atanh(x / sqrt(x + x^2)), x, 2),
-    (sqrt(2 - x - x^2) / x^2, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2))), x, 6),
+    (1 / sqrt(x^2 + x), 2 * atanh(x / sqrt(x + x^2)), x, 2, (; compare_derivatives = true, derivative_samples = (-1.5, 0.5))),
+    (sqrt(2 - x - x^2) / x^2, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2))), x, 6, -(sqrt(2 - x - x^2) / x) + asin((1 ⨸ 3) * (-1 - 2 * x)) + _apostol_real_atanh((4 - x) / (2 * sqrt(Symbolics.Num(2)) * sqrt(2 - x - x^2))) / (2 * sqrt(Symbolics.Num(2)))),
 
 
     # ::Section::Closed::

@@ -2,6 +2,20 @@ file_rules = [
     #(* ::Subsection::Closed:: *)
     #(* 7.3.1 (a+b arctanh(c x^n))^p *)
     (
+        "7_3_1_0",
+        :(((~!a) + (~!b) * real_atanh((~!c) * (~x)^(~!n)))^(~!p)) => :(
+            !contains_var((~a), (~b), (~c), (~n), (~x)) &&
+                eq((~p), 1) &&
+                !eq((~c), 0) &&
+                (
+                    eq((~n), 1) ||
+                    eq((~n), -1)
+                ) ?
+                real_atanh_primitive((~a), (~b), (~c), (~n), (~x)) : nothing
+        ),
+    )
+
+    (
         "7_3_1_1",
         :(((~!a) + (~!b) * atanh((~!c) * (~x)^(~!n)))^(~!p)) => :(
             !contains_var((~a), (~b), (~c), (~n), (~x)) &&

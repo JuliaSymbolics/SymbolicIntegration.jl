@@ -18,6 +18,7 @@ const INTENTIONAL_EXTENSIONS = (
     SymbolicIntegration.FresnelIntegrals.fresnelc,
     SymbolicIntegration.FresnelIntegrals.fresnels,
     SymbolicIntegration.PolyLog.reli,
+    SymbolicIntegration.Symbolics._build_function,
     SymbolicIntegration.SpecialFunctions.gamma,
     typeof(SymbolicIntegration.SpecialFunctions.gamma),
 )
@@ -25,5 +26,6 @@ const INTENTIONAL_EXTENSIONS = (
 run_qa(
     SymbolicIntegration;
     explicit_imports = true,
+    ei_kwargs = (; all_qualified_accesses_are_public = (; ignore = (:CTarget, :_build_function))),
     aqua_kwargs = (; piracies = (; treat_as_own = INTENTIONAL_EXTENSIONS)),
 )

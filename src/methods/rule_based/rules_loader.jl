@@ -1,3 +1,29 @@
+# Generate ordinary rules for the audited atanh identities that also hold
+# for real_atanh. Keep the original rules and their order.
+const REAL_ATANH_AUDITED_RULES = Set(
+    [
+        "7_3_1_1", "7_3_1_7",
+        "7_3_2_1", "7_3_2_5", "7_3_2_7", "7_3_2_9", "7_3_2_13",
+        "7_3_2_17", "7_3_2_19", "7_3_2_21",
+        "7_3_3_9", "7_3_3_11", "7_3_3_17", "7_3_3_19",
+    ]
+)
+
+_real_atanh_rule_expr(x) = x === :atanh ? :real_atanh : x
+_real_atanh_rule_expr(x::Expr) = Expr(x.head, map(_real_atanh_rule_expr, x.args)...)
+
+function rules_with_real_atanh(file_rules)
+    rules = empty(file_rules)
+    for (id, rule) in file_rules
+        push!(rules, (id, rule))
+        id in REAL_ATANH_AUDITED_RULES || continue
+        lhs = _real_atanh_rule_expr(rule.first)
+        rhs = :(_guard_real_atanh_rule($(_real_atanh_rule_expr(rule.second))))
+        push!(rules, (id * "_1", lhs => rhs))
+    end
+    return rules
+end
+
 # Utility function to load all rules in rules_paths
 # to the global `RULES` and `IDENTIFIERS` array
 # If called with no arguments loads all rules from the default paths
@@ -30,7 +56,7 @@ function load_rules(rules_paths)
         # Track rule files for precompile invalidation when loading from strings.
         Base.include_dependency(file)
         Base.include_string(@__MODULE__, read(file, String), file)
-        local_file_rules = Base.invokelatest(() -> file_rules) # Use Base.invokelatest to handle world age issues in Julia 1.12+
+        local_file_rules = rules_with_real_atanh(Base.invokelatest(() -> file_rules)) # Use Base.invokelatest to handle world age issues in Julia 1.12+
         append!(RULES, [x[2] for x in local_file_rules])
         append!(IDENTIFIERS, [x[1] for x in local_file_rules])
     end
@@ -88,7 +114,7 @@ function reload_rules(path; verbose = true)
     Base.include_string(@__MODULE__, read(path, String), path)
 
     # Use Base.invokelatest to handle world age issues in Julia 1.12+
-    local_file_rules = Base.invokelatest(() -> file_rules)
+    local_file_rules = rules_with_real_atanh(Base.invokelatest(() -> file_rules))
 
     clear_rule_rhs_cache!()
     for r in local_file_rules

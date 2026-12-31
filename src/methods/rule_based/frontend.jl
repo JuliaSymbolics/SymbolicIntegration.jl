@@ -23,9 +23,8 @@ const DECLINED = Declined()
 
 """
 Applies iteratively rules from the RULES array until a result is found.
-returns a tuple:
-if found a rule to apply, (solution, true)
-if not, or if a rule declined, (original problem, false)
+Return the solution and rule identifier, or the original problem and
+`nothing` if no rule applies or a rule declined.
 """
 function apply_rule(problem)
     result = nothing
@@ -34,7 +33,7 @@ function apply_rule(problem)
         result = rule3(rule, integrand, integration_var)
         if result === DECLINED
             VERBOSE && println("Rule $(IDENTIFIERS[i]) declined ", problem)
-            return (problem, false)
+            return (problem, nothing)
         end
         if result !== nothing
             if result === problem
@@ -53,12 +52,12 @@ function apply_rule(problem)
                 printstyled(string(result), "\n"; color = :light_blue)
             end
             in(IDENTIFIERS[i], SILENCE) && pop!(SILENCE)
-            return (result, true)
+            return (result, IDENTIFIERS[i])
         end
     end
 
     VERBOSE && println("No rule found for ", problem)
-    return (problem, false)
+    return (problem, nothing)
 end
 
 # """
@@ -189,7 +188,12 @@ function factor_constant_denominator(expr)
     integrand, int_var = arguments(expr)
     isdiv(integrand) || return nothing
     num, den = arguments(integrand)
-    if issum(den)
+    if !contains_var(den, int_var)
+        symbolic_iszero(den) && return nothing
+        c = SymbolicUtils.unwrap_const(den)
+        c isa Number && !(c isa AbstractIrrational) && isone(c) && return nothing
+        return (1 ⨸ den, ∫(num, int_var))
+    elseif issum(den)
         res = _factor_sum_constants(den, int_var)
         res === nothing && return nothing
         common_factor, reduced_den = res
@@ -222,8 +226,28 @@ function factor_constant_denominator(expr)
     return nothing
 end
 
+const _LINEARITY_RULES = ("0_1_0", "0_1_8", "0_1_12", "0_1_12_1", "0_1_12_2", "0_1_12_3")
+
+function _resolve_rule_result(problem, rewritten, rule_id, visited, check_branches)
+    # This rule integrates the logarithmic derivative of a quadratic.
+    if check_branches && rule_id == "1_1_2_2_1"
+        return substitute(rewritten, log => branch_log)
+    end
+    result = repeated_prewalk(rewritten; visited, check_branches)
+    if !check_branches || !SymbolicUtils.query(_is_real_atanh_call, first(arguments(problem)))
+        return result
+    end
+    if rule_id in _LINEARITY_RULES
+        # Linearity checks each integral separately. Keep the original if none advanced.
+        return isequal(result, rewritten) && contains_int(result) ? problem : result
+    elseif _real_branch_pair_unsafe(result)
+        return problem
+    end
+    return result
+end
+
 # TODO add threaded for speed?
-function repeated_prewalk(expr; visited::Set = Set())
+function repeated_prewalk(expr; visited::Set = Set(), check_branches::Bool = false)
     !iscall(expr) && return expr # termination condition
 
     if operation(expr) === ∫
@@ -231,7 +255,7 @@ function repeated_prewalk(expr; visited::Set = Set())
             return expr
         end
         push!(visited, expr)
-        (new_expr, success) = apply_rule(expr)
+        (new_expr, rule_id) = apply_rule(expr)
         # # r1 and r2 are needed bc of neim problem
         # if !success
         #     r2 = @rule ∫((~n)/*(~~d),~x) => ∫(~n*prod([ins(el) for el in ~~d]),~x)
@@ -257,18 +281,18 @@ function repeated_prewalk(expr; visited::Set = Set())
         #         end
         #     end
         # end
-        if success
+        if rule_id !== nothing
             # cannot directly return new_expr because even if a rule
             # is applied the result could still contain integrals
-            return repeated_prewalk(new_expr; visited = visited)
+            return _resolve_rule_result(expr, new_expr, rule_id, visited, check_branches)
         else
             # TODO Can this be a bad idea sometimes?
             simplified_expr = simplify(expr, expand = true)
             if simplified_expr !== expr
                 VERBOSE && println("integration of ", expr, " failed, trying with the expanded version:\n", simplified_expr)
-                (new_expr, success) = apply_rule(simplified_expr)
-                if success
-                    return repeated_prewalk(new_expr; visited = visited)
+                (new_expr, rule_id) = apply_rule(simplified_expr)
+                if rule_id !== nothing
+                    return _resolve_rule_result(expr, new_expr, rule_id, visited, check_branches)
                 end
             end
             factored = factor_constant_denominator(simplified_expr)
@@ -276,10 +300,12 @@ function repeated_prewalk(expr; visited::Set = Set())
                 factor, reduced_expr = factored
                 if !(reduced_expr in visited)
                     VERBOSE && println("integration of ", expr, " failed, trying with constant denominator factored:\n", factor, " * ", reduced_expr)
-                    (factored_expr, factored_success) = apply_rule(reduced_expr)
-                    if factored_success
+                    (factored_expr, factored_rule_id) = apply_rule(reduced_expr)
+                    if factored_rule_id !== nothing
                         push!(visited, reduced_expr)
-                        return factor * repeated_prewalk(factored_expr; visited = visited)
+                        return factor * _resolve_rule_result(
+                            reduced_expr, factored_expr, factored_rule_id, visited, check_branches
+                        )
                     end
                 end
             end
@@ -288,7 +314,7 @@ function repeated_prewalk(expr; visited::Set = Set())
     end
 
     args = arguments(expr)
-    rewritten_args = map(arg -> repeated_prewalk(arg; visited = copy(visited)), args)
+    rewritten_args = map(arg -> repeated_prewalk(arg; visited = copy(visited), check_branches), args)
     # Rebuilding unchanged non-arithmetic calls can discard their explicit
     # shape, while arithmetic operators still rebuild so held expressions simplify.
     unchanged = all(arg === rewritten for (arg, rewritten) in zip(args, rewritten_args))
@@ -299,5 +325,7 @@ end
 function integrate_rule_based(integrand::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}, int_var::SymbolicUtils.BasicSymbolic{SymbolicUtils.SymReal}; use_gamma::Bool = false, verbose::Bool = false, kwargs...)
     global VERBOSE
     VERBOSE = verbose
-    return repeated_prewalk(∫(fold_zero_constants(integrand), int_var))
+    folded = fold_zero_constants(integrand)
+    check_branches = SymbolicUtils.query(_is_real_atanh_call, folded)
+    return repeated_prewalk(∫(folded, int_var); check_branches)
 end
