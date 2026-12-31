@@ -42,80 +42,51 @@ end
 
 @testset "SymbolicIntegration.jl" begin
 
-    @testset "Abstract interface contracts" begin
-        R, x = polynomial_ring(QQ, :x)
-        D = TestDerivation(R, one(R))
-        @variables sx
+    if TEST_GROUP == "all" || TEST_GROUP == "easy"
+        @testset "Abstract interface contracts" begin
+            R, x = polynomial_ring(QQ, :x)
+            D = TestDerivation(R, one(R))
+            @variables sx
 
-        @test isequal(integrate(sx, sx, TestIntegrationMethod()), sx^2)
-        @test SymbolicIntegration.domain(D) === R
-        @test SymbolicIntegration.iscompatible(x, D)
-        @test SymbolicIntegration.BaseDerivation(D) isa NullDerivation
-        @test isequal(SymbolicIntegration.MonomialDerivative(D), one(R))
-        @test SymbolicIntegration.isprimitive(D)
-        @test !SymbolicIntegration.isbasic(D)
-        @test !SymbolicIntegration.ishyperexponential(D)
-        @test !SymbolicIntegration.isnonlinear(D)
-        @test SymbolicIntegration.isnormal(x, D)
-        @test !SymbolicIntegration.isspecial(x, D)
-    end
+            @test isequal(integrate(sx, sx, TestIntegrationMethod()), sx^2)
+            @test SymbolicIntegration.domain(D) === R
+            @test SymbolicIntegration.iscompatible(x, D)
+            @test SymbolicIntegration.BaseDerivation(D) isa NullDerivation
+            @test isequal(SymbolicIntegration.MonomialDerivative(D), one(R))
+            @test SymbolicIntegration.isprimitive(D)
+            @test !SymbolicIntegration.isbasic(D)
+            @test !SymbolicIntegration.ishyperexponential(D)
+            @test !SymbolicIntegration.isnonlinear(D)
+            @test SymbolicIntegration.isnormal(x, D)
+            @test !SymbolicIntegration.isspecial(x, D)
+        end
 
-    @testset "Precompile workload" begin
-        @variables x
-        @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
-        @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
-        @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
-        for f in (
-                1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2),
-                exp(x) * sin(x), cos(x) * exp(x) * x, cos(x) * log(sin(x)),
-                log(x) + log(1 + x) + log(2 + x), exp(exp(x) + x),
-                acot(cosh(x)) * cosh(x) / sinh(x)^4,
-            )
-            result = integrate(f, x, RischMethod())
-            residual = Symbolics.derivative(result, x) - f
-            evaluate = Symbolics.build_function(residual, x; expression = Val(false))
-            for point in (0.7 + 0im, 1.2 + 0im, 1.8 + 0im)
-                @test abs(evaluate(point)) < 1.0e-8
+        @testset "Precompile workload" begin
+            @variables x
+            @test isequal(simplify(integrate(x, x) - x^2 / 2; expand = true), 0)
+            @test isequal(simplify(integrate(exp(x), x, RuleBasedMethod()) - exp(x); expand = true), 0)
+            @test isequal(simplify(integrate(1 / (x^2 + 1), x, RischMethod()) - atan(x); expand = true), 0)
+            for f in (
+                    1 / (1 + 2cos(x)), x * exp(x), log(x)^2, 1 / (x^2 + 2),
+                    exp(x) * sin(x), cos(x) * exp(x) * x, cos(x) * log(sin(x)),
+                    log(x) + log(1 + x) + log(2 + x), exp(exp(x) + x),
+                    acot(cosh(x)) * cosh(x) / sinh(x)^4,
+                )
+                result = integrate(f, x, RischMethod())
+                residual = Symbolics.derivative(result, x) - f
+                evaluate = Symbolics.build_function(residual, x; expression = Val(false))
+                for point in (0.7 + 0im, 1.2 + 0im, 1.8 + 0im)
+                    @test abs(evaluate(point)) < 1.0e-8
+                end
             end
         end
-    end
 
-    include("methods/test_return_types.jl")
+        include("methods/test_return_types.jl")
 
-    if TEST_GROUP == "all" || TEST_GROUP == "easy"
         @testset "Easy Tests" begin
             @testset "Package Loading" begin
                 @test SymbolicIntegration isa Module
                 @test isdefined(SymbolicIntegration, :integrate)
-            end
-
-            include("precompile.jl")
-
-            @testset "RischIntegrateMethod without RischIntegrate" begin
-                @variables x
-                @test_throws ArgumentError integrate(x, x, RischIntegrateMethod())
-                @test_throws "import RischIntegrate" integrate(x, RischIntegrateMethod())
-            end
-
-            # RischIntegrate.jl needs Julia 1.12, so the extension is tested in its own environment
-            if VERSION >= v"1.12"
-                @testset "RischIntegrate extension" begin
-                    test_dir = joinpath(@__DIR__, "rischintegrate")
-                    script = joinpath(test_dir, "runtests.jl")
-                    source_files() = filter(!contains(r"^runtests\.jl\.[0-9]+\.cov$"), readdir(test_dir))
-                    files_before = source_files()
-                    mktempdir() do project
-                        project_toml = TOML.parsefile(joinpath(test_dir, "Project.toml"))
-                        project_toml["sources"]["SymbolicIntegration"]["path"] = dirname(@__DIR__)
-                        open(joinpath(project, "Project.toml"), "w") do io
-                            TOML.print(io, project_toml)
-                        end
-                        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
-                        cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
-                        @test success(pipeline(cmd; stdout, stderr))
-                    end
-                    @test source_files() == files_before
-                end
             end
 
             @testset "[Both methods] Integration of simple functions" begin
@@ -182,6 +153,39 @@ end
             include("methods/rule_based/test_rule_bindings.jl")
             include("methods/rule_based/test_polylog_derivative.jl")
 
+        end
+    end
+
+    if TEST_GROUP == "all" || TEST_GROUP == "precompile_ext"
+        @testset "Precompile and extension tests" begin
+            include("precompile.jl")
+
+            @testset "RischIntegrateMethod without RischIntegrate" begin
+                @variables x
+                @test_throws ArgumentError integrate(x, x, RischIntegrateMethod())
+                @test_throws "import RischIntegrate" integrate(x, RischIntegrateMethod())
+            end
+
+            # RischIntegrate.jl needs Julia 1.12, so the extension is tested in its own environment
+            if VERSION >= v"1.12"
+                @testset "RischIntegrate extension" begin
+                    test_dir = joinpath(@__DIR__, "rischintegrate")
+                    script = joinpath(test_dir, "runtests.jl")
+                    source_files() = filter(!contains(r"^runtests\.jl\.[0-9]+\.cov$"), readdir(test_dir))
+                    files_before = source_files()
+                    mktempdir() do project
+                        project_toml = TOML.parsefile(joinpath(test_dir, "Project.toml"))
+                        project_toml["sources"]["SymbolicIntegration"]["path"] = dirname(@__DIR__)
+                        open(joinpath(project, "Project.toml"), "w") do io
+                            TOML.print(io, project_toml)
+                        end
+                        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e "using Pkg; Pkg.instantiate(); include(ARGS[1])" $script`
+                        cmd = addenv(cmd, "JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing)
+                        @test success(pipeline(cmd; stdout, stderr))
+                    end
+                    @test source_files() == files_before
+                end
+            end
         end
     end
 
