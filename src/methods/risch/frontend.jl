@@ -1,5 +1,3 @@
-using Logging: Logging
-
 """
     TowerOfDifferentialFields(Hs) -> K, gs, D
 
