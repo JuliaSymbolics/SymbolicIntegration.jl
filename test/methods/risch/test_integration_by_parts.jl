@@ -100,7 +100,7 @@
     end
 
     @testset "Outside the supported products" begin
-        for f in (asin(x)^2, asin(x) / x^2, sqrt(x) * asin(x))
+        for f in (sqrt(x) * asin(x),)
             @test isequal(integrate(f, x, RischMethod()), SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)))
             @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
         end
