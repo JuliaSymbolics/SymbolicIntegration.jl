@@ -33,7 +33,7 @@ import SymbolicIntegration
         println("Strict cold-cache load and Risch integrations passed")
         """
         depot = join([joinpath(project, "depot"); DEPOT_PATH], Sys.iswindows() ? ';' : ':')
-        cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=yes --code-coverage=none --check-bounds=auto --threads=1 --depwarn=error --project=$project`
+        cmd = `$(Base.julia_cmd()) --startup-file=no --compiled-modules=yes --code-coverage=none --pkgimages=yes --check-bounds=auto --threads=1 --depwarn=error --project=$project`
         mktemp(project) do _, errors
             loaded = success(pipeline(addenv(`$cmd -e $script`, "JULIA_DEPOT_PATH" => depot); stdout, stderr = errors))
             diagnostics = read(seekstart(errors), String)
