@@ -219,7 +219,11 @@ file_rules = [
                 !eq(2 * (~c) * (~d) - (~b) * (~e), 0) &&
                 igt((~m), 0) &&
                 eq((~m) - 2 * (~p) + 1, 0) ?
-                ((~a) + (~b) * (~x) + (~c) * (~x)^2)^fracpart((~p)) ⨸ ((~c)^intpart((~p)) * ((~b) ⨸ 2 + (~c) * (~x))^(2 * fracpart((~p)))) * ∫(expand_linear_product(((~b) ⨸ 2 + (~c) * (~x))^(2 * (~p)), ((~d) + (~e) * (~x))^(~m), (~b) ⨸ 2, (~c), (~x)), (~x)) : nothing
+                let expanded = expand_linear_product(((~b) ⨸ 2 + (~c) * (~x))^(2 * (~p)), ((~d) + (~e) * (~x))^(~m), (~b) ⨸ 2, (~c), (~x))
+                    expanded !== nothing ?
+                    ((~a) + (~b) * (~x) + (~c) * (~x)^2)^fracpart((~p)) ⨸ ((~c)^intpart((~p)) * ((~b) ⨸ 2 + (~c) * (~x))^(2 * fracpart((~p)))) * ∫(expanded, (~x)) :
+                    nothing
+            end : nothing
         ),
     )
 
