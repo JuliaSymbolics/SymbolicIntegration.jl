@@ -1440,29 +1440,50 @@ end
 # The integrand with integer powers normalized, and the radicals of `x` it contains.
 function find_radicals(f, x)
     SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk() do term
+    f = radical_postwalk(f, maketerm) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
         return base^numerator(exponent)
     end
-    f = normalize_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x, false, false) && !isempty(radicals) || return nothing
     return f, radicals
 end
 
-function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
-    SymbolicUtils.issym(x) || return nothing
-    normalize_integer_powers = SymbolicUtils.Rewriters.Postwalk(; maketerm = preserve_fractional_power_term) do term
+function radical_postwalk(
+        rewrite, f::T, rebuild = preserve_fractional_power_term, seen = IdDict{T, T}()
+    ) where {T}
+    iscall(f) || return f
+    return get!(seen, f) do
+        args = arguments(f)
+        rewritten = nothing
+        for i in eachindex(args)
+            arg = args[i]
+            child = radical_postwalk(rewrite, arg, rebuild, seen)
+            child === arg && continue
+            rewritten === nothing && (rewritten = copy(args))
+            rewritten[i] = child
+        end
+        node = rewritten === nothing ? f : rebuild(T, operation(f), rewritten, metadata(f))
+        return something(rewrite(node), node)
+    end
+end
+
+function normalize_radical_integer_powers(f)
+    return radical_postwalk(f) do term
         iscall(term) && operation(term) === (^) || return nothing
         base, power = arguments(term)
         exponent = unwrap_const(power)
         exponent isa Rational && isone(denominator(exponent)) || return nothing
         return branch_preserving_power(base, exponent)
     end
-    f = normalize_integer_powers(f)
+end
+
+function linear_radical_change(f, x, extended::Bool = false; transcendental::Bool = false)
+    SymbolicUtils.issym(x) || return nothing
+    f = normalize_radical_integer_powers(f)
     radicals = Dict{typeof(x), Tuple{typeof(x), Rational{BigInt}}}()
     collect_radicals!(radicals, f, x, extended, transcendental) && !isempty(radicals) || return nothing
     radicand, _ = first(values(radicals))
@@ -1902,6 +1923,16 @@ function euler_primitive(rational, u; max_residue_degree)
     return sum(t -> substitute_euler(t, u, denominator_roots), terms; init = 0)
 end
 
+function euler_radical_parameter(v, d)
+    root = sqrt(v^2 + d)
+    return real(v) < 0 ? d / (root - v) : root + v
+end
+
+@register_symbolic euler_radical_parameter(v, d)
+
+@register_derivative euler_radical_parameter(v, d) 1 euler_radical_parameter(v, d) / sqrt(v^2 + d)
+@register_derivative euler_radical_parameter(v, d) 2 inv(2sqrt(v^2 + d))
+
 struct QuadraticEulerSlope{F, P, H} <: Function
     ratio::F
     jacobian::F
@@ -2296,12 +2327,16 @@ function quadratic_radical_scope(f, x)
     return (; f, radicals, a, center, vertex)
 end
 
-function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
+function integrate_quadratic_radicals(f, x; max_residue_degree::Integer, nested::Bool = false)
     scope = quadratic_radical_scope(f, x)
     scope === nothing && return nothing
     (; f, radicals, a, center, vertex) = scope
-    # Radicands with two distinct real zeros or without a real domain are not supported.
-    a > 0 && vertex >= 0 || return nothing
+    a > 0 && (nested ? vertex < 0 : vertex >= 0) || return nothing
+    if !nested
+        # Rounding the center must stay far below the vertex half-width.
+        binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
+        binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
+    end
 
     y = SymbolicUtils.Sym{SymbolicUtils.SymReal}(gensym(:y); type = Real)
     replacements = Dict{typeof(x), typeof(x)}()
@@ -2309,11 +2344,6 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
         replacements[radical] = y^Int(numerator(exponent))
     end
     rational_expression = substitute(f, replacements; fold = Val(true))
-
-    # The primitive is accurate next to the center when x - center is exact there, or when
-    # rounding the center stays far below the vertex half-width.
-    binary_center = (c = Float64(center); isfinite(c) && Rational{BigInt}(c) == center)
-    binary_center || vertex > 0 && vertex / a >= center^2 / 2^40 || return nothing
 
     algebraic = algebraic_closure(Nemo.QQ)
     scale = rationalize_if_possible(sqrt(algebraic(a)))
@@ -2328,8 +2358,7 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     end
     iszero(vertex) && return integrate_square_radicand(integrand, u, x, center, scale; max_residue_degree)
 
-    # u = shifted + root/scale with root/scale = hypot(shifted, sqrt(d)), and
-    # u*(root/scale - shifted) = d.
+    # u = shifted + root/scale satisfies u*(root/scale - shifted) = d.
     d = vertex / a
     xparam = center + (1 // 2) * (u - d // u)
     yparam = (scale * (1 // 2)) * (u + d // u)
@@ -2337,6 +2366,10 @@ function integrate_quadratic_radicals(f, x; max_residue_degree::Integer)
     rational = integrand(xparam, yparam)
     rational === nothing && return nothing
     rational *= jacobian
+    if nested
+        t = SymbolicUtils.term(euler_radical_parameter, x - center, d; type = Real, shape = SymbolicUtils.shape(x))
+        return euler_primitive(rational, t; max_residue_degree)
+    end
     has_unstable_pole(rational, >(0), d) && return nothing
     half_width = rationalize_if_possible(sqrt(algebraic(d)))
     return euler_primitive(rational, x, center, half_width, jacobian; max_residue_degree)
@@ -2545,6 +2578,9 @@ function integrate_risch(
             end
             if result === nothing && !non_symbol_coordinate
                 result = integrate_quadratic_radicals(f, x; max_residue_degree = max_radical_residue_degree)
+            end
+            if result === nothing
+                result = integrate_nested_radicals(f, x; max_residue_degree = max_radical_residue_degree)
             end
             if result === nothing
                 result = integrate_by_parts(f, x; max_residue_degree = max_radical_residue_degree)
