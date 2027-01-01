@@ -294,6 +294,7 @@ end
         )
         @test isfile(path)
         SI.reload_rules(path; verbose = false)
+        @test isempty(SI.RULE_RHS_CACHE)
 
         after = integrate(f, x, RuleBasedMethod())
         @test !has_inexact_number(after)
