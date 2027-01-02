@@ -63,6 +63,38 @@ import Nemo
         @test SymbolicIntegration.rationalize(3 // 4) == 3 // 4
     end
 
+    @testset "Risch differential equation bounds" begin
+        QQx, x = polynomial_ring(Nemo.QQ, :x)
+        k = fraction_field(QQx)
+        kt, t = polynomial_ring(k, :t)
+        D0 = SymbolicIntegration.BasicDerivation(k)
+
+        # t = log(x): the solution t^2 of t^2*D(q) - (2*t/x)*q = 0 has degree 2
+        Dlog = SymbolicIntegration.ExtensionDerivation(kt, D0, kt(1 // x))
+        a, b = t^2, -2 // x * t
+        @test SymbolicIntegration.RdeBoundDegreePrim(a, b, zero(t), Dlog) == 2
+        @test SymbolicIntegration.ParamRdeBoundDegreePrim(a, b, [zero(t)], Dlog) == 2
+        # degree(a) == degree(b)
+        @test SymbolicIntegration.ParamRdeBoundDegreePrim(t, 1 - t, [t], Dlog) == 1
+
+        # t = tan(x): q*h solves the new equation for each solution q of the old one
+        Dtan = SymbolicIntegration.ExtensionDerivation(kt, D0, t^2 + 1)
+        F = fraction_field(kt)
+        p = t^2 + 1
+        for (a, b, gs) in (
+                (t^2 + 2, F(t) // p, [F(1) // p^3, F(t)]),
+                (one(t), F(x + t), [F(t) // p, F(1)]),
+                (t, F(3), [F(1) // p^2]),
+            )
+            A, B, Gs, h = SymbolicIntegration.ParamRdeSpecialDenomTan(a, b, gs, Dtan)
+            for q in (F(1), F(t), F(x + t) // p, F(t^3) // p^2)
+                left = a * Dtan(q) + b * q
+                new_left = A * Dtan(q * h) + B * (q * h)
+                @test all(new_left * g == left * G for (g, G) in zip(gs, Gs))
+            end
+        end
+    end
+
     @testset "Integration Framework" begin
         # Test that the integration framework components work
 

@@ -116,9 +116,9 @@ function ParamRdeSpecialDenomTan(a::P, b::F, gs::Vector{F}, D::Derivation) where
         αI_plus_β = Remainder(-b // a, p)
         α = coeff(αI_plus_β, 1)
         β = coeff(αI_plus_β, 0)
-        η = divexact(MonomialDerivative(D), p)
-        v, ρ = InFieldDerivative(2 * β, D0)
+        η = constant_coefficient(divexact(MonomialDerivative(D), p))
         D0 = BaseDerivation(D)
+        v, ρ = InFieldDerivative(2 * β, D0)
         if ρ > 0 && !iszero(v)
             _, I, D0I = Complexify(parent(η), D0)
             n0, m, v, ρ = ParametricLogarithmicDerivative(α * I + β, 2 * η * I, D0I)
@@ -129,6 +129,7 @@ function ParamRdeSpecialDenomTan(a::P, b::F, gs::Vector{F}, D::Derivation) where
     end
     N = max(0, -nb)
     p_power_N = p^N
+    p_power_N_minus_n = p^(N - n)
     b1 = (b + n * a * divexact(D(p), p)) * p_power_N
     @assert isone(denominator(b1))
     return a * p_power_N, numerator(b1), [g * p_power_N_minus_n for g in gs], p^(-n)
@@ -380,7 +381,7 @@ function ParamRdeBoundDegreePrim(a::P, b::P, qs::Vector{P}, D::Derivation) where
             β = -leading_coefficient(a * D0(z) + b * z) // (z * leading_coefficient(a))
             w, s0, ρ = LimitedIntegrate(β, leading_coefficient(D), D0)
             if ρ > 0 && isrational(s0)
-                m = rationalize_over_Int(s0)
+                s = rationalize_over_Int(s0)
                 if denominator(s) == 1
                     n = max(n, numerator(s))
                 end
