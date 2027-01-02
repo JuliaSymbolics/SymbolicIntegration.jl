@@ -420,17 +420,17 @@ function RdeBoundDegreePrim(a::P, b::P, c::P, D::Derivation) where
     else
         n = max(0, dc - da + 1)
     end
+    D0 = BaseDerivation(D)
     if db == da - 1
         α = -leading_coefficient(b) // leading_coefficient(a)
-        z, m0, ρ = LimitedIntegrate(α, leading_coefficient(D), BaseDerivative(D))
-        if ρ > 0 && is_rational(m0)
+        z, m0, ρ = LimitedIntegrate(α, leading_coefficient(D), D0)
+        if ρ > 0 && isrational(m0)
             m = rationalize_over_Int(m0)
             if denominator(m) == 1
                 n = max(n, numerator(m))
             end
         end
     end
-    D0 = BaseDerivation(D)
     if db == da
         α = -leading_coefficient(b) // leading_coefficient(a)
         z, ρ = InFieldDerivative(α, D0)

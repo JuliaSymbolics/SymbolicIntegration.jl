@@ -28,6 +28,8 @@ using Symbolics
         x^3 / exp(x),
         x * atan(x),
         x * atan(x)^2,
+        (1 + x / log(x) - x / log(x)^2) * exp(x / log(x)),
+        (2x / log(x) - x / log(x)^2) * exp(x^2 / log(x)),
     ]
 
     for integrand in cases
