@@ -25,6 +25,7 @@ jobs:
       matrix:
         group:
           - easy
+          - precompile_ext
           - difficult
           - qa
         version:
@@ -39,8 +40,44 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
+      - name: Compute the depot cache key
+        id: depot-key
+        shell: julia --startup-file=no --color=yes {0}
+        env:
+          CACHE_GROUP: ${{ matrix.group }}
+          CACHE_PROJECTS: ${{ hashFiles('Project.toml', 'test/qa/Project.toml', 'test/rischintegrate/Project.toml') }}
+          CACHE_SAVES: >-
+            ${{ github.event_name == 'push' &&
+                github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          using Dates
+
+          depot = first(DEPOT_PATH)
+          prefix = "sciml-depot-v1;$(ENV["RUNNER_OS"]);$(Sys.ARCH);$(Sys.CPU_NAME);$VERSION;$(ENV["CACHE_GROUP"]);$(ENV["CACHE_PROJECTS"]);"
+          # Start a fresh depot on default-branch pushes each week; other runs can restore an older one.
+          week = "$prefix$(Dates.firstdayofweek(Date(now(UTC))));"
+          restore_keys = ENV["CACHE_SAVES"] == "true" ? [week] : [week, prefix]
+          open(ENV["GITHUB_OUTPUT"], "a") do io
+              println(io, "key=", week, ENV["GITHUB_SHA"])
+              println(io, "restore-keys<<EOF")
+              foreach(k -> println(io, k), restore_keys)
+              println(io, "EOF")
+              println(io, "paths<<EOF")
+              for dir in ("artifacts", "packages", "compiled", "scratchspaces")
+                  println(io, joinpath(depot, dir))
+              end
+              println(io, "EOF")
+          end
+      - name: Restore the Julia depot
+        id: depot-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.depot-key.outputs.paths }}
+          key: ${{ steps.depot-key.outputs.key }}
+          restore-keys: ${{ steps.depot-key.outputs.restore-keys }}
       - uses: julia-actions/julia-buildpkg@v1
+        with:
+          ignore-no-cache: true
       - name: Run tests
         uses: julia-actions/julia-runtest@v1
         env:
@@ -52,3 +89,14 @@ jobs:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+      - name: Save the Julia depot
+        if: >-
+          ${{ !cancelled() && steps.depot-key.outputs.key != '' &&
+              steps.depot-restore.outputs.cache-hit != 'true' &&
+              github.event_name == 'push' &&
+              github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.depot-key.outputs.paths }}
+          key: ${{ steps.depot-key.outputs.key }}
