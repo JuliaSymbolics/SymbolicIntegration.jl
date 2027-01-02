@@ -618,63 +618,67 @@ function collapse_log_exp(node)
     return branch_preserving_power(only(arguments(l)), c)
 end
 
-const _RISCH_CALLBACK_FLOAT = Union{Float16, Float32, Float64, BigFloat}
+is_declared_risch_callback(op) =
+    SymbolicUtils.issym(op) && SymbolicUtils.hasmetadata(op, Symbolics.VariableSource)
 
-function callback_log_exp_value(op, args)
-    (op === log || op === exp) && length(args) == 1 || return nothing
-    inner = only(args)
-    iscall(inner) && operation(inner) === (op === log ? exp : log) || return nothing
-    length(arguments(inner)) == 1 && metadata(inner) === nothing || return nothing
-    value = only(arguments(inner))
-    # On their common real domain, both functions preserve these floating types.
-    SymbolicUtils.symtype(value) <: _RISCH_CALLBACK_FLOAT || return nothing
-    return value
+function has_callback_annotation_metadata(node)
+    meta = metadata(node)
+    meta === nothing && return false
+    for (key, _) in meta
+        key === Symbolics.VariableSource || return true
+    end
+    return false
 end
 
-function collapse_callback_argument(node, cache)
-    iscall(node) || return node
-    return get!(cache, node) do
-        type = SymbolicUtils.symtype(node)
-        shape = SymbolicUtils.shape(node)
-        type <: Real && shape isa AbstractVector && isempty(shape) || return node
-        op = operation(node)
-        (SymbolicUtils.issym(op) || op in (+, -, *, /, ^) || op in _RISCH_SCALAR_CONSTANT_OPS) || return node
-        args = arguments(node)
-        rewritten = map(arg -> collapse_callback_argument(arg, cache), args)
-        meta = metadata(node)
-        if meta === nothing
-            value = callback_log_exp_value(op, rewritten)
-            if value !== nothing && SymbolicUtils.symtype(value) <: type && isequal(SymbolicUtils.shape(value), shape)
-                return value
-            end
-        end
-        all(i -> args[i] === rewritten[i], eachindex(args)) && return node
-        if SymbolicUtils.isterm(node)
-            return SymbolicUtils.Term{SymbolicUtils.SymReal}(op, rewritten; type, shape, metadata = meta)
-        end
-        result = maketerm(typeof(node), op, rewritten, meta; type)
-        result_type = SymbolicUtils.symtype(result)
-        iscall(result) && result_type <: type && isequal(SymbolicUtils.shape(result), shape) &&
-            isequal(metadata(result), meta) || return node
-        if op === (/)
-            # Keep the original division domain when its operands simplify.
-            return operation(result) === op && all(i -> arguments(result)[i] === rewritten[i], eachindex(args)) ? result : node
-        end
-        operation(result) === op && length(arguments(result)) == length(args) && return result
-        # Canonical addition can collect equal terms, as in t + t becoming 2t.
-        op === (+) && length(args) == 2 && rewritten[1] === rewritten[2] &&
-            SymbolicUtils.ismul(result) && result_type <: _RISCH_CALLBACK_FLOAT &&
-            SymbolicUtils.symtype(rewritten[1]) === result_type && return result
-        return node
+function has_custom_risch_lowering(op, node, cache)
+    signature = Tuple{typeof(op), typeof(node), SymbolicUtils.Code.LazyState}
+    return get!(cache, signature) do
+        lower = SymbolicUtils.Code.function_to_expr
+        !hasmethod(lower, signature) || parentmodule(which(lower, signature)) !== SymbolicUtils.Code
     end
 end
 
-function collapse_scalar_log_exp(node, callback_cache)
-    iscall(node) || return nothing
-    if SymbolicUtils.issym(operation(node)) && SymbolicUtils.symtype(node) <: Real
-        return collapse_callback_argument(node, callback_cache)
+function prevents_callback_extraction(node, coordinate_name, lowering_cache)
+    # Generated code uses names for both symbolic values and callables. Other
+    # metadata is visible to custom lowering and is not part of the independence proof.
+    has_callback_annotation_metadata(node) && return true
+    SymbolicUtils.issym(node) && return nameof(node) === coordinate_name
+    iscall(node) || return !(unwrap_const(node) isa Number)
+    op = operation(node)
+    if SymbolicUtils.issym(op)
+        has_callback_annotation_metadata(op) && return true
+        !is_declared_risch_callback(op) && return true
+        nameof(op) === coordinate_name && return true
+    elseif !(op === floor || is_inert_risch_operation(op))
+        return true
     end
-    return collapse_log_exp(node)
+    return has_custom_risch_lowering(op, node, lowering_cache)
+end
+
+function split_callback_summands(f, x)
+    SymbolicUtils.isadd(f) || return nothing
+    constants, remainder = typeof(f)[], typeof(f)[]
+    callbacks = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    unproven = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    coordinate_name = nameof(x)
+    lowering_cache = IdDict{DataType, Bool}()
+    prevents_extraction = node -> prevents_callback_extraction(node, coordinate_name, lowering_cache)
+    for term in arguments(f)
+        has_callback = SymbolicUtils.query(
+            node -> iscall(node) && is_declared_risch_callback(operation(node)), term;
+            recurse = node -> operation(node) === floor || is_inert_risch_operation(operation(node)), cache = callbacks
+        )
+        if has_callback && !SymbolicUtils.query(prevents_extraction, term; cache = unproven)
+            push!(constants, term)
+        else
+            push!(remainder, term)
+        end
+    end
+    isempty(constants) && return nothing
+    dependent = SymbolicUtils.QueryCacheT{SymbolicUtils.SymReal}()
+    any(term -> SymbolicUtils.query(isequal(x), term; cache = dependent), remainder) || return nothing
+    return SymbolicUtils.add_worker(SymbolicUtils.SymReal, constants),
+        SymbolicUtils.add_worker(SymbolicUtils.SymReal, remainder)
 end
 
 function has_complex_constant(node)
@@ -2491,7 +2495,8 @@ function integrate_risch(
             filterer = node -> SymbolicUtils.default_substitute_filter(node) && !all(SymbolicUtils.isconst, arguments(node))
             return substitute(result, Dict(coordinate => x); fold = Val(false), filterer)
         end
-        filter = node -> !is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node))
+        filter = node -> !SymbolicUtils.issym(operation(node)) &&
+            (!is_risch_variable(node) || (!non_symbol_coordinate && is_risch_operator_application(node)))
         options = (; filter, maketerm = preserve_fractional_power_term)
         has_constant_power = Ref(false)
         exact_f = SymbolicUtils.Rewriters.Postwalk(; options...) do node
@@ -2505,13 +2510,7 @@ function integrate_risch(
                 catchNotImplementedError = false, catchAlgorithmFailedError = false
             )
         end
-        rewrite = if non_symbol_coordinate
-            collapse_log_exp
-        else
-            callback_cache = IdDict{typeof(f), typeof(f)}()
-            node -> collapse_scalar_log_exp(node, callback_cache)
-        end
-        collapsed = SymbolicUtils.Rewriters.Postwalk(rewrite; options...)(exact_f)
+        collapsed = SymbolicUtils.Rewriters.Postwalk(collapse_log_exp; options...)(exact_f)
         c = _risch_numeric_constant(collapsed)
         c !== nothing && SymbolicUtils.issym(x) && return Symbolics.unwrap(Num(c) * Num(x))
         merged_tangents = Ref(false)
@@ -2520,6 +2519,15 @@ function integrate_risch(
         catch e
             e isa NotImplementedError || rethrow()
             if !non_symbol_coordinate
+                split = split_callback_summands(f, x)
+                if split !== nothing
+                    constant, remainder = split
+                    primitive = integrate_risch(
+                        remainder, x; useQQBar, max_radical_residue_degree,
+                        catchNotImplementedError = false, catchAlgorithmFailedError = false
+                    )
+                    return primitive + constant * x
+                end
                 params = supported_parameters(f, x)
                 isempty(params) || return integrate_parameterized(f, x, params)
             end

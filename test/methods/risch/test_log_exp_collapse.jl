@@ -164,7 +164,7 @@ end
     end
 end
 
-@testset "[Risch] log/exp collapse inside scalar dependent calls" begin
+@testset "[Risch] preserve scalar callback arguments" begin
     @variables x t::Float64 n::Int q::Rational{Int} cb(..) cb2(..) vec_cb(..)[1:2]
     rational = 1 / (1 + x^2)
     pure_callback(z::Float64) = z * z + 1
@@ -184,11 +184,10 @@ end
         integrand = build_function(f, x, t, cb, cb2; expression = Val(false))
         for catch_errors in (true, false)
             result = integrate(f, x, RischMethod(; catch_errors))
-            @test isequal(result, atan(x))
-            slope = build_function(Symbolics.derivative(result, x), x; expression = Val(false))
+            slope = build_function(Symbolics.derivative(result, x), x, t, cb, cb2; expression = Val(false))
             for (point, sample) in ((0.75, 0.3), (0.75, 1.3), (0.75, 2.0), (-0.25, 1.0))
                 @test integrand(point, sample, pure_callback, pure_callback) ≈ inv(1 + point^2)
-                @test slope(point) ≈ integrand(point, sample, pure_callback, pure_callback)
+                @test slope(point, sample, pure_callback, pure_callback) ≈ integrand(point, sample, pure_callback, pure_callback)
             end
         end
     end
@@ -204,54 +203,83 @@ end
         (rational + cb(exp(2 * log(q))) - cb(q^2), q, 3 // 2),
         (rational + cb(t^2) - cb(exp(big(2) * log(t))), t, 1.3),
     )
-    for (f, arg, sample) in typed_cases
-        integrand = build_function(f, x, arg, cb, cb2; expression = Val(false))
-        outer(z::Float64) = z
-        @test integrand(0.75, sample, typed_callback, outer) ≈ 0.64 + 0.25 - 1.5
+    outer(z::Float64) = z
+    for (f, arg, sample) in typed_cases, catch_errors in (true, false)
+        result = integrate(f, x, RischMethod(; catch_errors))
+        slope = build_function(Symbolics.derivative(result, x), x, arg, cb, cb2; expression = Val(false))
+        @test slope(0.75, sample, typed_callback, outer) ≈ 0.64 + 0.25 - 1.5
     end
     projected = rational + cb(vec_cb(1 + log(exp(t)))[1]) - cb(vec_cb(1 + t)[1])
-    for f in (first.(typed_cases)..., projected)
+    for catch_errors in (true, false)
+        result = integrate(projected, x, RischMethod(; catch_errors))
+        slope = build_function(Symbolics.derivative(result, x), x, t, cb, vec_cb; expression = Val(false))
+        @test slope(0.75, 0.3, identity, z -> [z, -z]) ≈ inv(1 + 0.75^2)
+    end
+
+    dependent = rational + cb(log(exp(x))) - cb(x)
+    for f in (dependent, dependent + cb(t))
         @test_throws SymbolicIntegration.NotImplementedError integrate(f, x, RischMethod(catch_errors = false))
-        @test isequal(
-            Symbolics.unwrap(integrate(f, x, RischMethod())),
-            SymbolicIntegration.∫(Symbolics.unwrap(f), Symbolics.unwrap(x)),
-        )
+        uf, ux = Symbolics.unwrap(f), Symbolics.unwrap(x)
+        uneval = Symbolics.unwrap(integrate(f, x, RischMethod()))
+        @test isequal(uneval, SymbolicIntegration.∫(uf, ux))
+        @test SymbolicUtils.arguments(uneval)[1] === uf
+        @test SymbolicUtils.arguments(uneval)[2] === ux
+    end
+
+    @testset "Reuse callback summands across integration coordinates" begin
+        @variables y
+        f = x + y + cb(log(exp(t))) - cb(t)
+        raw = Symbolics.unwrap(f)
+        args = copy(SymbolicUtils.arguments(raw))
+        threshold(z) = Float64(z >= 1)
+        sample = (0.75, 0.25, prevfloat(1.0), threshold)
+        evaluate = build_function(f, x, y, t, cb; expression = Val(false))
+        strict = RischMethod(catch_errors = false)
+        first_x = integrate(f, x, strict)
+        for (coordinate, primitive) in ((x, first_x), (y, integrate(f, y, strict)))
+            slope = build_function(Symbolics.derivative(primitive, coordinate), x, y, t, cb; expression = Val(false))
+            @test slope(sample...) ≈ evaluate(sample...)
+        end
+        uneval = Symbolics.unwrap(integrate(f, t, RischMethod()))
+        @test isequal(uneval, SymbolicIntegration.∫(raw, Symbolics.unwrap(t)))
+        @test first(SymbolicUtils.arguments(uneval)) === raw
+        @test isequal(integrate(f, x, strict), first_x)
+        @test all(a === b for (a, b) in zip(SymbolicUtils.arguments(raw), args))
     end
 
     @testset "Discontinuous and numerically distinct scalar callback arguments" begin
-        function assert_preserved(expr)
-            @test_throws SymbolicIntegration.NotImplementedError integrate(
-                expr, x, RischMethod(catch_errors = false)
-            )
-            uneval = Symbolics.unwrap(integrate(expr, x, RischMethod(catch_errors = true)))
-            @test isequal(uneval, SymbolicIntegration.∫(Symbolics.unwrap(expr), Symbolics.unwrap(x)))
-            @test SymbolicUtils.arguments(uneval)[1] === Symbolics.unwrap(expr)
-            @test SymbolicUtils.arguments(uneval)[2] === Symbolics.unwrap(x)
-        end
-
-        floor_diff = rational + cb(floor(log(exp(t)))) - cb(floor(t))
-        eval_floor = build_function(floor_diff, x, t, cb; expression = Val(false))
-        @test eval_floor(0.75, prevfloat(1.0), identity) == inv(1 + 0.75^2) + 1.0
-        @test eval_floor(0.75, 0.3, identity) == inv(1 + 0.75^2)
-        assert_preserved(floor_diff)
-
-        scaled_diff = rational + cb(exp(2 * log(t))) - cb(t^2)
-        eval_scaled = build_function(scaled_diff, x, t, cb; expression = Val(false))
-        threshold(z) = Float64(z > 9.0)
-        @test eval_scaled(0.75, 3.0, threshold) == inv(1 + 0.75^2) + 1.0
-        assert_preserved(scaled_diff)
-
+        threshold_one(z) = Float64(z >= 1)
+        threshold_nine(z) = Float64(z > 9)
         @variables a::Float64 b::Float64
-        product_diff = rational + cb(exp(160 * log(a * b))) - cb(a^160 * b^160)
-        eval_product = build_function(product_diff, x, a, b, cb; expression = Val(false))
-        is_fin(z) = Float64(isfinite(z))
-        @test eval_product(0.75, 100.0, 0.01, is_fin) == inv(1 + 0.75^2) + 1.0
-        assert_preserved(product_diff)
-
-        extreme_exp = rational + cb(exp(typemin(Int) * log(t)))
-        eval_extreme = build_function(extreme_exp, x, t, cb; expression = Val(false))
-        @test eval_extreme(0.75, 1.0, identity) == inv(1 + 0.75^2) + 1.0
-        assert_preserved(extreme_exp)
+        cases = (
+            (
+                cb(log(exp(t))) - cb(t), (t,), ((0.3,), (prevfloat(1.0),)), threshold_one,
+                t -> threshold_one(log(exp(t))) - threshold_one(t),
+            ),
+            (
+                cb(floor(log(exp(t)))) - cb(floor(t)), (t,), ((0.3,), (prevfloat(1.0),)), identity,
+                t -> floor(log(exp(t))) - floor(t),
+            ),
+            (
+                cb(exp(2 * log(t))) - cb(t^2), (t,), ((0.3,), (3.0,)), threshold_nine,
+                t -> threshold_nine(exp(2 * log(t))) - threshold_nine(t^2),
+            ),
+            (
+                cb(exp(160 * log(a * b))) - cb(a^160 * b^160), (a, b), ((100.0, 0.01),), isfinite,
+                (a, b) -> Int(isfinite(exp(160 * log(a * b)))) - Int(isfinite(a^160 * b^160)),
+            ),
+            (
+                cb(exp(typemin(Int) * log(t))), (t,), ((1.0,),), identity,
+                t -> exp(typemin(Int) * log(t)),
+            ),
+        )
+        for (constant, args, samples, callback, expected) in cases, catch_errors in (true, false)
+            result = integrate(rational + constant, x, RischMethod(; catch_errors))
+            slope = build_function(Symbolics.derivative(result, x), x, args..., cb; expression = Val(false))
+            for sample in samples
+                @test slope(0.75, sample..., callback) ≈ inv(1 + 0.75^2) + expected(sample...)
+            end
+        end
     end
 end
 

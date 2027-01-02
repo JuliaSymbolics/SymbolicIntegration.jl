@@ -511,13 +511,16 @@ independently on either side. For `acot(x)`, a continuous antiderivative is
 
 For plain-symbol integration, exact coefficient conversion and log-exp simplification
 reach symbolic operators through array indices and record fields. Dependent calls
-and their projections are opaque to coefficient conversion. Log-exp simplification
-can also collapse type-preserving inverse pairs in unprojected scalar dependent-call
-arguments, including inside scalar arithmetic and nested scalar dependent calls,
-while leaving discontinuous operations such as `floor` and scaled-log powers such as
-`exp(2 * log(t))` opaque. For example, `log(exp(t))` can collapse for `t::Float64`
-on its usual real domain. Non-symbol integration coordinates stay opaque and external
-`SymbolicUtils.Operator` terms in coordinates are matched by identity.
+and symbolic callbacks keep their original arguments. For a plain-symbol coordinate,
+Risch can factor out top-level summands containing declared callbacks such as `cb(..)`
+when the entire summand uses supported operations with standard Julia lowering and
+is independent of the coordinate. The remaining terms must depend on the coordinate
+and be integrable.
+This treats callbacks as fixed functions of their arguments. Custom lowering and
+annotations in a candidate summand prevent extraction, except for the metadata
+that identifies symbolic declarations. Non-symbol integration coordinates
+stay opaque and external `SymbolicUtils.Operator` terms in coordinates are matched
+by identity.
 
 Callback coordinates and the integrand atoms that must match them are compared by
 structure. Annotations (metadata) are ignored on built-in array reads such as
